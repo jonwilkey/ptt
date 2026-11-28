@@ -23,6 +23,10 @@ key in its own sops file) or that are copies of another entry are not duplicated
 value (`TS_SERVER_AUTH_KEY`) is listed but never stored. A `local` scope holds credentials that
 later automation needs but that never go to GitHub.
 
+This amends [0008](0008-sops-secrets-one-admin-recipient.md): `github.sops.yaml` is the exception
+to "files under `infra/secrets/` go to admin plus CI". When the second admin key is added, it goes
+to this file too, but the CI key never does.
+
 The file is encrypted to the admins' age keys only, not the CI key (`.sops.yaml` creation rules).
 CI never needs this file, and a leaked CI key must not expose every credential. The other files
 in `infra/secrets/` keep admin plus CI recipients because deploys decrypt them. A CI check

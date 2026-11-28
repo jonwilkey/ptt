@@ -1,6 +1,7 @@
 # 0008. sops secrets are encrypted to one admin key until the second admin has one
 
-- Status: Accepted
+- Status: Accepted. Amended by [0015](0015-github-secrets-in-sops.md): `github.sops.yaml` is
+  encrypted to admin keys only, never the CI key.
 - Date: 2026-10-28
 
 ## Context
@@ -17,7 +18,7 @@ out of production, and with it every push notification.
 
 Until the second admin has an age key, files under `infra/secrets/` are encrypted to the one
 existing admin key and the CI key (`SOPS_AGE_KEY`). When the second admin's key exists, every
-file is re-encrypted to all three with `sops -r -i --add-age <key> <file>`, and this ADR is marked
+file is re-encrypted to all three: add the key to `.sops.yaml` and run `sops updatekeys` on each file, and this ADR is marked
 superseded.
 
 ## Consequences

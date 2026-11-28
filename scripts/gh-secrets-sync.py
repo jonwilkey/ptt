@@ -2,6 +2,8 @@
 """Helper for gh-secrets-sync.sh: report on, or apply, the inventory against GitHub.
 
 Reads the decrypted github.sops.yaml as JSON on stdin. Never prints a value, not even in errors.
+A failed gh or sops call gets its own UNKNOWN or ERROR status and a non-zero exit; it is never
+reported as "env missing" or "EMPTY".
 """
 import argparse
 import json
@@ -14,22 +16,43 @@ ORDER = ["repository", "production", "release", "maintenance", "local"]
 
 
 def run(cmd, value=None):
-    """Run a command, returning (rc, stdout). A value goes in on stdin only."""
+    """Run a command, returning (rc, stdout, stderr). A value goes in on stdin only."""
     p = subprocess.run(
         cmd, input=value, capture_output=True, text=True, check=False
     )
-    return p.returncode, p.stdout
+    return p.returncode, p.stdout, p.stderr
 
 
 def gh_names(repo, kind, scope):
+    """Names present in GitHub for this kind and scope, or None when gh failed."""
     sub = "secret" if kind == "secret" else "variable"
     cmd = ["gh", sub, "list", "--json", "name,updatedAt", "-R", repo]
     if scope != "repository":
         cmd += ["--env", scope]
-    rc, out = run(cmd)
+    rc, out, _ = run(cmd)
     if rc != 0:
         return None
-    return {e["name"] for e in json.loads(out or "[]")}
+    try:
+        return {e["name"] for e in json.loads(out or "[]")}
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+class SopsError(Exception):
+    pass
+
+
+def as_text(v):
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v
+    return json.dumps(v)  # an unquoted true/false/number keeps its YAML spelling
+
+
+def first_line(text, value):
+    line = (text.strip().splitlines() or [""])[0][:200]
+    return "[redacted]" if value.strip() and value.strip() in line else line
 
 
 def main():
@@ -41,7 +64,11 @@ def main():
     ap.add_argument("--only", default="")
     a = ap.parse_args()
 
-    stored = json.load(sys.stdin) or {}
+    try:
+        stored = json.load(sys.stdin) or {}
+    except ValueError:
+        print("sops -d failed (no age key? see infra/secrets/README.md)", file=sys.stderr)
+        return 1
     inv = yaml.safe_load(open(a.inventory))
 
     only = [n for n in a.only.split(",") if n]
@@ -51,6 +78,7 @@ def main():
         return 2
 
     def value_of(name, seen=()):
+        """The value, or "" when there is none. Raises SopsError when a from_file decrypt fails."""
         if name in seen:
             return ""
         e = inv[name]
@@ -59,14 +87,15 @@ def main():
         if e.get("same_as"):
             return value_of(e["same_as"], seen + (name,))
         if e.get("from_file"):
-            rc, out = run(["sops", "-d", f"{a.root}/{e['from_file']}"])
-            return out if rc == 0 else ""
-        v = stored.get(name, "")
-        return v if isinstance(v, str) else str(v)
+            rc, out, _ = run(["sops", "-d", f"{a.root}/{e['from_file']}"])
+            if rc != 0:
+                raise SopsError(e["from_file"])
+            return out
+        return as_text(stored.get(name))
 
-    rc, out = run(["gh", "api", f"repos/{a.repo}/environments", "--paginate",
-                   "--jq", ".environments[].name"])
-    envs = set(out.split()) if rc == 0 else set()
+    rc, out, _ = run(["gh", "api", f"repos/{a.repo}/environments", "--paginate",
+                      "--jq", ".environments[].name"])
+    envs = set(out.split()) if rc == 0 else None
 
     cache = {}
 
@@ -85,7 +114,7 @@ def main():
     rows.sort(key=lambda r: (r[0], r[1]))
 
     counts = {}
-    failed = 0
+    problems = 0
     width = max((len(r[1]) for r in rows), default=10)
     last_scope = None
 
@@ -98,38 +127,55 @@ def main():
 
     for _, name, scope, e in rows:
         kind = e["kind"]
+        sub = "secret" if kind == "secret" else "variable"
+        try:
+            val = "" if e.get("store") == "none" else value_of(name)
+            err = None
+        except SopsError as ex:
+            val, err = "", str(ex)
         if scope == "local":
-            status = ("local, set in sops" if value_of(name).strip()
-                      else "optional, empty")
+            if err:
+                status = f"ERROR (sops -d {err} failed)"
+            else:
+                status = "local, set in sops" if val.strip() else "optional, empty"
         elif e.get("store") == "none":
             status = "transient (never stored; set by hand when needed)"
+        elif scope != "repository" and envs is None:
+            status = "UNKNOWN (environments list failed)"
         elif scope != "repository" and scope not in envs:
-            status = "env missing (skipped; create the environment first)"
-        else:
-            val = value_of(name)
-            if val.strip():
-                status = "ok-to-set"
-                if a.apply:
-                    sub = "secret" if kind == "secret" else "variable"
-                    cmd = ["gh", sub, "set", name, "-R", a.repo]
-                    if scope != "repository":
-                        cmd += ["--env", scope]
-                    rc, _ = run(cmd, val)
-                    if rc == 0:
-                        status = "set"
-                    else:
-                        status = f"FAILED (gh exit {rc})"
-                        failed += 1
-            else:
-                names = present(kind, scope)
-                if names is not None and name in names:
-                    status = ("EMPTY but present in GitHub — value may be lost: "
-                              "re-enter or rotate")
-                elif not e.get("required", True):
-                    status = "optional, empty"
+            have = "ERROR" if err else ("yes" if val.strip() else "no")
+            status = f"env missing (value in sops: {have}; create the environment first)"
+        elif err:
+            status = f"ERROR (sops -d {err} failed)"
+        elif val.strip():
+            status = "ok-to-set"
+            if a.apply:
+                cmd = ["gh", sub, "set", name, "-R", a.repo]
+                if scope != "repository":
+                    cmd += ["--env", scope]
+                rc, _, errtxt = run(cmd, val)
+                if rc == 0:
+                    status = "set"
                 else:
-                    status = "EMPTY (not in sops)"
-        key = status.split(" (")[0].split(" —")[0].split(",")[0]
+                    status = f"FAILED (gh exit {rc}: {first_line(errtxt, val)})"
+        else:
+            names = present(kind, scope)
+            if names is None:
+                status = f"UNKNOWN (gh {sub} list failed)"
+            elif name in names and kind == "variable":
+                status = f"present in GitHub (readable: gh variable get {name})"
+            elif name in names:
+                status = ("EMPTY but present in GitHub; value may be lost: "
+                          "re-enter or rotate")
+            elif not e.get("required", True):
+                status = "optional, empty"
+            else:
+                status = "EMPTY (not in sops)"
+        key = status.split(" (")[0].split(";")[0].split(",")[0]
+        if key.startswith("EMPTY but"):
+            key = "EMPTY but present in GitHub"
+        if key.split(" ")[0] in ("UNKNOWN", "ERROR", "FAILED"):
+            problems += 1
         counts[key] = counts.get(key, 0) + 1
         emit(scope, name, kind, status)
 
@@ -137,7 +183,10 @@ def main():
     print("summary (%s): %d entries" % ("apply" if a.apply else "report", len(rows)))
     for k in sorted(counts):
         print(f"  {counts[k]:3d}  {k}")
-    return 1 if failed else 0
+    if problems:
+        print(f"{problems} entries could not be checked or set; fix the cause and re-run",
+              file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

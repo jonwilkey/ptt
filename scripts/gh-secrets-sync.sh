@@ -34,7 +34,7 @@ for tool in sops gh python3; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing tool: $tool" >&2; exit 1; }
 done
 
-repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+repo=$(cd "$root" && gh repo view --json nameWithOwner --jq .nameWithOwner)
 
 args=(--repo "$repo" --inventory "$inventory" --root "$root")
 [ "$apply" -eq 1 ] && args+=(--apply)
