@@ -147,6 +147,7 @@ out=$(FAKE_GH_FAIL_ENV=1 FAKE_GH_FAIL_LIST=1 "$sync" --apply 2>&1)
 rc=$?
 check "apply with gh failures exits non-zero" test "$rc" -ne 0
 check "apply still reports the failures" has "$out" 'UNKNOWN'
+check "apply still sets repository rows" test "$(grep -c ' set ' "$FAKE_LOG")" -gt 0
 
 out=$(FAKE_SOPS_FAIL_FILE=1 "$sync" 2>&1)
 rc=$?
@@ -175,5 +176,18 @@ rc=$?
 check "failed set exits non-zero" test "$rc" -ne 0
 check "failed set shows gh's first stderr line" has "$out" 'FAILED \(gh exit 1: HTTP 403: forbidden\)'
 check "failed set shows only the first line" hasnt "$out" 'second line'
+
+# A stderr line that echoes one line of a multi-line value is redacted.
+cat >"$tmp/bin/gh" <<'SH'
+#!/bin/sh
+case "$1 $2" in
+  "secret set") cat >/dev/null; echo "error: bad value 'line two'" >&2; exit 1 ;;
+esac
+exec "$(dirname "$0")/gh.real" "$@"
+SH
+chmod +x "$tmp/bin/gh"
+out=$("$sync" --apply --only MLINE 2>&1)
+check "stderr echoing part of a value is redacted" has "$out" 'FAILED \(gh exit 1: \[redacted\]\)'
+check "redacted stderr shows no value line" hasnt "$out" 'line two'
 
 exit "$fail"

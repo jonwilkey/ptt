@@ -51,8 +51,12 @@ def as_text(v):
 
 
 def first_line(text, value):
-    line = (text.strip().splitlines() or [""])[0][:200]
-    return "[redacted]" if value.strip() and value.strip() in line else line
+    # Check the whole stderr before truncating, against every line of the value, so neither a
+    # multi-line value nor truncation can let a fragment through.
+    parts = [p.strip() for p in value.splitlines() if len(p.strip()) >= 4]
+    if any(p in text for p in parts):
+        return "[redacted]"
+    return (text.strip().splitlines() or [""])[0][:200]
 
 
 def main():
@@ -143,8 +147,11 @@ def main():
         elif scope != "repository" and envs is None:
             status = "UNKNOWN (environments list failed)"
         elif scope != "repository" and scope not in envs:
-            have = "ERROR" if err else ("yes" if val.strip() else "no")
-            status = f"env missing (value in sops: {have}; create the environment first)"
+            if err:
+                status = f"ERROR (sops -d {err} failed; environment also missing)"
+            else:
+                have = "yes" if val.strip() else "no"
+                status = f"env missing (value in sops: {have}; create the environment first)"
         elif err:
             status = f"ERROR (sops -d {err} failed)"
         elif val.strip():
