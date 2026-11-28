@@ -116,37 +116,42 @@ admins can read); see [ADR 0002](../adr/0002-kms-for-opentofu-state-encryption.m
 
 ## 5. Tailscale policy
 
-In the Tailscale admin console, **Access controls**, add the tags and rules below to the tailnet
-policy file (merge with what is already there; replace the two emails with the admins' Tailscale
-login names):
+The whole tailnet policy lives in `infra/tailscale/policy.hujson` (commented HuJSON, with a
+`tests` block); `scripts/tailscale-policy-sync.sh` pushes it. Edit the file, not the console.
+The admins' login names are not in the file: its `group:ptt-admins` member is the placeholder
+`"${TAILSCALE_ADMIN_LOGINS}"`, filled from a local sops field.
 
-```jsonc
-{
-  "groups": {
-    "group:ptt-admins": ["admin1@example.com", "admin2@example.com"],
-  },
-  "tagOwners": {
-    "tag:ptt-server": ["group:ptt-admins"],
-    "tag:ci":         ["group:ptt-admins"],
-  },
-  "acls": [
-    // Admins: SSH and metrics on the server.
-    {"action": "accept", "src": ["group:ptt-admins"], "dst": ["tag:ptt-server:22", "tag:ptt-server:9090"]},
-    // CI (ephemeral tag:ci nodes): SSH for Ansible and deploys only.
-    {"action": "accept", "src": ["tag:ci"], "dst": ["tag:ptt-server:22"]},
-  ],
-}
-```
+1. Type the admins' login names, comma-separated, into sops (echo off):
 
-A login name must match exactly, and it is not always an email: with GitHub sign-in it is
-`<username>@github`. Check yours with
-`tailscale status --json | jq -r '.User[(.Self.UserID|tostring)].LoginName'`, or under **Users**
-in the console. A mismatch fails silently: the server is missing from `tailscale status` in
-step 10, and the console's **Access controls > Preview rules** shows no access to
-`tag:ptt-server`.
+   ```sh
+   scripts/sops-prompt.sh TAILSCALE_ADMIN_LOGINS
+   ```
 
-If the policy still contains the default allow-all rule (`"src": ["*"], "dst": ["*:*"]`), remove
-it, or these restrictions have no effect. Save; the console rejects invalid policies.
+   A login name must match exactly, and it is not always an email: with GitHub sign-in it is
+   `<username>@github`. Check yours with
+   `tailscale status --json | jq -r '.User[(.Self.UserID|tostring)].LoginName'`, or under
+   **Users** in the console. A mismatch fails silently: the server is missing from
+   `tailscale status` in step 10, and the console's **Access controls > Preview rules** shows no
+   access to `tag:ptt-server`.
+2. Admin console, **Settings > OAuth clients > Generate OAuth client** (on newer consoles,
+   **Settings > Trust credentials**): scope **Policy File: Write** only. Type the values into
+   sops (the secret is shown once):
+
+   ```sh
+   scripts/sops-prompt.sh TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_SECRET
+   ```
+
+3. Compare the live policy with the file (report only; exit 1 means they differ), then apply:
+
+   ```sh
+   scripts/tailscale-policy-sync.sh
+   scripts/tailscale-policy-sync.sh --apply
+   ```
+
+   `--apply` validates the policy and runs its `tests` first, then replaces the live policy. The
+   sync replaces the default allow-all rule (`"src": ["*"], "dst": ["*:*"]`) too, so it needs no
+   manual removal. To port an edit made in the console back into the file, use
+   `scripts/tailscale-policy-sync.sh --pull <new-file>` and merge it by hand.
 
 ## 6. One-time Tailscale auth key for the server
 

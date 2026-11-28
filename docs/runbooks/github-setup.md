@@ -124,8 +124,9 @@ Repository **variables** (**Settings > Secrets and variables > Actions > Variabl
 CI joins the tailnet as an ephemeral node tagged `tag:ci`, which the tailnet policy from
 infra-bootstrap.md step 5 lets reach only `tag:ptt-server:22`.
 
-1. Check that the policy file has `tag:ci` under `tagOwners` and the `tag:ci` →
-   `tag:ptt-server:22` rule (infra-bootstrap.md step 5).
+1. Check that `infra/tailscale/policy.hujson` has `tag:ci` under `tagOwners` and the `tag:ci` →
+   `tag:ptt-server:22` rule, and that `scripts/tailscale-policy-sync.sh` reports it live
+   (infra-bootstrap.md step 5).
 2. Tailscale admin console, **Settings > OAuth clients > Generate OAuth client** (on newer
    consoles, **Settings > Trust credentials**):
    - Description: `ptt GitHub Actions`
