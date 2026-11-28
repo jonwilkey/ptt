@@ -55,8 +55,11 @@ case "$1 $2" in "secret list"|"variable list") [ -n "${FAKE_GH_FAIL_LIST:-}" ] &
 case "$1 $2" in
   "repo view") echo "example/ptt" ;;
   "api repos/example/ptt/environments") [ -n "${FAKE_GH_FAIL_ENV:-}" ] && exit 1; printf 'production\nmaintenance\n' ;;
-  "secret list") case "$*" in *--env*) echo '[]' ;; *) echo '[{"name":"LOST","updatedAt":"x"}]' ;; esac ;;
-  "variable list") echo '[{"name":"VAREMPTY","updatedAt":"x"}]' ;;
+  "secret list") case "$*" in *--env*) echo '[]' ;; *) echo '[{"name":"LOST","updatedAt":"x"},{"name":"FILLED","updatedAt":"x"}]' ;; esac ;;
+  "variable list") case "$*" in
+      *name,value*) printf '[{"name":"VAREMPTY","value":"x"},{"name":"VAR","value":"%s"}]\n' "${FAKE_VAR_VALUE:-VARVAL-3}" ;;
+      *) echo '[{"name":"VAREMPTY","updatedAt":"x"}]' ;;
+    esac ;;
   "secret set"|"variable set") cat >"$FAKE_IN/$3"; { echo "$*"; cat "$FAKE_IN/$3"; echo "<<end"; } >>"$FAKE_STDIN" ;;
   *) exit 1 ;;
 esac
@@ -189,5 +192,54 @@ chmod +x "$tmp/bin/gh"
 out=$("$sync" --apply --only MLINE 2>&1)
 check "stderr echoing part of a value is redacted" has "$out" 'FAILED \(gh exit 1: \[redacted\]\)'
 check "redacted stderr shows no value line" hasnt "$out" 'line two'
+
+# --check: report only; exit 1 on anything not in sync.
+: >"$FAKE_LOG"; : >"$FAKE_STDIN"
+cp "$tmp/bin/gh.real" "$tmp/bin/gh"
+out=$("$sync" --check --only FILLED,VAR 2>&1)
+rc=$?
+check "check: in-sync secret and variable exit 0 (rc=$rc)" test "$rc" -eq 0
+check "check: secret present is in sync" has "$out" 'FILLED +secret +in sync'
+check "check: variable equal is in sync" has "$out" 'VAR +variable +in sync'
+check "check: summary says check" has "$out" '^summary \(check\)'
+check "check: sets nothing" test ! -s "$FAKE_STDIN"
+# shellcheck disable=SC2016  # the $1 is for the inner bash
+check "check: no gh set call" bash -c '! grep -q " set " "$1"' _ "$FAKE_LOG"
+check "check: prints no value" hasnt "$out" 'SECRETVAL|VARVAL'
+out=$(FAKE_VAR_VALUE=other "$sync" --check --only VAR 2>&1)
+rc=$?
+check "check: differing variable exits 1 (rc=$rc)" test "$rc" -eq 1
+check "check: differing variable would set" has "$out" 'VAR +variable +would set \(differs from GitHub\)'
+check "check: differing value not printed" hasnt "$out" 'VARVAL|other'
+out=$("$sync" --check --only MULTI 2>&1)
+rc=$?
+check "check: secret missing in an existing env exits 1 (rc=$rc)" test "$rc" -eq 1
+check "check: secret missing would set" has "$out" 'MULTI +secret +would set \(missing in GitHub\)'
+out=$("$sync" --check --only EMPTYREQ 2>&1)
+check "check: EMPTY required exits 1" test "$?" -eq 1
+out=$("$sync" --check --only NOENV 2>&1)
+check "check: env missing exits 1" test "$?" -eq 1
+out=$("$sync" --check --only LOST 2>&1)
+check "check: EMPTY but present exits 1" test "$?" -eq 1
+out=$(FAKE_GH_FAIL_LIST=1 "$sync" --check --only FILLED 2>&1)
+check "check: gh list failure exits 1" test "$?" -eq 1
+check "check: gh list failure is UNKNOWN" has "$out" 'FILLED +secret +UNKNOWN'
+out=$(FAKE_SOPS_FAIL_FILE=1 "$sync" --check --only FROMFILE 2>&1)
+check "check: sops failure is ERROR, exit 1" test "$?" -eq 1
+out=$("$sync" --check --only TRANS,LOCALV,EMPTYOPT 2>&1)
+rc=$?
+check "check: optional empty row in a missing env is fine (rc=$rc)" test "$rc" -eq 0
+out=$("$sync" --check --only NOENV 2>&1)
+rc=$?
+check "check: required row in a missing env exits 1 (rc=$rc)" test "$rc" -eq 1
+out=$("$sync" --check --only VAREMPTY 2>&1)
+rc=$?
+check "check: variable empty in sops but in GitHub exits 1 (rc=$rc)" test "$rc" -eq 1
+check "check: that variable hints at sops-prompt" has "$out" 'gh variable get VAREMPTY \| scripts/sops-prompt.sh VAREMPTY'
+out=$("$sync" --check --only TRANS,LOCALV 2>&1)
+check "check: transient and local rows are fine" test "$?" -eq 0
+out=$("$sync" --check --apply 2>&1)
+check "check and apply are exclusive (rc 2)" test "$?" -eq 2
+check "help documents --check" has "$("$sync" --help)" '--check'
 
 exit "$fail"
