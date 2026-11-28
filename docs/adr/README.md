@@ -38,3 +38,4 @@ ADR that supersedes the old one.
 - [0012 — Weekly maintenance deploys through an environment without reviewers](0012-weekly-maintenance-deploys-without-approval.md)
 - [0013 — Healthchecks.io carries every alert, by email only](0013-healthchecks-carries-every-alert.md)
 - [0014 — nightly-security opens issues only for findings a release gate would fail](0014-nightly-security-reports-release-gate-findings.md)
+- [0015 — Every GitHub secret and variable value lives in one sops file](0015-github-secrets-in-sops.md)
