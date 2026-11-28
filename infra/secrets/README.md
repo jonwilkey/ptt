@@ -33,3 +33,24 @@ encrypt it as binary:
 `sops -e --filename-override infra/secrets/healthchecks-ping-key.sops.txt --input-type binary --output-type binary <plain> > infra/secrets/healthchecks-ping-key.sops.txt`.
 Edit later with `sops edit <name>.sops.<ext>`. Name decrypted working copies `*.dec.*` or `*.plain.*` so git ignores
 them, and delete them when done.
+
+## Filling `github.sops.yaml` from local config
+
+`scripts/secrets-fill-local.sh [--force] [--only NAME,..] [--google-services PATH]` fills the
+fields whose values already exist on the admin's machine: `TOFU_STATE_BUCKET`, `TOFU_ZONE_NAME`,
+`TOFU_RECORD_NAME` and `TOFU_ADMIN_USERS` (from the gitignored bootstrap and prod
+`terraform.tfvars`, parsed with `tofu console`), `ANSIBLE_SITE_VARS` (the byte-exact `site.yml`),
+`AWS_TOFU_PLAN_ROLE_ARN` and `AWS_TOFU_APPLY_ROLE_ARN` (read-only `tofu output` of the bootstrap
+state, with a private `TF_DATA_DIR`; needs AWS credentials, skip with `--only`) and
+`PTT_FIREBASE_*` (from `--google-services` or `ptt.firebase.*` in `~/.gradle/gradle.properties`).
+By default only empty fields are filled; `--force` overwrites. It prints one line per field and
+never a value.
+
+## Generating the release keystore
+
+`scripts/new-release-keystore.sh` creates the Android release key in a temporary directory and
+stores `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_SIGNING_CERT_SHA256` in `github.sops.yaml` (`ANDROID_KEY_PASSWORD` stays empty). It
+refuses when the keystore field is already set and has no `--force`: replacing the release key
+breaks updates for every installed phone. It prints the public SHA-1 and SHA-256 fingerprints
+for the Firebase API key restriction.
