@@ -73,9 +73,9 @@ check() {
   shift
   if "$@"; then ok "$label"; else bad "$label"; fi
 }
-# shellcheck disable=SC2329  # called indirectly through check
+# shellcheck disable=SC2317,SC2329  # called indirectly through check
 has() { printf '%s\n' "$1" | grep -Eq -- "$2"; }
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 hasnt() { ! printf '%s\n' "$1" | grep -Eq -- "$2"; }
 
 report=$("$sync" 2>&1)
