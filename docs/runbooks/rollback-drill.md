@@ -12,74 +12,90 @@ alert path ([healthchecks-setup.md](healthchecks-setup.md)). Do not pause the ch
 
 ## Before you start
 
-- A release has been deployed through `deploy-prod` (so the GHCR tag `pttd:deployed` exists) and
-  that release **contains the drill files** (`rollback-drill.yml`, the `drill` build tag). A
-  release cut before they merged does not; the drill then fails at once with "deploy a release
-  that contains the drill build first", before touching production. If so, merge the pending
-  server release PR and approve its deploy first.
-- No phone is mid-session (`pttd admin status` shows `active sessions: 0`):
+`scripts/rollback-drill.sh` does the checking and the comparing. It needs `gh` (logged in), `ssh` to
+the production host, `curl` and `python3`; `sops` is optional (the Healthchecks check is skipped
+without it). The ssh host defaults to `ptt-prod`; set `--ssh-host` or `PTT_SSH_HOST` to change it.
+The ssh user comes from your own ssh config (`~/.ssh/config`), not from the script.
 
-  ```sh
-  ssh <admin>@ptt-prod
-  sudo docker compose -f /opt/ptt/compose.yaml exec pttd /pttd admin status
-  ```
+```sh
+scripts/rollback-drill.sh pre
+```
 
-- Write down the current state to compare afterwards:
-  `version` and `schema version` from the command above (the drill ends with the same values).
-- Nothing else is deploying (the `deploy-production` concurrency group queues, but do not stack
-  an `infra` run or a release on top of the drill).
+`pre` is read-only, apart from writing `.drill/rollback-state.json` (git-ignored; `--state FILE`
+overrides). It checks that:
+
+- `gh` is authenticated and the repository resolves.
+- The release behind the GHCR `deployed` tag **contains the drill build** (the drill SQL and Go
+  files and the `GO_TAGS` build argument). A release cut before they merged does not; merge the
+  pending server release PR and approve its deploy first.
+- No `deploy-prod`, `infra`, `rollback-drill` or `server-release` run is in progress or queued.
+- Production reports `database: ok` and **no active sessions** (wait if a phone is mid-session).
+- `https://<server-name>/healthz` answers 200.
+
+It records the `version` and `schema version` to compare afterwards. Fix every `FAIL` row first.
 
 ## Run it
 
-1. **Actions > rollback-drill > Run workflow**, branch `main`, input `confirm` =
-   `break production`. From a terminal:
+1. Start it. This runs `pre` again, then asks you to type `break production` (there is no
+   `--yes`), dispatches `rollback-drill.yml` on `main` and stores the run id:
 
    ```sh
-   gh workflow run rollback-drill.yml --ref main -f confirm='break production'
-   gh run list --workflow rollback-drill.yml --limit 1
+   scripts/rollback-drill.sh start
    ```
 
 2. The `build` job builds the drill image (a few minutes). Then the deploy job waits for an
    approval of the `production` environment: approve it (**Review deployments**) when the family
    has been told.
-3. Watch the deploy job (`gh run watch <run-id>`). It waits for no active sessions, runs Ansible
-   with the drill image (the new `pttd` migrates to schema 99999 and answers `503`), fails
-   health within 2 minutes, and rolls back: restores the snapshot taken at the start of this
-   deploy and redeploys the previous image. Allow 10 to 15 minutes in all; Ansible waits up to
-   5 minutes for the unhealthy container.
+3. The deploy job waits for no active sessions, runs Ansible with the drill image (the new `pttd`
+   migrates to schema 99999 and answers `503`), fails health within 2 minutes, and rolls back:
+   restores the snapshot taken at the start of this deploy and redeploys the previous image.
+   Allow 10 to 15 minutes in all.
+4. Verify. `--wait` follows the run (`gh run watch`) first; without it, a run that has not
+   finished exits 1 with "still running, rerun verify later":
+
+   ```sh
+   scripts/rollback-drill.sh verify --wait
+   ```
 
 ## What success looks like
 
-All of these:
+`verify` is read-only and exits 0 only if every row is `OK`, `WARN` or `SKIP` (no `FAIL`):
 
-- The run's overall result is **success**. In this mode the deploy job passes only if the
-  rollback happened, so a green run means: the rollback ran, a snapshot taken at or after the
-  deploy's start was restored, and production is healthy on the previous image with its
-  previous schema version. A red run is a failed drill, whatever the cause: read the job
-  summary.
-- The job summary (the run's page) names what failed, the image and snapshot it restored and
-  where the failed database is kept. It carries no `::warning::` in capitals about a missing
-  snapshot.
-- Production answers from the outside, and the version and schema are what you wrote down:
+- The run finished with conclusion **success**. In this mode the deploy job passes only if the
+  rollback happened, so a green run means the rollback ran, a snapshot taken at or after the
+  deploy's start was restored, and production is healthy on the previous image.
+- The run's annotations carry no warning about a missing pre-migration snapshot.
+- `/healthz` answers 200, and `admin status` shows `database: ok`, the recorded `schema version`
+  (not `99999`) and the recorded `version`. Without a state file the equality checks are a `WARN`;
+  `99999` still fails.
+- On the host there is exactly one `restored-pre-migrate-*` in `/data/snapshots` and at least one
+  `/data/rolled-back-*` directory (the failed database, kept for inspection), both newer than the
+  run's start.
+- The Healthchecks `ptt-uptime` check flipped down and back up since the run started (`SKIP` if
+  `sops` or `HEALTHCHECKS_API_KEY` is unavailable).
 
-  ```sh
-  curl -fsS https://<server-name>/healthz
-  ssh <admin>@ptt-prod 'sudo docker compose -f /opt/ptt/compose.yaml exec pttd /pttd admin status'
-  ```
+Two things the script cannot see are printed as `TODO` rows. Check them yourself:
 
-  `database: ok`, `schema version` equal to the value before the drill (not `99999`), `version`
-  the same.
-- On the host, the restore left its marks:
-
-  ```sh
-  ssh <admin>@ptt-prod 'sudo ls -l /data/snapshots | grep restored-; sudo ls -d /data/rolled-back-*'
-  ```
-
-  One `restored-pre-migrate-*` file (the snapshot, renamed so it can never be reused) and one
-  `/data/rolled-back-<timestamp>/` directory (the failed database, kept for inspection).
 - Both admins received the `ptt-uptime` "down" and then "up" emails. If only one did, fix that
   admin's Healthchecks.io integration before calling the drill done.
 - An enrolled phone still works afterwards (send a page; or Test alert in its setup checklist).
+
+On success `verify` prints a ready-to-paste [drill log](#drill-log) row. It does not edit this file.
+
+### Manual fallback
+
+If the script cannot run, the same checks by hand (`<admin>` is your ssh user):
+
+```sh
+gh workflow run rollback-drill.yml --ref main -f confirm='break production'
+gh run list --workflow rollback-drill.yml --limit 1   # then: gh run watch <run-id>
+curl -fsS https://<server-name>/healthz
+ssh <admin>@ptt-prod 'sudo docker compose -f /opt/ptt/compose.yaml exec -T pttd /pttd admin status'
+ssh <admin>@ptt-prod 'sudo ls /data/snapshots | grep restored-; sudo ls -d /data/rolled-back-*'
+```
+
+Compare `version` and `schema version` with the values from before the drill (note them first),
+and look for a `NO PRE-MIGRATION SNAPSHOT` warning in the run summary.
 
 ## Afterwards
 
