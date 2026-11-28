@@ -14,3 +14,5 @@ Written alongside the features they cover, mostly in milestone 6 (hardening and 
 | [rollback-drill.md](rollback-drill.md) | Milestone 6 exit check, then yearly: break production on purpose and watch it roll back |
 | [restore-drill.md](restore-drill.md) | Milestone 6 exit check, then yearly: restore a Vultr backup onto an isolated scratch VPS |
 | [operations.md](operations.md) | When something breaks, and the maintenance calendar: concrete commands for each situation |
+
+Run `scripts/doctor.sh` (read-only; `--quick` skips the checks that reach hosts other than GitHub) before and after any infra or secrets work, and monthly. It prints one OK/WARN/FAIL/SKIP row per check: tools, sops, GitHub secrets and settings, pending key rotation, local config files, deployed version, production health, and Healthchecks.io.

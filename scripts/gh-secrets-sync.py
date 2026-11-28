@@ -38,6 +38,20 @@ def gh_names(repo, kind, scope):
         return None
 
 
+def gh_vars(repo, scope):
+    """{name: value} of the variables in GitHub for this scope, or None when gh failed."""
+    cmd = ["gh", "variable", "list", "--json", "name,value", "-R", repo]
+    if scope != "repository":
+        cmd += ["--env", scope]
+    rc, out, _ = run(cmd)
+    if rc != 0:
+        return None
+    try:
+        return {e["name"]: e.get("value", "") for e in json.loads(out or "[]")}
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 class SopsError(Exception):
     pass
 
@@ -66,7 +80,11 @@ def main():
     ap.add_argument("--root", required=True)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--only", default="")
+    ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
+    if a.check and a.apply:
+        print("--check and --apply are exclusive", file=sys.stderr)
+        return 2
 
     try:
         stored = json.load(sys.stdin) or {}
@@ -108,6 +126,13 @@ def main():
         if k not in cache:
             cache[k] = gh_names(a.repo, kind, scope)
         return cache[k]
+
+    vcache = {}
+
+    def vars_in(scope):
+        if scope not in vcache:
+            vcache[scope] = gh_vars(a.repo, scope)
+        return vcache[scope]
 
     rows = []
     for name, e in inv.items():
@@ -154,6 +179,25 @@ def main():
                 status = f"env missing (value in sops: {have}; create the environment first)"
         elif err:
             status = f"ERROR (sops -d {err} failed)"
+        elif val.strip() and a.check:
+            if kind == "variable":
+                have = vars_in(scope)
+                if have is None:
+                    status = "UNKNOWN (gh variable list failed)"
+                elif name not in have:
+                    status = "would set (missing in GitHub)"
+                elif have[name] != val:
+                    status = "would set (differs from GitHub)"
+                else:
+                    status = "in sync"
+            else:
+                names = present(kind, scope)
+                if names is None:
+                    status = f"UNKNOWN (gh {sub} list failed)"
+                elif name in names:
+                    status = "in sync"
+                else:
+                    status = "would set (missing in GitHub)"
         elif val.strip():
             status = "ok-to-set"
             if a.apply:
@@ -183,16 +227,19 @@ def main():
             key = "EMPTY but present in GitHub"
         if key.split(" ")[0] in ("UNKNOWN", "ERROR", "FAILED"):
             problems += 1
+        elif a.check and (key in ("would set", "env missing", "EMPTY")
+                          or key.startswith("EMPTY but")):
+            problems += 1
         counts[key] = counts.get(key, 0) + 1
         emit(scope, name, kind, status)
 
     print()
-    print("summary (%s): %d entries" % ("apply" if a.apply else "report", len(rows)))
+    print("summary (%s): %d entries" % ("apply" if a.apply else "check" if a.check else "report", len(rows)))
     for k in sorted(counts):
         print(f"  {counts[k]:3d}  {k}")
     if problems:
-        print(f"{problems} entries could not be checked or set; fix the cause and re-run",
-              file=sys.stderr)
+        what = "are not in sync" if a.check else "could not be checked or set; fix the cause and re-run"
+        print(f"{problems} entries {what}", file=sys.stderr)
     return 1 if problems else 0
 
 
