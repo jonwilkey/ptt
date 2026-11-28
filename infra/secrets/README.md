@@ -10,6 +10,10 @@ project ping key, `healthchecks-ping-key.sops.txt` (a bare value, listed with
 `dest: healthchecks-ping-key`; see docs/operations.md, "Configuration"). `github.sops.yaml` holds every GitHub secret and variable value;
 `github-inventory.yaml` (plaintext, no values) says what each field is, and
 `scripts/gh-secrets-sync.sh` pushes them to GitHub (report by default, `--apply` to set).
+`scripts/github-configure.sh` sets the repository, branch, ruleset, environment and workflow
+settings the same way (desired state in `infra/github/settings.yaml`; the environment admins come
+from the local `GITHUB_ADMIN_LOGINS`, empty = the repo owner); secrets go in with the sync
+script.
 Each deployed file is listed in
 `app_secrets` (see `infra/ansible/inventory/group_vars/prod/main.yml`) to be deployed. Removing
 an entry from `app_secrets` does not remove the decrypted file from `/opt/ptt/secrets/` on the
