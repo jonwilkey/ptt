@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/jonwilkey/ptt/compare/server-v0.5.1...server-v0.5.2) (2026-11-28)
+
+
+### Bug Fixes
+
+* **server:** Go 1.27.4 for GO-2026-6859 (net/http) ([#83](https://github.com/jonwilkey/ptt/issues/83)) ([7c8c1bf](https://github.com/jonwilkey/ptt/commit/7c8c1bf5a835cb83f4d56fc19302e707b5fc4507))
+
 ## [0.5.1](https://github.com/jonwilkey/ptt/compare/server-v0.5.0...server-v0.5.1) (2026-11-04)
 
 
