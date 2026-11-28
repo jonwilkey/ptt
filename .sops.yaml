@@ -1,0 +1,10 @@
+# sops creation rules (ADR 0015). First match wins.
+# github.sops.yaml holds every GitHub secret/variable value: admin key only, never the CI key.
+# Recipients are public age keys. After changing a rule, run `sops updatekeys <file>` per file.
+creation_rules:
+  - path_regex: infra/secrets/github\.sops\.yaml$
+    age: age1rwejqzjcl4armnxmzygxrw42tz36kxexxdw3g8zwnh6t50ahgg6sr29nq0
+  - path_regex: infra/secrets/.*\.sops\..*
+    age: >-
+      age1rwejqzjcl4armnxmzygxrw42tz36kxexxdw3g8zwnh6t50ahgg6sr29nq0,
+      age18cwnahexqjnau38gsuqxhxvchhex777nmupgqgt4c748htfp6grqlhhgey

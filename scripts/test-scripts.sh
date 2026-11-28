@@ -14,7 +14,7 @@ fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
-scripts=(stop-daemons.sh check.sh refresh-locks.sh pr-status.sh test-scripts.sh)
+scripts=(stop-daemons.sh check.sh refresh-locks.sh pr-status.sh test-scripts.sh gh-secrets-sync.sh test-gh-secrets-sync.sh)
 for s in "${scripts[@]}"; do
   if bash -n "$here/$s"; then ok "bash -n $s"; else bad "bash -n $s"; fi
 done
@@ -79,5 +79,7 @@ if is_shutting_down "$tmp/gh" 9.9.9 222 && ! is_shutting_down "$tmp/gh" 9.9.9 11
   && ! is_shutting_down "$tmp/gh" 9.9.9 333; then
   ok "is_shutting_down tells stopping daemons from live ones"
 else bad "is_shutting_down"; fi
+
+if "$here/test-gh-secrets-sync.sh"; then ok "test-gh-secrets-sync.sh"; else bad "test-gh-secrets-sync.sh"; fi
 
 exit "$fail"

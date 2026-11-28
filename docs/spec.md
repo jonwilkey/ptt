@@ -286,6 +286,8 @@ Answering works over the lock screen, so anyone holding a locked family phone ca
 | Device tokens | Hashed in SQLite | Revoke and re-enroll |
 | Device private keys | On each phone only, wrapped by Android Keystore | Revoke and re-enroll |
 
+Amended by [ADR 0015](adr/0015-github-secrets-in-sops.md): every GitHub Actions secret and variable value is kept in `infra/secrets/github.sops.yaml` (admin age key only) and pushed with `scripts/gh-secrets-sync.sh`.
+
 Restrict the Firebase Android API key to this app's package name and signing-certificate fingerprint in the Google Cloud console.
 
 **Supply chain**
