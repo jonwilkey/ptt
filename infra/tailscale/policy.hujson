@@ -1,0 +1,57 @@
+// The WHOLE Tailscale tailnet policy for the ptt tailnet (HuJSON: comments and trailing commas ok).
+// Edit it here, not in the console: scripts/tailscale-policy-sync.sh reports drift and --apply
+// replaces the live policy with this file. Setup: docs/runbooks/infra-bootstrap.md section 5.
+{
+  "groups": {
+    // The admins. The element below expands to the comma-separated logins in the local sops
+    // field TAILSCALE_ADMIN_LOGINS (kept out of the public repo; an empty field is an error).
+    // A login must match exactly; with GitHub sign-in it is <username>@github.
+    "group:ptt-admins": ["${TAILSCALE_ADMIN_LOGINS}"],
+  },
+
+  // Who may put each tag on a node.
+  "tagOwners": {
+    "tag:ptt-server": ["group:ptt-admins"],
+    "tag:ci": ["group:ptt-admins"],
+  },
+
+  "acls": [
+    // Admins: SSH and Prometheus metrics on the server.
+    {
+      "action": "accept",
+      "src": ["group:ptt-admins"],
+      "dst": ["tag:ptt-server:22", "tag:ptt-server:9090"],
+    },
+    // CI (ephemeral tag:ci nodes): SSH for Ansible and deploys only.
+    {
+      "action": "accept",
+      "src": ["tag:ci"],
+      "dst": ["tag:ptt-server:22"],
+    },
+  ],
+
+  // Tailscale SSH: every member may SSH to their own devices, with a re-auth check.
+  "ssh": [
+    {
+      "action": "check",
+      "src": ["autogroup:member"],
+      "dst": ["autogroup:self"],
+      "users": ["autogroup:nonroot", "root"],
+    },
+  ],
+
+  // Checked by Tailscale on every policy change (and by the sync script's validate step before
+  // --apply); a failing test rejects the policy. The admin tests use src "group:ptt-admins"
+  // (the docs allow a group as src), so no login name is needed in this public file.
+  "tests": [
+    {
+      "src": "tag:ci",
+      "accept": ["tag:ptt-server:22"],
+      "deny": ["tag:ptt-server:9090"],
+    },
+    {
+      "src": "group:ptt-admins",
+      "accept": ["tag:ptt-server:22", "tag:ptt-server:9090"],
+    },
+  ],
+}
