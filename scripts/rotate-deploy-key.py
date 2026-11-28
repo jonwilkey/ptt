@@ -26,6 +26,7 @@ import os
 import re
 import sys
 import tempfile
+from datetime import datetime, timedelta
 
 import yaml
 
@@ -126,10 +127,17 @@ def updated_at(raw, name):
     raise KeyError(name)
 
 
+def _ts(s):
+    return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+
+
 def job_green(raw, t):
+    """A successful ansible job that started at least 60 s after t: a job gets its secrets when
+    a runner takes it, a second or more before the startedAt it reports."""
     jobs = json.loads(raw).get("jobs", [])
+    limit = _ts(t) + timedelta(seconds=60)
     return any(j.get("name") == JOB and j.get("conclusion") == "success"
-               and str(j.get("startedAt", "")) > t for j in jobs)
+               and _ts(j.get("startedAt", "")) >= limit for j in jobs)
 
 
 def main(argv):

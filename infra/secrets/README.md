@@ -92,8 +92,10 @@ so the server must learn the new public key before GitHub gets the new private k
 3. `finish`: first checks (read-only, via `gh`) that `ansible (site.yml)` concluded `success`
    (skipped does not count) in a main run whose job started after `DEPLOY_SSH_KEY_NEXT_PUSHED_AT`;
    otherwise it refuses before pushing anything. It also refuses unless PUSHED_AT is set, the
-   production secret is not older than it, and sops `ANSIBLE_SITE_VARS` holds the new key. `--i-ran-site-yml` overrides this (prints a warning) for
-   a `site.yml` run made from a laptop. It then copies NEXT to `DEPLOY_SSH_KEY`, pushes it,
+   production secret is not older than it, and sops `ANSIBLE_SITE_VARS` holds the new key. The job
+   must have started at least 60 s after PUSHED_AT (a runner gets its secrets a moment before the
+   reported start). `--i-ran-site-yml` overrides only the green-run check (prints a warning) for a
+   `site.yml` run made from a laptop. It then copies NEXT to `DEPLOY_SSH_KEY`, pushes it,
    keeps only the newest `ptt-ci-deploy-*` entry, refreshes and pushes `ANSIBLE_SITE_VARS`, and
    empties PUSHED_AT and then NEXT. If it fails after that point it prints the recovery command
    `scripts/secrets-fill-local.sh --force --only ANSIBLE_SITE_VARS && scripts/gh-secrets-sync.sh --apply --only ANSIBLE_SITE_VARS`;

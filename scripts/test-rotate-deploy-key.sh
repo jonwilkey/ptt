@@ -65,6 +65,7 @@ case "$1 $2" in
     [ -n "${FAKE_GH_FAIL_SET:-}" ] && { echo "HTTP 403" >&2; exit 1; }
     [ "$3" = "${FAKE_GH_FAIL_NAME:-}" ] && { echo "HTTP 500" >&2; exit 1; }
     cat >"$FAKE_IN/$3.$(date +%s%N)"
+    [ -n "${FAKE_GH_NO_BUMP:-}" ] && exit 0
     [ "$3" = ANSIBLE_SITE_VARS ] && sed -i -E 's/("name":"ANSIBLE_SITE_VARS","updatedAt":")[^"]*/\12030-01-01T10:30:00Z/' "$FAKE_PROD_SECRETS"
     exit 0 ;;
   *) exit 1 ;;
@@ -241,6 +242,25 @@ refuse_case "failed job" "$after_t" failure
 refuse_case "run older than the secret push" "$before_t" success
 refuse_case "green run after the old T but before the push" 2030-01-01T10:15:00Z success
 refuse_case "run updated after the push but job started before it" "$after_t" success 2030-01-01T10:15:00Z
+refuse_case "job started 30 s after the push" "$after_t" success 2030-01-01T10:30:30Z
+refuse_case "job started exactly at the push" "$after_t" success 2030-01-01T10:30:00Z
+
+# A job that started 61 s after the push is accepted.
+fresh
+"$rot" start >/dev/null 2>&1
+setrun "$after_t" success 2030-01-01T10:31:01Z
+out=$("$rot" finish 2>&1); rc=$?
+check "job started 61 s after the push: accepted (rc=$rc)" test "$rc" -eq 0
+
+# A gh that does not bump updatedAt after the set: start dies, nothing recorded, finish refuses.
+fresh
+export PTT_ROTATE_SLEEP=0
+out=$(FAKE_GH_NO_BUMP=1 "$rot" start 2>&1); rc=$?
+check "stale updatedAt: start exits 1" test "$rc" -eq 1
+check "stale updatedAt: says start --resume" has "$out" 'start --resume'
+check "stale updatedAt: PUSHED_AT stays empty" same "$(get DEPLOY_SSH_KEY_NEXT_PUSHED_AT)" ""
+out=$("$rot" finish 2>&1); rc=$?
+check "stale updatedAt: finish refused" test "$rc" -eq 1
 
 # ---- finish: success --------------------------------------------------------------------------
 fresh

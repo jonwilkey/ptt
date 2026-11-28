@@ -15,7 +15,8 @@
 #   finish  refuses unless DEPLOY_SSH_KEY_NEXT_PUSHED_AT is set, production ANSIBLE_SITE_VARS is not
 #           older than it, sops ANSIBLE_SITE_VARS holds the new public key, and (unless
 #           --i-ran-site-yml, for a site.yml run from a laptop) the infra "ansible (site.yml)" job
-#           ended with conclusion success in a run on main whose job started after PUSHED_AT
+#           ended with conclusion success in a run on main whose job started at least 60 s after
+#           PUSHED_AT
 #           (skipped does not count). Then: copy NEXT to DEPLOY_SSH_KEY
 #           in sops, push it, drop every base_deploy_ssh_keys entry but the newest ptt-ci-deploy-*
 #           one, refresh and push ANSIBLE_SITE_VARS, and empty DEPLOY_SSH_KEY_NEXT_PUSHED_AT and then
@@ -28,9 +29,9 @@
 #   --yes               start: replace a stale DEPLOY_SSH_KEY_NEXT that has no matching site.yml entry
 #   --resume            start only: redo the refresh/push of a rotation whose first push failed
 #                       (and record DEPLOY_SSH_KEY_NEXT_PUSHED_AT)
-#   --i-ran-site-yml    finish: skip the GitHub run check (warns; the PUSHED_AT checks stay); only
-#                       after site.yml succeeded on
-#                       the server with both keys, e.g. run from a laptop
+#   --i-ran-site-yml    finish: overrides only the green-run check (warns; the PUSHED_AT checks
+#                       stay); use only after site.yml succeeded on the server with both
+#                       keys, e.g. run from a laptop
 # keep-newest drops EVERY entry that is not a ptt-ci-deploy-<date> one (an extra or hand-added key
 # included), and status lists any second deploy key as an extra entry; remove keys you want to
 # keep from the list only if they belong in base_admin_users[].ssh_keys instead.
@@ -166,11 +167,20 @@ site_vars_updated_at() {
 }
 
 # After a successful push in start: remember when GitHub stored it. `finish` needs a green run
-# that started after this, so a failed push can never be mistaken for a pushed one.
+# that started after this, so a failed push can never be mistaken for a pushed one. $1 is the
+# updatedAt read BEFORE the push (empty if none); the new value must be strictly later, else a
+# stale read-back would record the previous push time. Retries, then asks for --resume.
 record_pushed_at() {
-  local t
-  t=$(site_vars_updated_at) ||
-    die "ANSIBLE_SITE_VARS was pushed but its updatedAt cannot be read from GitHub; run: $0 start --resume"
+  local before="$1" t="" i
+  for i in 1 2 3; do
+    if t=$(site_vars_updated_at) && [[ "$t" > "$before" ]]; then
+      break
+    fi
+    t=""
+    [ "$i" -lt 3 ] && sleep "${PTT_ROTATE_SLEEP:-2}"
+  done
+  [ -n "$t" ] ||
+    die "ANSIBLE_SITE_VARS was pushed but GitHub does not show a newer updatedAt than before ($before); run: $0 start --resume"
   printf '%s' "$t" | sops_put DEPLOY_SSH_KEY_NEXT_PUSHED_AT ||
     die "storing DEPLOY_SSH_KEY_NEXT_PUSHED_AT in sops failed; run: $0 start --resume"
   echo "sops DEPLOY_SSH_KEY_NEXT_PUSHED_AT: $t"
@@ -307,8 +317,9 @@ case "$cmd" in
       if [ "$resume" -eq 1 ]; then
         [ "$next_pub" = "$(pub_of "$dated")" ] ||
           die "--resume: sops DEPLOY_SSH_KEY_NEXT does not match the pending entry $dated; fix by hand (see status)"
+        before=$(site_vars_updated_at) || before=""
         refill_and_push_site_vars start
-        record_pushed_at
+        record_pushed_at "$before"
         infra_hint
         echo "then run: $0 finish"
         exit 0
@@ -345,8 +356,9 @@ case "$cmd" in
     echo "sops DEPLOY_SSH_KEY_NEXT: new private key stored (DEPLOY_SSH_KEY is untouched)"
     rm -f "$tmp/key"
 
+    before=$(site_vars_updated_at) || before=""
     refill_and_push_site_vars start
-    record_pushed_at
+    record_pushed_at "$before"
     echo
     echo "GitHub still holds the OLD private key, so deploys keep working."
     infra_hint
