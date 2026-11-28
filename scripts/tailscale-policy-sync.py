@@ -150,6 +150,8 @@ def sops_field(sops_file, name):
                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         raise Fail(f"sops -d failed for {name} (not run); check your age key")
+    if r.returncode != 0 and f"component ['{name}'] not found" in r.stderr:
+        return ""  # a local field may be absent from sops; callers treat it as empty
     if r.returncode != 0:
         raise Fail(f"sops -d failed for {name} (rc {r.returncode}); check your age key")
     return r.stdout.strip()
