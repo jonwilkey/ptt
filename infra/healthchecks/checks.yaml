@@ -1,0 +1,18 @@
+# Desired state of the Healthchecks.io checks, applied by scripts/healthchecks-sync.sh
+# (runbook docs/runbooks/healthchecks-setup.md). The table in docs/operations.md ("Healthchecks.io")
+# is authoritative; scripts/test-healthchecks-sync.sh fails when this file and that table differ.
+#
+# The checks are created here, never by `?create=1` auto-provisioning on the first ping, because
+# that would create them with default timing. A check's name is its slug.
+#
+# simple check: timeout (the period, seconds) and grace (seconds)
+# cron check:   schedule (cron expression), tz and grace (seconds)
+# Every check is attached to all integrations (the API's channels "*").
+channels: "*"
+checks:
+  - {slug: ptt-uptime, timeout: 300, grace: 300}
+  - {slug: ptt-fcm, timeout: 21600, grace: 3600}
+  - {slug: ptt-phones, timeout: 3600, grace: 1800}
+  - {slug: ptt-snapshot, schedule: "0 2 * * *", tz: America/Los_Angeles, grace: 3600}
+  - {slug: ptt-weekly, schedule: "0 3 * * 1", tz: America/Los_Angeles, grace: 10800}
+  - {slug: ptt-security, schedule: "0 5 * * *", tz: America/Los_Angeles, grace: 10800}

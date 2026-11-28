@@ -16,30 +16,24 @@ over Tailscale (`ssh <admin>@ptt-prod`).
 
 1. Sign in at <https://healthchecks.io> (the shared login lives in the password-manager vault) and
    create one project, for example `ptt`. The free Hobbyist plan is enough: 6 checks of its 20.
-2. Create the six checks below, **named exactly like the slug** and with the slug set (the check's
-   **Slug** field; slugs are addressed by the ping URL, so a typo means a check that never
-   goes green). Do not use `?create=1` auto-provisioning: it makes checks with default timing.
-
-   | Name and slug | Schedule | Grace time |
-   | --- | --- | --- |
-   | `ptt-uptime` | Simple, period 5 minutes | 5 minutes |
-   | `ptt-fcm` | Simple, period 6 hours | 1 hour |
-   | `ptt-phones` | Simple, period 1 hour | 30 minutes |
-   | `ptt-snapshot` | Cron `0 2 * * *`, time zone America/Los_Angeles | 1 hour |
-   | `ptt-weekly` | Cron `0 3 * * 1`, time zone America/Los_Angeles | 3 hours |
-   | `ptt-security` | Cron `0 5 * * *`, time zone America/Los_Angeles | 3 hours |
-
-   These are the values of the table in [operations.md](../operations.md#healthchecksio); if the
-   two ever differ, operations.md wins and this table is the bug.
-3. Leave the checks' own settings otherwise at their defaults. A new check starts in the "new"
+2. Create a read-write API key (**Project Settings > API Access**, not the read-only one) and store
+   it: `scripts/sops-prompt.sh HEALTHCHECKS_API_KEY`.
+3. Create the six checks: run `scripts/healthchecks-sync.sh` (a report of what would change), then
+   `scripts/healthchecks-sync.sh --apply`. The checks, their timing and their slugs come from
+   [checks.yaml](../../infra/healthchecks/checks.yaml), which mirrors the table in
+   [operations.md](../operations.md#healthchecksio); if the two differ, operations.md wins and
+   the yaml is the bug (`scripts/test-scripts.sh` checks them). A later run reports drift, and
+   `--apply` fixes it; it never deletes or pauses a check. It does not use `?create=1`
+   auto-provisioning, which makes checks with default timing.
+4. Leave the checks' own settings otherwise at their defaults. A new check starts in the "new"
    state and goes green on its first ping.
 
 ## 2. Notifications for both admins
 
 1. **Project > Integrations > Email**: add admin 1's address, then add admin 2's address as a
    second email integration. One integration per admin, so each can be muted or removed alone.
-2. Make sure **both integrations are enabled on every check** (each check's page lists the
-   integrations with a toggle).
+2. The sync attaches every integration to every check: add the integrations first, then rerun
+   `scripts/healthchecks-sync.sh --apply` (it reports checks that miss one).
 3. **Project > Settings > Team**: invite the other admin, who accepts with their own
    Healthchecks.io account. Team membership is what lets each admin set personal reminders.
 4. **Each admin**, in their own account (**Account settings > Email reports**, the reminders

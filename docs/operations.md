@@ -28,8 +28,9 @@ the daily reminders of [Re-alerting](#re-alerting).
 Checks are addressed by **slug** under the project's ping key,
 `https://hc-ping.com/<ping-key>/<slug>[/fail]`
 (<https://healthchecks.io/docs/http_api/>). The slugs are fixed in code; the checks are created
-by hand in the [setup runbook](runbooks/healthchecks-setup.md) with the period and grace below (auto-provisioning with `?create=1`
-is not used, because it would create checks with default timing).
+by `scripts/healthchecks-sync.sh` from `infra/healthchecks/checks.yaml` (see the
+[setup runbook](runbooks/healthchecks-setup.md)) with the period and grace below (auto-provisioning
+with `?create=1` is not used, because it would create checks with default timing).
 
 | Slug | Pinged by | Schedule | Grace | `/fail` when |
 | --- | --- | --- | --- | --- |
