@@ -115,7 +115,9 @@ sys.stdout.write(v if isinstance(v, str) else "")' "$1" >"$2"
 sops_pub() {
   local k="$tmp/sops-key"
   sops_field "$1" "$k" 2>/dev/null || { rm -f "$k"; return 0; }
-  [ -s "$k" ] && chmod 600 "$k" && ssh-keygen -y -f "$k" 2>/dev/null | awk '{ print $1, $2 }' || true
+  if [ -s "$k" ] && chmod 600 "$k"; then
+    ssh-keygen -y -f "$k" 2>/dev/null | awk '{ print $1, $2 }' || true
+  fi
   rm -f "$k"
 }
 
