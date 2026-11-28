@@ -28,8 +28,8 @@ actions:
 branch:
   name: main
   require_pull_request: true
-  # false: a PR need not be rebased on the latest main to merge (no merge queue yet).
-  strict: false
+  # true: a PR must be up to date with main before it merges (keeps the current setting).
+  strict: true
   # `OpenTofu plan (prod)` is conditional, so it is not required. `waivers` became required on
   # 2026-11-28 (closes M6 exit-check item 6).
   required_checks:

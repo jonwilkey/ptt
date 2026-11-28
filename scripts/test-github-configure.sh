@@ -66,7 +66,7 @@ def init(full):
         "acts": {"enabled": True, "allowed_actions": "all" if full else "selected"},
         "fork": {"approval_policy": "all_external_contributors" if full else "first_time"},
         "prot": {
-            "required_status_checks": {"strict": not full and True, "contexts": chk,
+            "required_status_checks": {"strict": full, "contexts": chk,
                                        "checks": [{"context": c, "app_id": 15368} for c in chk]},
             "required_pull_request_reviews": {"required_approving_review_count": 0},
             "enforce_admins": {"enabled": True},
@@ -77,6 +77,7 @@ def init(full):
             "allow_fork_syncing": {"enabled": False},
         },
         "rulesets": [], "envs": {}, "pol": {}, "nid": 500,
+        # M1/M2 are pre-seeded so the workflow gate only sees a missing environment in default mode when FAKE_NO_MAINT_SECRETS clears them.
         "secrets": {"maintenance": ["M1", "M2"], "": ["HC_PING_KEY"]},
         "wfs": {"weekly-maintenance": "disabled_manually", "nightly-security": "disabled_manually"},
     }
@@ -99,6 +100,8 @@ def init(full):
                 for k, v in s["pol"].items()}
     if os.environ.get("FAKE_MISSING_SECRET"):
         s["secrets"]["maintenance"].remove(os.environ["FAKE_MISSING_SECRET"])
+    if os.environ.get("FAKE_NO_MAINT_SECRETS"):
+        s["secrets"]["maintenance"] = []
     if os.environ.get("FAKE_NO_HC"):
         s["secrets"][""] = []
     if os.environ.get("FAKE_WF_ACTIVE"):
@@ -352,9 +355,10 @@ P='^W PUT branches/main/protection '
 check "protection keeps required_linear_history" body_ok "$P" 'b["required_linear_history"] is True'
 check "protection keeps enforce_admins" body_ok "$P" 'b["enforce_admins"] is True'
 check "protection keeps conversation resolution" body_ok "$P" 'b["required_conversation_resolution"] is True'
-check "protection strict false" body_ok "$P" 'b["required_status_checks"]["strict"] is False'
+check "protection strict true" body_ok "$P" 'b["required_status_checks"]["strict"] is True'
 check "protection adds waivers" body_ok "$P" 'any(c["context"] == "waivers" for c in b["required_status_checks"]["checks"])'
 check "protection keeps app id" body_ok "$P" 'b["required_status_checks"]["checks"][0]["app_id"] == 15368'
+check "protection waivers gets the shared app id" body_ok "$P" '[c["app_id"] for c in b["required_status_checks"]["checks"] if c["context"] == "waivers"] == [15368]'
 check "protection has nine checks" body_ok "$P" 'len(b["required_status_checks"]["checks"]) == 9'
 check "protection keeps pull request" body_ok "$P" 'b["required_pull_request_reviews"] is not None'
 check "protection forbids force push" body_ok "$P" 'b["allow_force_pushes"] is False and b["allow_deletions"] is False'
@@ -409,6 +413,15 @@ rc=$?
 check "gate open enables (rc=$rc)" test "$rc" -eq 0
 check "enable called for both" test "$(grep -c '^W ENABLE' "$FAKE_LOG")" -eq 2
 check "enable output" has "$out" 'changed \[workflows\]: enable workflow weekly-maintenance'
+
+reset
+export FAKE_MODE=default
+out=$(FAKE_NO_MAINT_SECRETS=1 "$cfg" --apply --only workflows 2>&1)
+rc=$?
+check "no env and no secrets: apply blocked (rc=$rc)" test "$rc" -eq 1
+check "no env and no secrets: reports BLOCKED" has "$out" 'weekly-maintenance +BLOCKED'
+check "no env and no secrets: no enable call" test "$(grep -c ENABLE "$FAKE_LOG")" -eq 0
+export FAKE_MODE=full
 
 # --- --only
 reset

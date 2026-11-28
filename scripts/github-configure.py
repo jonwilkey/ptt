@@ -160,11 +160,14 @@ def protection_body(cur, want):
     checks = want.get("required_checks")
     if checks is None:
         checks = list(old)
+    ids = {v for v in old.values() if v is not None}
+    shared = ids.pop() if len(ids) == 1 and None not in old.values() else None
     entries = []
     for name in checks:
         e = {"context": name}
-        if old.get(name) is not None:
-            e["app_id"] = old[name]
+        app = old.get(name, shared)
+        if app is not None:
+            e["app_id"] = app
         entries.append(e)
     strict = want.get("strict", rsc.get("strict", False))
     body = {"required_status_checks": {"strict": strict, "checks": entries} if entries else None}

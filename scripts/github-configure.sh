@@ -6,7 +6,7 @@
 # Areas: repo, actions, branch, tag-ruleset, environments, workflows (applied in that order).
 # Needs gh (logged in, repo admin), python3 with PyYAML, and sops for the environments area.
 # Env overrides, for tests: PTT_REPO_ROOT, PTT_SETTINGS, PTT_INVENTORY, PTT_SOPS_FILE.
-# Exit codes: 0 up to date or applied, 1 out of date (report) or a write/tool failed, 2 bad usage.
+# Exit codes: 0 up to date or applied, 1 out of date (report), BLOCKED (either mode), or a write/tool failed, 2 bad usage.
 
 set -euo pipefail
 
