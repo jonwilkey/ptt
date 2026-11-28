@@ -65,7 +65,10 @@ def is_empty(value):
 
 
 def tofu_env(data_dir):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TF_VAR_")}
+    """The environment minus everything that could redirect or reconfigure tofu."""
+    drop = ("TF_VAR_", "TF_CLI_ARGS")
+    gone = {"TF_WORKSPACE", "TF_ENCRYPTION", "TF_CLI_CONFIG_FILE"}
+    env = {k: v for k, v in os.environ.items() if k not in gone and not k.startswith(drop)}
     env.update({"TF_DATA_DIR": str(data_dir), "TF_INPUT": "0", "TF_IN_AUTOMATION": "1"})
     return env
 
@@ -78,7 +81,7 @@ def run_tofu(args, cwd, env, stdin=None):
     except OSError as e:
         raise Fail(f"cannot run tofu ({e.strerror})") from None
     if p.returncode != 0 and os.environ.get("PTT_FILL_DEBUG"):
-        sys.stderr.write(p.stderr)
+        sys.stderr.write(p.stderr)  # may quote tfvars source lines, values included
     return p
 
 
@@ -88,6 +91,7 @@ class Sources:
         self.tmp = Path(tmp)
         self.tfvars_cache = {}
         self.output_cache = {}
+        self.outputs_error = None
         self.fb_cache = None
         self.ansible_checked = False
 
@@ -157,8 +161,13 @@ class Sources:
             raise Fail(f"{self.a.shorten(path)} is not valid UTF-8") from None
 
     def arn(self, field):
-        if not self.output_cache:
-            self.load_outputs()
+        if self.outputs_error is None and not self.output_cache:
+            try:
+                self.load_outputs()
+            except Fail as e:
+                self.outputs_error = e  # init is tried once per run, success or failure
+        if self.outputs_error is not None:
+            raise self.outputs_error
         v = self.output_cache.get(field)
         if v is None or not ARN_RE.match(v):
             raise Fail(f"tofu output {ARN_OUTPUT[field]} is not an IAM role ARN")
@@ -169,9 +178,9 @@ class Sources:
         if not backend.is_file():
             raise Missing(self.a.shorten(backend))
         env = tofu_env(self.tmp / "bootstrap-data")  # never the admin's own .terraform dir
-        mod = self.a.bootstrap_dir
+        mod = self.copy_bootstrap()
         p = run_tofu([f"-chdir={mod}", "init", "-input=false", "-no-color",
-                      "-lockfile=readonly", f"-backend-config={backend}"], None, env)
+                      "-lock=false", "-lockfile=readonly", f"-backend-config={backend}"], None, env)
         if p.returncode != 0:
             raise Fail(f"tofu init of bootstrap failed (exit {p.returncode}; rerun with "
                        "PTT_FILL_DEBUG=1 to see tofu's message)")
@@ -182,6 +191,22 @@ class Sources:
                            "PTT_FILL_DEBUG=1 to see tofu's message)")
             self.output_cache[field] = p.stdout.strip()
 
+    def copy_bootstrap(self):
+        """Copy the module's *.tf (not overrides) and lock file: no state, no .terraform, no
+        override files can reach init/output."""
+        src = Path(self.a.bootstrap_dir)
+        dst = self.tmp / "bootstrap-mod"
+        dst.mkdir(exist_ok=True)
+        names = [f.name for f in src.glob("*.tf")
+                 if f.is_file() and f.name != "override.tf" and not f.name.endswith("_override.tf")]
+        if (src / ".terraform.lock.hcl").is_file():
+            names.append(".terraform.lock.hcl")
+        for n in names:
+            shutil.copyfile(src / n, dst / n)
+        if os.environ.get("PTT_FILL_DEBUG"):
+            sys.stderr.write(f"debug: bootstrap module copied to {dst}: {sorted(names)}\n")
+        return dst
+
     def firebase(self):
         if self.fb_cache is not None:
             return self.fb_cache
@@ -191,14 +216,14 @@ class Sources:
                 raise Missing(self.a.shorten(path))
             try:
                 d = json.loads(path.read_text())
-                c = d["client"][0]
+                c = self.pick_client(d["client"])
                 vals = {
                     "PTT_FIREBASE_PROJECT_ID": d["project_info"]["project_id"],
                     "PTT_FIREBASE_APP_ID": c["client_info"]["mobilesdk_app_id"],
                     "PTT_FIREBASE_API_KEY": c["api_key"][0]["current_key"],
                     "PTT_FIREBASE_SENDER_ID": d["project_info"]["project_number"],
                 }
-            except (ValueError, KeyError, IndexError, TypeError):
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                 raise Fail(f"{self.a.shorten(path)} is not a usable google-services.json") from None
             self.fb_cache = {k: str(v) for k, v in vals.items()}
         else:
@@ -215,6 +240,24 @@ class Sources:
                     props[m.group(1)] = m.group(2).strip()
             self.fb_cache = {f: props.get(k, "") for f, k in GRADLE_KEYS.items()}
         return self.fb_cache
+
+    def pick_client(self, clients):
+        """The google-services.json client for the app: the only one, else --firebase-package."""
+        def pkg(c):
+            return c["client_info"]["android_client_info"]["package_name"]
+
+        want = self.a.firebase_package
+        if want:
+            for c in clients:
+                if pkg(c) == want:
+                    return c
+            names = ", ".join(sorted(pkg(c) for c in clients))
+            raise Fail(f"no client with package {want} in google-services.json; found: {names}")
+        if len(clients) == 1:
+            return clients[0]
+        names = ", ".join(sorted(pkg(c) for c in clients))
+        raise Fail(f"google-services.json has several clients ({names}); "
+                   "pass --firebase-package NAME")
 
     def firebase_field(self, field):
         v = self.firebase().get(field, "")
@@ -259,6 +302,7 @@ def main():
     ap.add_argument("--bootstrap-dir", required=True)
     ap.add_argument("--gradle-properties", required=True)
     ap.add_argument("--google-services", default="")
+    ap.add_argument("--firebase-package", default="")
     ap.add_argument("--only", default="")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()

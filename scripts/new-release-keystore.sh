@@ -76,10 +76,12 @@ put() {
   printf '"%s"' "$2" | sops set --value-stdin "$sops_file" "[\"$1\"]" ||
     { echo "sops set $1 failed" >&2; exit 1; }
 }
-put ANDROID_KEYSTORE_BASE64 "$(base64 -w0 "$ks")"
+# BASE64 goes last: the refusal guard above looks only at it, so "set" must mean the whole set is
+# stored. If an earlier write fails the keystore is not stored and a rerun is allowed.
 put ANDROID_KEYSTORE_PASSWORD "$pw"
 put ANDROID_KEY_ALIAS ptt
 put ANDROID_SIGNING_CERT_SHA256 "$sha256"
+put ANDROID_KEYSTORE_BASE64 "$(base64 -w0 "$ks")"
 
 echo "Release keystore generated; ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,"
 echo "ANDROID_KEY_ALIAS and ANDROID_SIGNING_CERT_SHA256 are now in ${sops_file#"$root"/}"

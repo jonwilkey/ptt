@@ -44,7 +44,12 @@ fields whose values already exist on the admin's machine: `TOFU_STATE_BUCKET`, `
 state, with a private `TF_DATA_DIR`; needs AWS credentials, skip with `--only`) and
 `PTT_FIREBASE_*` (from `--google-services` or `ptt.firebase.*` in `~/.gradle/gradle.properties`).
 By default only empty fields are filled; `--force` overwrites. It prints one line per field and
-never a value.
+never a value. The tofu steps run on a copy of the bootstrap module (its `*.tf` files and lock
+file, no override files, no state) with `TF_CLI_ARGS*`, `TF_WORKSPACE`, `TF_ENCRYPTION` and
+`TF_CLI_CONFIG_FILE` removed from the environment. If `google-services.json` has several
+clients, pass `--firebase-package NAME` to pick one. `PTT_FILL_DEBUG=1` echoes tofu's stderr on
+failure, and HCL diagnostics can quote lines of the tfvars, so that output may contain values:
+use it only on a private terminal.
 
 ## Generating the release keystore
 
