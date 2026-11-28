@@ -213,6 +213,9 @@ def main():
             names = present(kind, scope)
             if names is None:
                 status = f"UNKNOWN (gh {sub} list failed)"
+            elif name in names and kind == "variable" and a.check:
+                status = (f"empty in sops but present in GitHub (copy it into sops: "
+                          f"gh variable get {name} | scripts/sops-prompt.sh {name})")
             elif name in names and kind == "variable":
                 status = f"present in GitHub (readable: gh variable get {name})"
             elif name in names:
@@ -227,8 +230,9 @@ def main():
             key = "EMPTY but present in GitHub"
         if key.split(" ")[0] in ("UNKNOWN", "ERROR", "FAILED"):
             problems += 1
-        elif a.check and (key in ("would set", "env missing", "EMPTY")
-                          or key.startswith("EMPTY but")):
+        elif a.check and (key in ("would set", "EMPTY", "empty in sops but present in GitHub")
+                          or key.startswith("EMPTY but")
+                          or (key == "env missing" and (val.strip() or e.get("required", True)))):
             problems += 1
         counts[key] = counts.get(key, 0) + 1
         emit(scope, name, kind, status)

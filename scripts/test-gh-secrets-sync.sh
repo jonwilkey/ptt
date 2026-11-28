@@ -228,7 +228,14 @@ out=$(FAKE_SOPS_FAIL_FILE=1 "$sync" --check --only FROMFILE 2>&1)
 check "check: sops failure is ERROR, exit 1" test "$?" -eq 1
 out=$("$sync" --check --only TRANS,LOCALV,EMPTYOPT 2>&1)
 rc=$?
-check "check: transient/local rows alone exit 1 only for EMPTYOPT env (rc=$rc)" test "$rc" -eq 1
+check "check: optional empty row in a missing env is fine (rc=$rc)" test "$rc" -eq 0
+out=$("$sync" --check --only NOENV 2>&1)
+rc=$?
+check "check: required row in a missing env exits 1 (rc=$rc)" test "$rc" -eq 1
+out=$("$sync" --check --only VAREMPTY 2>&1)
+rc=$?
+check "check: variable empty in sops but in GitHub exits 1 (rc=$rc)" test "$rc" -eq 1
+check "check: that variable hints at sops-prompt" has "$out" 'gh variable get VAREMPTY \| scripts/sops-prompt.sh VAREMPTY'
 out=$("$sync" --check --only TRANS,LOCALV 2>&1)
 check "check: transient and local rows are fine" test "$?" -eq 0
 out=$("$sync" --check --apply 2>&1)

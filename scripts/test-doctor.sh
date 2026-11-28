@@ -35,7 +35,7 @@ cat >"$tmp/root/infra/secrets/other.sops.json" <<'JSON'
 {"X": "ENC[x]", "sops": {"age": [{"recipient": "age1admin"}, {"recipient": "age1host"}]}}
 JSON
 for f in prod.tfvars boot.tfvars backend.hcl site.yml gradle.properties; do : >"$tmp/home/$f"; done
-echo 'ptt.firebase.project-id=x' >"$tmp/home/gradle.properties"
+printf 'ptt.firebase.%s=x\n' project-id app-id api-key sender-id >"$tmp/home/gradle.properties"
 
 export PTT_REPO_ROOT="$tmp/root" PTT_SOPS_FILE="$tmp/root/infra/secrets/github.sops.yaml"
 export PTT_DOCTOR_SCRIPTS="$tmp/stubs"
@@ -59,7 +59,11 @@ esac
 case "$s" in
   gh-secrets-sync.sh) echo "summary (check): 5 entries" ;;
   github-configure.sh) echo "all settings up to date" ;;
-  *) [ -n "\${STUB_PENDING:-}" ] && echo "rotation pending: run the infra job, then: x finish" ;;
+  *)
+    if [ -n "\${STUB_ROT_OUT:-}" ]; then printf '%s\n' "\$STUB_ROT_OUT"; exit 0; fi
+    echo "sops DEPLOY_SSH_KEY matches a base_deploy_ssh_keys entry"
+    echo "sops DEPLOY_SSH_KEY_NEXT: empty (no rotation pending)"
+    if [ -n "\${STUB_PENDING:-}" ]; then echo "rotation pending: run the infra job, then: x finish"; fi ;;
 esac
 exit 0
 SH
@@ -77,7 +81,7 @@ echo "sops \$*" >>"\$FAKE_LOG"
 [ -n "\${FAKE_SOPS_FAIL:-}" ] && exit 1
 case "\$*" in
   *HEALTHCHECKS_API_KEY*) printf '%s' "\${FAKE_HC_KEY-$KEY}" ;;
-  *PTT_DOMAIN*) printf '%s' "$DOM" ;;
+  *TOFU_RECORD_NAME*) printf '%s' "$DOM" ;;
   *) : ;;
 esac
 SH
@@ -91,7 +95,7 @@ echo "gh $*" >>"$FAKE_LOG"
 case "$1 $2" in
   "auth status") exit 0 ;;
   "repo view") echo "owner/repo" ;;
-  "run list") echo "${FAKE_RUN-completed success}" ;;
+  "run list") [ -n "${FAKE_RUN_FAIL:-}" ] && exit 1; echo "${FAKE_RUN-completed success}" ;;
   "api repos/owner/repo/releases?per_page=30") echo "server-v1.2.3" ;;
   api*) echo "1.2.3 deployed" ;;
   *) echo "gh version 2.0" ;;
@@ -100,11 +104,30 @@ SH
 cat >"$tmp/bin/curl" <<'SH'
 #!/bin/sh
 echo "curl $*" >>"$FAKE_LOG"
-for a in "$@"; do last=$a; done
+out=""
+prev=""
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out=$a
+  prev=$a
+  last=$a
+done
 case "$last" in
+  *ghcr.io/token*)
+    [ -n "${FAKE_TOKEN_FAIL:-}" ] && exit 22
+    printf '{"token":"fake-ghcr-token"}' ;;
+  *ghcr.io/v2/*/manifests/*)
+    cat >"$FAKE_CURL_STDIN.ghcr"
+    case "$last" in
+      */manifests/deployed) d=${FAKE_DIG_DEPLOYED:-sha256:aaa} ;;
+      *) d=${FAKE_DIG_VER:-sha256:aaa} ;;
+    esac
+    printf 'HTTP/2 200\r\nContent-Type: x\r\nDocker-Content-Digest: %s\r\n\r\n' "$d" ;;
   *healthchecks.io*)
     cat >"$FAKE_CURL_STDIN"
-    printf '{"checks":[{"name":"backup","status":"%s"},{"name":"timer","status":"up"}]}' "${FAKE_HC_STATUS:-up}" ;;
+    code=${FAKE_HC_CODE:-200}
+    [ "$code" = 000 ] && exit 7
+    printf '{"checks":[{"name":"backup","status":"%s"},{"name":"timer","status":"up"}]}' "${FAKE_HC_STATUS:-up}" >"$out"
+    printf '%s' "$code" ;;
   *) printf '%s' "${FAKE_HEALTHZ:-200}" ;;
 esac
 SH
@@ -118,7 +141,7 @@ no_secrets() {
 }
 
 run
-if [ "$rc" -eq 0 ] && ! has '^FAIL'; then ok "all green: rc 0"; else bad "all green: rc $rc"; sed -n 1,30p "$tmp/out"; fi
+if [ "$rc" -eq 0 ] && ! has '^FAIL' && ! has '^WARN' && grep -q '^OK  *rotation' "$tmp/out"; then ok "all green: rc 0, rotation OK"; else bad "all green: rc $rc"; sed -n 1,30p "$tmp/out"; fi
 if has 'production /healthz: 200'; then ok "public row"; else bad "public row"; fi
 no_secrets "all green"
 if grep -q "X-Api-Key: $KEY" "$FAKE_CURL_STDIN"; then ok "key sent on stdin"; else bad "key not sent on stdin"; fi
@@ -131,17 +154,33 @@ if [ "$rc" -eq 1 ] && has '2 of 5 entries not in sync' && has 'scripts/gh-secret
 STUB_PENDING=1 run --only rotation
 if [ "$rc" -eq 0 ] && grep -q '^WARN  *rotation' "$tmp/out" && has 'rotate-deploy-key.sh finish'; then ok "pending rotation: WARN"; else bad "pending rotation"; fi
 
+# Other rotation status lines map to rows.
+rot() { STUB_ROT_OUT="$2" run --only rotation; if [ "$rc" -eq "$3" ] && grep -q "^$1  *rotation" "$tmp/out"; then ok "rotation: $4"; else bad "rotation: $4 (rc $rc)"; fi; }
+rot FAIL "INCONSISTENT: x" 1 "INCONSISTENT FAIL"
+rot FAIL "sops DEPLOY_SSH_KEY matches NO base_deploy_ssh_keys entry" 1 "no match FAIL"
+rot FAIL "sops DEPLOY_SSH_KEY: empty" 1 "empty key FAIL"
+rot WARN "extra entries: 1" 0 "extra entries WARN"
+rot WARN "die: site.yml not found: x" 0 "site.yml missing WARN"
+if has 'site.yml missing (see local)'; then ok "site.yml missing text"; else bad "site.yml missing text"; fi
+
 run --only github,rotation
 if [ "$rc" -eq 0 ] && grep -q '^github-configure.sh' "$FAKE_LOG" && grep -q '^rotate-deploy-key.sh' "$FAKE_LOG" \
   && ! grep -q '^gh-secrets-sync.sh\|^curl\|^sops' "$FAKE_LOG"; then ok "--only limits calls"; else bad "--only limits calls"; fi
 
 run --quick
-if [ "$rc" -eq 0 ] && ! grep -q '^curl' "$FAKE_LOG" && has 'skipped by --quick'; then ok "--quick makes no curl calls"; else bad "--quick (rc $rc)"; fi
+if [ "$rc" -eq 0 ] && ! grep -q '^curl.*\(healthchecks.io\|/healthz\)' "$FAKE_LOG" && has 'skipped by --quick'; then ok "--quick skips the non-GitHub curl calls"; else bad "--quick (rc $rc)"; fi
 
 FAKE_HC_STATUS=down run --only healthchecks
 if [ "$rc" -eq 1 ] && grep -q '^FAIL  *healthchecks *backup' "$tmp/out"; then ok "healthchecks down: FAIL"; else bad "healthchecks down"; fi
 FAKE_HC_STATUS=paused run --only healthchecks
 if [ "$rc" -eq 0 ] && grep -q '^WARN  *healthchecks *backup' "$tmp/out"; then ok "healthchecks paused: WARN"; else bad "healthchecks paused"; fi
+FAKE_HC_CODE=401 run --only healthchecks
+if [ "$rc" -eq 1 ] && grep -q '^FAIL  *healthchecks.*HTTP 401: key rejected' "$tmp/out" && ! has "$KEY"; then ok "healthchecks 401: FAIL names 401, key absent"; else bad "healthchecks 401"; fi
+FAKE_HC_CODE=500 run --only healthchecks
+if [ "$rc" -eq 1 ] && has 'HTTP 500'; then ok "healthchecks 500: FAIL"; else bad "healthchecks 500"; fi
+FAKE_HC_CODE=000 run --only healthchecks
+if [ "$rc" -eq 1 ] && has 'no response (curl rc 7)'; then ok "healthchecks no response: FAIL"; else bad "healthchecks no response"; fi
+no_secrets "healthchecks errors"
 FAKE_HC_KEY='' run --only healthchecks
 if [ "$rc" -eq 0 ] && grep -q '^SKIP  *healthchecks' "$tmp/out" && has 'sops-prompt.sh HEALTHCHECKS_API_KEY' && ! grep -q '^curl' "$FAKE_LOG"; then ok "empty key: SKIP"; else bad "empty key"; fi
 
@@ -155,6 +194,16 @@ FAKE_RUN="in_progress " run --only deploy
 if [ "$rc" -eq 0 ] && has 'latest release server-v1.2.3 is deployed'; then ok "deploy in progress and deployed: OK"; else bad "deploy in progress"; fi
 FAKE_RUN="" run --only deploy
 if [ "$rc" -eq 0 ] && has 'no runs'; then ok "no runs: SKIP"; else bad "no runs"; fi
+FAKE_RUN_FAIL=1 run --only deploy
+if [ "$rc" -eq 0 ] && has 'server-release: cannot list runs' && grep -q '^WARN  *deploy' "$tmp/out"; then ok "gh run list failure: WARN"; else bad "gh run list failure"; fi
+if grep -q '^gh run list -R owner/repo' "$FAKE_LOG"; then ok "run list uses -R"; else bad "run list lacks -R"; fi
+FAKE_DIG_VER=sha256:bbb run --only deploy
+if [ "$rc" -eq 0 ] && has 'server-v1.2.3 not deployed yet'; then ok "digest differs: WARN"; else bad "digest differs"; fi
+FAKE_TOKEN_FAIL=1 run --only deploy
+if [ "$rc" -eq 0 ] && grep -q '^WARN  *deploy.*ghcr.io token' "$tmp/out"; then ok "ghcr token failure: WARN"; else bad "ghcr token failure"; fi
+run --only deploy
+if grep -q 'Bearer fake-ghcr-token' "$FAKE_CURL_STDIN.ghcr" && ! grep -q 'fake-ghcr-token' "$FAKE_LOG"; then ok "ghcr token via stdin, not argv"; else bad "ghcr token handling"; fi
+if ! grep -q 'packages' "$FAKE_LOG"; then ok "no packages API"; else bad "packages API still used"; fi
 
 FAKE_SOPS_FAIL=1 run --only sops
 if [ "$rc" -eq 1 ] && has 'does not decrypt'; then ok "sops decrypt failure: FAIL"; else bad "sops decrypt failure"; fi
@@ -162,9 +211,39 @@ echo '        - recipient: age1extra' >>"$tmp/root/infra/secrets/github.sops.yam
 run --only sops
 if [ "$rc" -eq 1 ] && has 'recipients differ'; then ok "recipient mismatch: FAIL"; else bad "recipient mismatch"; fi
 
+printf 'ptt.firebase.%s=x\n' project-id app-id >"$tmp/home/gradle.properties"
+run --only local
+if has 'PTT_FIREBASE_API_KEY' && has 'PTT_FIREBASE_SENDER_ID' && ! has 'PTT_FIREBASE_APP_ID'; then ok "gradle: names the missing firebase fields"; else bad "gradle missing fields"; fi
+FAKE_SOPS_FAIL='' run --only public
+if has 'production /healthz: 200' && grep -q 'TOFU_RECORD_NAME' "$FAKE_LOG"; then ok "domain read from TOFU_RECORD_NAME"; else bad "domain source"; fi
 rm "$tmp/home/site.yml"
 run --only local
 if [ "$rc" -eq 0 ] && grep -q '^WARN  *local' "$tmp/out" && has 'ANSIBLE_SITE_VARS'; then ok "missing local file: WARN names sops field"; else bad "missing local file"; fi
+
+# sops missing: FAIL rows (PATH without the fake sops).
+mkdir "$tmp/nosops"
+for f in age gh curl; do ln -s "$tmp/bin/$f" "$tmp/nosops/$f"; done
+for c in public healthchecks; do
+  : >"$FAKE_LOG"
+  PATH="$tmp/nosops:/usr/bin:/bin" "$here/doctor.sh" --only "$c" >"$tmp/out" 2>&1; rc=$?
+  if [ "$rc" -eq 1 ] && has 'sops not installed'; then ok "$c: sops missing FAIL"; else bad "$c: sops missing (rc $rc)"; fi
+done
+
+# Linked worktree: with PTT_REPO_ROOT unset, local and rotation read the main checkout.
+mkdir -p "$tmp/main/scripts" "$tmp/main/infra/tofu/prod"
+git -C "$tmp/main" init -q
+git -C "$tmp/main" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+git -C "$tmp/main" worktree add -q "$tmp/wt" -b wt-branch 2>/dev/null
+mkdir -p "$tmp/wt/scripts"
+cp "$here/doctor.sh" "$tmp/wt/scripts/doctor.sh"
+echo 'x = 1' >"$tmp/main/infra/tofu/prod/terraform.tfvars"
+lw() { : >"$FAKE_LOG"; env -u PTT_REPO_ROOT -u PTT_PROD_TFVARS -u PTT_SITE_VARS -u PTT_BOOTSTRAP_TFVARS -u PTT_BACKEND_HCL \
+  PTT_SOPS_FILE="$PTT_SOPS_FILE" "$1/scripts/doctor.sh" --only local,rotation >"$tmp/out" 2>&1; rc=$?; }
+cp "$here/doctor.sh" "$tmp/main/scripts/doctor.sh"
+lw "$tmp/wt"
+if grep -q "linked worktree; local and rotation read the main checkout's files\$" "$tmp/out" && has "$tmp/main/infra" && ! has "$tmp/wt/infra"; then ok "linked worktree: WARN row, main checkout paths used"; else bad "linked worktree row"; fi
+lw "$tmp/main"
+if ! has 'linked worktree'; then ok "main checkout: no worktree row"; else bad "main checkout shows worktree row"; fi
 
 run --only nope
 if [ "$rc" -eq 2 ]; then ok "unknown check: rc 2"; else bad "unknown check rc $rc"; fi
