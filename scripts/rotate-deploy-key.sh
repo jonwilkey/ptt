@@ -9,11 +9,17 @@
 #           DEPLOY_SSH_KEY_NEXT; refresh and push ONLY ANSIBLE_SITE_VARS. GitHub keeps the old
 #           private key, so deploys still work. Then run the infra workflow (approve the apply
 #           first if the plan shows changes, or the ansible job is skipped) and run `finish`.
-#   finish  refuses unless the infra "ansible (site.yml)" job ended with conclusion success in a run
-#           on main created after ANSIBLE_SITE_VARS was last pushed (skipped does not count; use
-#           --i-ran-site-yml after running site.yml from a laptop). Then: copy NEXT to DEPLOY_SSH_KEY
+#           After the push it records GitHub's own updatedAt of the production ANSIBLE_SITE_VARS in
+#           the local sops field DEPLOY_SSH_KEY_NEXT_PUSHED_AT. If the push fails, nothing is
+#           recorded and `finish` refuses: redo it with `start --resume`.
+#   finish  refuses unless DEPLOY_SSH_KEY_NEXT_PUSHED_AT is set, production ANSIBLE_SITE_VARS is not
+#           older than it, sops ANSIBLE_SITE_VARS holds the new public key, and (unless
+#           --i-ran-site-yml, for a site.yml run from a laptop) the infra "ansible (site.yml)" job
+#           ended with conclusion success in a run on main whose job started after PUSHED_AT
+#           (skipped does not count). Then: copy NEXT to DEPLOY_SSH_KEY
 #           in sops, push it, drop every base_deploy_ssh_keys entry but the newest ptt-ci-deploy-*
-#           one, refresh and push ANSIBLE_SITE_VARS, and empty DEPLOY_SSH_KEY_NEXT last. A failure
+#           one, refresh and push ANSIBLE_SITE_VARS, and empty DEPLOY_SSH_KEY_NEXT_PUSHED_AT and then
+#           DEPLOY_SSH_KEY_NEXT (last). A failure
 #           part-way is re-runnable: finish resumes. Run the infra ansible job once more afterwards
 #           (it logs in with the new key and removes the old public key from the server).
 #   status  list the entries (comment, fingerprint), whether sops DEPLOY_SSH_KEY / _NEXT match one,
@@ -21,7 +27,9 @@
 # Usage: scripts/rotate-deploy-key.sh start [--yes] [--resume] | finish [--i-ran-site-yml] | status
 #   --yes               start: replace a stale DEPLOY_SSH_KEY_NEXT that has no matching site.yml entry
 #   --resume            start only: redo the refresh/push of a rotation whose first push failed
-#   --i-ran-site-yml    finish: skip the GitHub run check (warns); only after site.yml succeeded on
+#                       (and record DEPLOY_SSH_KEY_NEXT_PUSHED_AT)
+#   --i-ran-site-yml    finish: skip the GitHub run check (warns; the PUSHED_AT checks stay); only
+#                       after site.yml succeeded on
 #                       the server with both keys, e.g. run from a laptop
 # keep-newest drops EVERY entry that is not a ptt-ci-deploy-<date> one (an extra or hand-added key
 # included), and status lists any second deploy key as an extra entry; remove keys you want to
@@ -129,12 +137,43 @@ run_show() {
   fi
 }
 
+# refill_and_push_site_vars start|finish: the argument only selects the retry advice.
 refill_and_push_site_vars() {
-  run_show "refreshing ANSIBLE_SITE_VARS in sops failed (site.yml is updated; recover with: $recovery; during finish you can also just re-run finish)" \
+  local retry="re-run finish, which resumes"
+  [ "$1" = finish ] || retry="run: $0 start --resume"
+  run_show "refreshing ANSIBLE_SITE_VARS in sops failed (site.yml is updated; recover with: $recovery; or $retry)" \
     "$here/secrets-fill-local.sh" --force --only ANSIBLE_SITE_VARS
-  run_show "pushing ANSIBLE_SITE_VARS failed (site.yml and sops are updated; recover with: $recovery; during finish you can also just re-run finish, which resumes)" \
+  run_show "pushing ANSIBLE_SITE_VARS failed (site.yml and sops are updated; recover with: $recovery; or $retry)" \
     "$here/gh-secrets-sync.sh" --apply --only ANSIBLE_SITE_VARS
   echo "ANSIBLE_SITE_VARS pushed to GitHub"
+}
+
+# GitHub repo (owner/name) of the checkout, resolved once; every gh read below passes -R "$repo".
+repo=""
+ensure_repo() {
+  [ -n "$repo" ] && return 0
+  repo=$(cd "$root" && gh repo view --json nameWithOwner -q .nameWithOwner) ||
+    die "cannot resolve the GitHub repository with gh (logged in?)"
+  [ -n "$repo" ] || die "cannot resolve the GitHub repository with gh"
+}
+
+# GitHub's own updatedAt of the production ANSIBLE_SITE_VARS (not the laptop clock); fails quietly.
+site_vars_updated_at() {
+  local secs
+  ensure_repo
+  secs=$(gh secret list -R "$repo" --env production --json name,updatedAt 2>/dev/null) || return 1
+  printf '%s' "$secs" | python3 -I "$helper" updated-at - ANSIBLE_SITE_VARS
+}
+
+# After a successful push in start: remember when GitHub stored it. `finish` needs a green run
+# that started after this, so a failed push can never be mistaken for a pushed one.
+record_pushed_at() {
+  local t
+  t=$(site_vars_updated_at) ||
+    die "ANSIBLE_SITE_VARS was pushed but its updatedAt cannot be read from GitHub; run: $0 start --resume"
+  printf '%s' "$t" | sops_put DEPLOY_SSH_KEY_NEXT_PUSHED_AT ||
+    die "storing DEPLOY_SSH_KEY_NEXT_PUSHED_AT in sops failed; run: $0 start --resume"
+  echo "sops DEPLOY_SSH_KEY_NEXT_PUSHED_AT: $t"
 }
 
 infra_hint() {
@@ -148,32 +187,51 @@ refuses.
 HINT
 }
 
-# B1: the ansible job must have succeeded on main after ANSIBLE_SITE_VARS was last pushed.
+# B1: finish only proceeds when the new public key was pushed in ANSIBLE_SITE_VARS (recorded in
+# PUSHED_AT, GitHub's time) and the server has had a green ansible run since. Sets pushed_at.
+require_pushed() {
+  local f="$tmp/pushed-at" t blob
+  sops_field DEPLOY_SSH_KEY_NEXT_PUSHED_AT "$f" || die "cannot read sops (is the admin age key available?)"
+  pushed_at=$(tr -d '[:space:]' <"$f")
+  rm -f "$f"
+  [ -n "$pushed_at" ] ||
+    die "refusing to finish: no record that ANSIBLE_SITE_VARS with the new key was pushed (DEPLOY_SSH_KEY_NEXT_PUSHED_AT is empty); run: $0 start --resume"
+  t=$(site_vars_updated_at) ||
+    die "cannot tell when ANSIBLE_SITE_VARS was last pushed to production (gh logged in? environment exists?); run: $0 start --resume"
+  if [[ "$t" < "$pushed_at" ]]; then
+    die "refusing to finish: production ANSIBLE_SITE_VARS ($t) is older than the recorded push ($pushed_at); run: $0 start --resume"
+  fi
+  blob=${next_pub#* }
+  sops_field ANSIBLE_SITE_VARS "$f" || die "cannot read ANSIBLE_SITE_VARS from sops"
+  if ! grep -qF -- "$blob" "$f"; then
+    rm -f "$f"
+    die "refusing to finish: sops ANSIBLE_SITE_VARS does not contain the new public key; run: $0 start --resume"
+  fi
+  rm -f "$f"
+}
+
 require_green_ansible() {
   if [ "$override" -eq 1 ]; then
     echo "WARNING: --i-ran-site-yml: skipping the GitHub check. If site.yml did not succeed with BOTH" >&2
     echo "         keys on the server, pushing the new key locks CI out of SSH." >&2
     return 0
   fi
-  local secs t runs ids id view
-  secs=$(gh secret list --env production --json name,updatedAt) ||
-    die "cannot list production secrets with gh (logged in? environment exists?)"
-  t=$(printf '%s' "$secs" | python3 -I "$helper" updated-at - ANSIBLE_SITE_VARS) ||
-    die "cannot tell when ANSIBLE_SITE_VARS was last pushed to production (run: $0 start --resume)"
-  runs=$(gh run list --workflow infra.yml --branch main --json databaseId,createdAt,headSha -L 20) ||
+  local runs ids id view
+  ensure_repo
+  runs=$(gh run list -R "$repo" --workflow infra.yml --branch main --json databaseId,updatedAt,headSha -L 20) ||
     die "cannot list infra.yml runs with gh"
-  ids=$(printf '%s' "$runs" | python3 -I "$helper" runs-after - "$t") || die "cannot read the infra.yml run list"
+  ids=$(printf '%s' "$runs" | python3 -I "$helper" runs-after - "$pushed_at") || die "cannot read the infra.yml run list"
   for id in $ids; do
-    view=$(gh run view "$id" --json jobs 2>/dev/null) || continue
-    if printf '%s' "$view" | python3 -I "$helper" job-green -; then
-      echo "infra run $id: ansible (site.yml) succeeded after ANSIBLE_SITE_VARS was pushed ($t)"
+    view=$(gh run view "$id" -R "$repo" --json jobs 2>/dev/null) || continue
+    if printf '%s' "$view" | python3 -I "$helper" job-green - "$pushed_at"; then
+      echo "infra run $id: ansible (site.yml) succeeded in a job started after ANSIBLE_SITE_VARS was pushed ($pushed_at)"
       return 0
     fi
   done
   {
-    echo "rotate-deploy-key: refusing to finish: no infra.yml run on main created after $t has a"
-    echo "successful 'ansible (site.yml)' job (a skipped job does not count). Pushing the new key now"
-    echo "would lock CI out of the server. Run:"
+    echo "rotate-deploy-key: refusing to finish: no infra.yml run on main has a successful"
+    echo "'ansible (site.yml)' job that started after $pushed_at (a skipped job does not count). Pushing"
+    echo "the new key now would lock CI out of the server. Run:"
     echo "  gh workflow run infra.yml --ref main"
     echo "approve the production environment (if the plan shows changes, approve the apply first or"
     echo "ansible is skipped), wait for ansible (site.yml) to be green, then re-run: $0 finish"
@@ -249,7 +307,8 @@ case "$cmd" in
       if [ "$resume" -eq 1 ]; then
         [ "$next_pub" = "$(pub_of "$dated")" ] ||
           die "--resume: sops DEPLOY_SSH_KEY_NEXT does not match the pending entry $dated; fix by hand (see status)"
-        refill_and_push_site_vars
+        refill_and_push_site_vars start
+        record_pushed_at
         infra_hint
         echo "then run: $0 finish"
         exit 0
@@ -275,6 +334,10 @@ case "$cmd" in
     }
     echo "site.yml: added $comment (old entry kept)"
 
+    if ! printf '' | sops_put DEPLOY_SSH_KEY_NEXT_PUSHED_AT; then
+      cp -p "$tmp/site.yml.bak" "$site_vars"
+      die "clearing DEPLOY_SSH_KEY_NEXT_PUSHED_AT in sops failed; site.yml restored"
+    fi
     if ! sops_put DEPLOY_SSH_KEY_NEXT <"$tmp/key"; then
       cp -p "$tmp/site.yml.bak" "$site_vars"
       die "storing the private key in sops failed; site.yml restored"
@@ -282,7 +345,8 @@ case "$cmd" in
     echo "sops DEPLOY_SSH_KEY_NEXT: new private key stored (DEPLOY_SSH_KEY is untouched)"
     rm -f "$tmp/key"
 
-    refill_and_push_site_vars
+    refill_and_push_site_vars start
+    record_pushed_at
     echo
     echo "GitHub still holds the OLD private key, so deploys keep working."
     infra_hint
@@ -300,6 +364,7 @@ case "$cmd" in
     if [ "$(sops_pub DEPLOY_SSH_KEY)" = "$next_pub" ]; then
       echo "sops DEPLOY_SSH_KEY already holds the new key: resuming an earlier finish"
     else
+      require_pushed
       require_green_ansible
       sops_field DEPLOY_SSH_KEY_NEXT "$tmp/next-key" || die "cannot read DEPLOY_SSH_KEY_NEXT from sops"
       sops_put DEPLOY_SSH_KEY <"$tmp/next-key" || die "copying NEXT to DEPLOY_SSH_KEY in sops failed; nothing was pushed"
@@ -317,7 +382,10 @@ case "$cmd" in
       die "editing site.yml failed (file restored); DEPLOY_SSH_KEY is already pushed, re-run finish"
     }
     echo "site.yml: kept only $dated"
-    refill_and_push_site_vars
+    refill_and_push_site_vars finish
+    # PUSHED_AT first, NEXT last: NEXT still set keeps the rotation pending (and finish resumable).
+    echo '""' | sops set --value-stdin "$sops_file" '["DEPLOY_SSH_KEY_NEXT_PUSHED_AT"]' >/dev/null 2>&1 ||
+      die "emptying DEPLOY_SSH_KEY_NEXT_PUSHED_AT in sops failed; re-run finish (it resumes)"
     echo '""' | sops set --value-stdin "$sops_file" '["DEPLOY_SSH_KEY_NEXT"]' >/dev/null 2>&1 ||
       die "emptying DEPLOY_SSH_KEY_NEXT in sops failed; re-run finish (it resumes)"
     echo "sops DEPLOY_SSH_KEY_NEXT: emptied"

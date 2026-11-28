@@ -82,19 +82,23 @@ so the server must learn the new public key before GitHub gets the new private k
    appends the public key to `base_deploy_ssh_keys` in the local `site.yml` (old key kept),
    stores the private key in the local-scope sops field `DEPLOY_SSH_KEY_NEXT` (never pushed by a
    full `gh-secrets-sync.sh --apply`; `--yes` replaces a stale one that has no dated entry),
-   refreshes `ANSIBLE_SITE_VARS` in sops and pushes only that secret. `start --resume` redoes
-   the refresh and push after a failure.
+   refreshes `ANSIBLE_SITE_VARS` in sops and pushes only that secret. After a successful push
+   it records GitHub's own `updatedAt` of that secret in the local sops field
+   `DEPLOY_SSH_KEY_NEXT_PUSHED_AT`. `start --resume` redoes the refresh, push and record after
+   a failure; until it succeeds `finish` refuses.
 2. Run the infra workflow: `gh workflow run infra.yml --ref main`. If the plan shows changes,
    approve the `tofu apply (prod)` job FIRST, otherwise `ansible (site.yml)` is skipped. Then
    approve `ansible (site.yml)` in `production` and wait until it is green.
 3. `finish`: first checks (read-only, via `gh`) that `ansible (site.yml)` concluded `success`
-   (skipped does not count) in a main run created after the `ANSIBLE_SITE_VARS` push; otherwise
-   it refuses before pushing anything. `--i-ran-site-yml` overrides this (prints a warning) for
+   (skipped does not count) in a main run whose job started after `DEPLOY_SSH_KEY_NEXT_PUSHED_AT`;
+   otherwise it refuses before pushing anything. It also refuses unless PUSHED_AT is set, the
+   production secret is not older than it, and sops `ANSIBLE_SITE_VARS` holds the new key. `--i-ran-site-yml` overrides this (prints a warning) for
    a `site.yml` run made from a laptop. It then copies NEXT to `DEPLOY_SSH_KEY`, pushes it,
    keeps only the newest `ptt-ci-deploy-*` entry, refreshes and pushes `ANSIBLE_SITE_VARS`, and
-   empties NEXT last. If it fails after that point it prints the recovery command
+   empties PUSHED_AT and then NEXT. If it fails after that point it prints the recovery command
    `scripts/secrets-fill-local.sh --force --only ANSIBLE_SITE_VARS && scripts/gh-secrets-sync.sh --apply --only ANSIBLE_SITE_VARS`;
-   re-running `finish` also works. Run infra once more; it logs in with the new key and removes
+   after running it you still re-run `finish` (it resumes, then empties NEXT and PUSHED_AT);
+   `status` shows the rotation as pending until then. Run infra once more; it logs in with the new key and removes
    the old public key. Confirm it is green.
 4. `status` lists the entries by comment and fingerprint, whether the sops private keys match
    one, and any extra entries.

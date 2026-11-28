@@ -45,10 +45,12 @@ cat >"$tmp/root/infra/secrets/github-inventory.yaml" <<'YAML'
 ANSIBLE_SITE_VARS: {kind: secret, scopes: [production], required: true, multiline: true, source: x}
 DEPLOY_SSH_KEY: {kind: secret, scopes: [production, maintenance], required: true, multiline: true, source: x}
 DEPLOY_SSH_KEY_NEXT: {kind: secret, scopes: [local], required: false, multiline: true, source: x}
+DEPLOY_SSH_KEY_NEXT_PUSHED_AT: {kind: secret, scopes: [local], required: false, source: x}
 YAML
 
 # Fake gh: logs every call. FAKE_GH_FAIL_NAME makes `secret set` of that name fail (FAKE_GH_FAIL_SET:
-# every name). secret list --json name,updatedAt, run list and run view read the FAKE_* files.
+# every name). secret list --json name,updatedAt, run list and run view read the FAKE_* files. A
+# successful `secret set ANSIBLE_SITE_VARS` bumps its updatedAt to 10:30:00Z (between T and after_t).
 cat >"$tmp/bin/gh" <<'SH'
 #!/bin/sh
 echo "$*" >>"$FAKE_LOG"
@@ -62,7 +64,9 @@ case "$1 $2" in
   "secret set")
     [ -n "${FAKE_GH_FAIL_SET:-}" ] && { echo "HTTP 403" >&2; exit 1; }
     [ "$3" = "${FAKE_GH_FAIL_NAME:-}" ] && { echo "HTTP 500" >&2; exit 1; }
-    cat >"$FAKE_IN/$3.$(date +%s%N)" ;;
+    cat >"$FAKE_IN/$3.$(date +%s%N)"
+    [ "$3" = ANSIBLE_SITE_VARS ] && sed -i -E 's/("name":"ANSIBLE_SITE_VARS","updatedAt":")[^"]*/\12030-01-01T10:30:00Z/' "$FAKE_PROD_SECRETS"
+    exit 0 ;;
   *) exit 1 ;;
 esac
 SH
@@ -112,10 +116,11 @@ fresh() {
   printf '[{"name":"ANSIBLE_SITE_VARS","updatedAt":"%s"},{"name":"DEPLOY_SSH_KEY","updatedAt":"%s"}]\n' "$T" "$before_t" >"$FAKE_PROD_SECRETS"
   echo '[]' >"$FAKE_RUNS"
 }
-# setrun CREATED CONCLUSION: one infra run (id 101) whose ansible job has that conclusion.
+# setrun UPDATED CONCLUSION [JOB_STARTED]: one infra run (id 101) updated at UPDATED whose ansible
+# job has that conclusion and started at JOB_STARTED (default UPDATED).
 setrun() {
-  printf '[{"databaseId":101,"createdAt":"%s","headSha":"abc"}]\n' "$1" >"$FAKE_RUNS"
-  printf '{"jobs":[{"name":"tofu plan (prod)","conclusion":"success"},{"name":"ansible (site.yml)","conclusion":"%s"}]}\n' "$2" >"$FAKE_VIEWS/101.json"
+  printf '[{"databaseId":101,"updatedAt":"%s","headSha":"abc"}]\n' "$1" >"$FAKE_RUNS"
+  printf '{"jobs":[{"name":"tofu plan (prod)","conclusion":"success","startedAt":"%s"},{"name":"ansible (site.yml)","conclusion":"%s","startedAt":"%s"}]}\n' "${3:-$1}" "$2" "${3:-$1}" >"$FAKE_VIEWS/101.json"
 }
 get() {
   sops -d --output-type json "$PTT_SOPS_FILE" | python3 -I -c '
@@ -144,6 +149,7 @@ get DEPLOY_SSH_KEY_NEXT >"$tmp/newpriv"
 chmod 600 "$tmp/newpriv"
 newpub=$(ssh-keygen -y -f "$tmp/newpriv" | awk '{print $1, $2}')
 check "start: NEXT private key matches the new public entry" grep -qF "$newpub ptt-ci-deploy-20991231" "$PTT_SITE_VARS"
+check "start: PUSHED_AT is GitHub's updatedAt after the push" same "$(get DEPLOY_SSH_KEY_NEXT_PUSHED_AT)" 2030-01-01T10:30:00Z
 check "start: sops DEPLOY_SSH_KEY untouched (empty)" same "$(get DEPLOY_SSH_KEY)" ""
 check "start: only ANSIBLE_SITE_VARS pushed" same "$(pushed)" "ANSIBLE_SITE_VARS "
 check "start: sops ANSIBLE_SITE_VARS is the edited site.yml" same "$(get ANSIBLE_SITE_VARS)" "$(cat "$PTT_SITE_VARS")"
@@ -216,7 +222,7 @@ check "mismatch: nothing pushed" same "$(pushed)" ""
 refuse_case() {
   fresh
   "$rot" start >/dev/null 2>&1
-  [ $# -gt 1 ] && setrun "$2" "$3"
+  [ $# -gt 1 ] && setrun "$2" "$3" "${4:-}"
   : >"$FAKE_LOG"
   cp "$PTT_SITE_VARS" "$tmp/before"
   out=$("$rot" finish 2>&1); rc=$?
@@ -233,6 +239,8 @@ refuse_case "no run at all"
 refuse_case "skipped job" "$after_t" skipped
 refuse_case "failed job" "$after_t" failure
 refuse_case "run older than the secret push" "$before_t" success
+refuse_case "green run after the old T but before the push" 2030-01-01T10:15:00Z success
+refuse_case "run updated after the push but job started before it" "$after_t" success 2030-01-01T10:15:00Z
 
 # ---- finish: success --------------------------------------------------------------------------
 fresh
@@ -253,6 +261,8 @@ check "finish: pushed private key is the old NEXT" same "$(cat "$f")" "$(cat "$t
 check "finish: sops DEPLOY_SSH_KEY is the old NEXT" same "$(get DEPLOY_SSH_KEY)" "$(cat "$tmp/nextpriv")"
 check "finish: pushed key is not the old one" test "$(cat "$f")" != "$oldpriv"
 check "finish: NEXT emptied" same "$(get DEPLOY_SSH_KEY_NEXT)" ""
+check "finish: PUSHED_AT emptied" same "$(get DEPLOY_SSH_KEY_NEXT_PUSHED_AT)" ""
+check "finish: gh reads pass -R" test "$(grep -cE '^(secret list|run list|run view 101) .*-R example/ptt' "$FAKE_LOG")" -ge 3
 check "finish: sops ANSIBLE_SITE_VARS matches the file" same "$(get ANSIBLE_SITE_VARS)" "$(cat "$PTT_SITE_VARS")"
 check "finish: comments preserved" grep -q 'Public half of the CI deploy key' "$PTT_SITE_VARS"
 check "finish: other lines preserved" grep -q '^other_key: keep-me' "$PTT_SITE_VARS"
@@ -273,6 +283,57 @@ check "override: finish exits 0 (rc=$rc)" test "$rc" -eq 0
 check "override: prints a warning" has "$out" 'WARNING'
 check "override: both pushed" same "$(pushed)" "ANSIBLE_SITE_VARS DEPLOY_SSH_KEY "
 check "override: 1 key left" same "$(nkeys)" 1
+
+# ---- B1: a failed start push must not let a routine green run pass the gate ---------------------
+fresh
+setrun 2030-01-01T10:15:00Z success   # green run after the old T, before the (future) push
+out=$(FAKE_GH_FAIL_NAME=ANSIBLE_SITE_VARS "$rot" start 2>&1); rc=$?
+check "B1: start with a failing push exits 1" test "$rc" -eq 1
+check "B1: start failure says start --resume" has "$out" 'start --resume'
+check "B1: start failure does not say re-run finish" hasnt "$out" 're-run finish|just re-run'
+check "B1: PUSHED_AT not recorded" same "$(get DEPLOY_SSH_KEY_NEXT_PUSHED_AT)" ""
+: >"$FAKE_LOG"
+out=$("$rot" finish 2>&1); rc=$?
+check "B1: finish refused" test "$rc" -eq 1
+check "B1: refusal points to start --resume" has "$out" 'start --resume'
+check "B1: nothing pushed" same "$(pushed)" ""
+check "B1: DEPLOY_SSH_KEY still empty" same "$(get DEPLOY_SSH_KEY)" ""
+out=$("$rot" start --resume 2>&1); rc=$?
+check "B1: start --resume succeeds (rc=$rc)" test "$rc" -eq 0
+check "B1: resume records PUSHED_AT" same "$(get DEPLOY_SSH_KEY_NEXT_PUSHED_AT)" 2030-01-01T10:30:00Z
+out=$("$rot" finish 2>&1); rc=$?
+check "B1: the old green run still does not pass" test "$rc" -eq 1
+setrun "$after_t" success
+out=$("$rot" finish 2>&1); rc=$?
+check "B1: a later green run lets finish proceed (rc=$rc)" test "$rc" -eq 0
+check "B1: PUSHED_AT and NEXT emptied" same "$(get DEPLOY_SSH_KEY_NEXT_PUSHED_AT)$(get DEPLOY_SSH_KEY_NEXT)" ""
+# NEXT set, PUSHED_AT set, but sops ANSIBLE_SITE_VARS lost the new key: refused.
+fresh
+"$rot" start >/dev/null 2>&1
+setrun "$after_t" success
+echo '""' | sops set --value-stdin "$PTT_SOPS_FILE" '["ANSIBLE_SITE_VARS"]'
+out=$("$rot" finish 2>&1); rc=$?
+check "B1: finish refuses when sops ANSIBLE_SITE_VARS lacks the new key" test "$rc" -eq 1
+check "B1: ... and points to start --resume" has "$out" 'start --resume'
+# T older than PUSHED_AT (the production secret was replaced by something older): refused.
+fresh
+"$rot" start >/dev/null 2>&1
+setrun "$after_t" success
+printf '[{"name":"ANSIBLE_SITE_VARS","updatedAt":"%s"}]\n' "$before_t" >"$FAKE_PROD_SECRETS"
+out=$("$rot" finish 2>&1); rc=$?
+check "B1: finish refuses when T < PUSHED_AT" test "$rc" -eq 1
+
+# ---- N-d: a symlinked site.yml stays a symlink -------------------------------------------------
+fresh
+cp "$tmp/site.orig" "$tmp/real-site.yml"
+rm -f "$tmp/link-site.yml"
+ln -s "$tmp/real-site.yml" "$tmp/link-site.yml"
+PTT_SITE_VARS="$tmp/link-site.yml"
+out=$("$rot" start 2>&1); rc=$?
+check "symlink: start exits 0 (rc=$rc)" test "$rc" -eq 0
+check "symlink: site.yml is still a symlink" test -L "$tmp/link-site.yml"
+check "symlink: the target was updated" grep -q ' ptt-ci-deploy-20991231$' "$tmp/real-site.yml"
+PTT_SITE_VARS="$tmp/site.yml"
 
 # ---- failures ---------------------------------------------------------------------------------
 fresh

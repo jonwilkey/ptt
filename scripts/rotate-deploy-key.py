@@ -13,10 +13,11 @@ Subcommands (FILE is the site.yml path):
   add FILE "<type> <blob> <comment>"    append the entry after the last one (no-op when present)
   keep-newest FILE          keep only the newest entry whose comment is ptt-ci-deploy-<YYYYMMDD>;
                             EVERY other entry (any non-dated comment, extra deploy keys) is dropped
-  runs-after - T            gh "run list" JSON on stdin: ids of runs created after T, newest first
+  runs-after - T            gh "run list" JSON on stdin: ids of runs updated at or after T, newest first
   updated-at - NAME         gh "secret list --json name,updatedAt" JSON on stdin: updatedAt of NAME
-  job-green -               gh "run view --json jobs" JSON on stdin: exit 0 when the job named
-                            "ansible (site.yml)" concluded success (skipped does not count)
+  job-green - T             gh "run view --json jobs" JSON on stdin: exit 0 when the job named
+                            "ansible (site.yml)" concluded success (skipped does not count) and
+                            started after T (secrets are resolved when the job starts)
 Exit codes: 0 done, 1 failed (message on stderr; FILE unchanged or restored), 2 bad usage.
 """
 
@@ -91,7 +92,8 @@ def verify(old_text, new_text, expected):
 
 def write(path, old_text, new_text, expected):
     verify(old_text, new_text, expected)
-    d = os.path.dirname(os.path.abspath(path))
+    path = os.path.realpath(path)  # a symlinked site.yml stays a symlink to the updated file
+    d = os.path.dirname(path)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".site.yml.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
@@ -110,10 +112,11 @@ JOB = "ansible (site.yml)"
 
 
 def runs_after(raw, t):
-    """Ids of runs created after t (ISO-8601 UTC strings compare lexicographically)."""
+    """Ids of runs updated at or after t, newest first (ISO-8601 UTC strings compare
+    lexicographically). A job that started after t belongs to a run updated after t."""
     runs = json.loads(raw)
-    return [str(r["databaseId"]) for r in sorted(runs, key=lambda r: r["createdAt"], reverse=True)
-            if r["createdAt"] > t]
+    return [str(r["databaseId"]) for r in sorted(runs, key=lambda r: r["updatedAt"], reverse=True)
+            if r["updatedAt"] >= t]
 
 
 def updated_at(raw, name):
@@ -123,9 +126,10 @@ def updated_at(raw, name):
     raise KeyError(name)
 
 
-def job_green(raw):
+def job_green(raw, t):
     jobs = json.loads(raw).get("jobs", [])
-    return any(j.get("name") == JOB and j.get("conclusion") == "success" for j in jobs)
+    return any(j.get("name") == JOB and j.get("conclusion") == "success"
+               and str(j.get("startedAt", "")) > t for j in jobs)
 
 
 def main(argv):
@@ -148,9 +152,9 @@ def main(argv):
                   f"({type(e).__name__})", file=sys.stderr)
             return 1
         return 0
-    if cmd == "job-green" and len(argv) == 3:
+    if cmd == "job-green" and len(argv) == 4:
         try:
-            return 0 if job_green(sys.stdin.read()) else 1
+            return 0 if job_green(sys.stdin.read(), argv[3]) else 1
         except (ValueError, AttributeError, TypeError):
             return 1
     try:
