@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Helper for scripts/tailscale-policy-sync.sh: report, apply or pull the tailnet policy.
+"""Helper for scripts/tailscale-policy-sync.sh: report, apply or pull the policy.
 
-Reads secrets itself with `sops -d --extract` (argv carries only field names) and sends them only in
-HTTPS request bodies; never prints them. Run as `python3 -I`; needs PyYAML.
-Unverified against the real API: the validate response shape (handled loosely, see validate()).
+Reads secrets itself with `sops -d --extract` (argv carries only field names) and sends them only
+in HTTPS request bodies; never prints them. Run as `python3 -I`; needs PyYAML.
 """
 import argparse
 import difflib
@@ -134,15 +133,26 @@ def unrender(obj, logins):
     return obj
 
 
+def count_at(obj):
+    if isinstance(obj, dict):
+        return sum(count_at(v) for v in obj.values())
+    if isinstance(obj, list):
+        return sum(count_at(v) for v in obj)
+    return 1 if isinstance(obj, str) and "@" in obj else 0
+
+
 # ---- secrets ------------------------------------------------------------------------------------
 
 def sops_field(sops_file, name):
+    """The field's value; "" when it is empty. Fail when sops itself fails (no key, bad file)."""
     try:
         r = subprocess.run(["sops", "-d", "--extract", f'["{name}"]', sops_file],
                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return r.stdout.strip() if r.returncode == 0 else ""
+        raise Fail(f"sops -d failed for {name} (not run); check your age key")
+    if r.returncode != 0:
+        raise Fail(f"sops -d failed for {name} (rc {r.returncode}); check your age key")
+    return r.stdout.strip()
 
 
 def local_fields(inventory):
@@ -157,6 +167,8 @@ def field_values(sops_file, local, name):
     vals = [v.strip() for v in sops_field(sops_file, name).split(",") if v.strip()]
     if not vals:
         raise Fail(f"{name} is empty; fill it with: scripts/sops-prompt.sh {name}")
+    if name == ADMIN_FIELD and any("@" not in v for v in vals):
+        print(f"warning: a {name} entry has no @ (a mistyped login?)", file=sys.stderr)
     return vals
 
 
@@ -164,6 +176,14 @@ def field_values(sops_file, local, name):
 
 def snippet(raw):
     return raw.decode("utf-8", "replace")[:BODY_CAP]
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
 
 
 class Api:
@@ -178,9 +198,11 @@ class Api:
             h["Authorization"] = "Bearer " + self.token
         req = urllib.request.Request(self.base + path, data=body, method=method, headers=h)
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with OPENER.open(req, timeout=30) as r:
                 return r.status, r.headers, r.read()
         except urllib.error.HTTPError as e:
+            if 300 <= e.code < 400:
+                raise Fail(f"{method} {path}: unexpected redirect (HTTP {e.code}); not following")
             return e.code, e.headers, e.read()
         except (urllib.error.URLError, OSError) as e:
             raise Fail(f"{method} {path}: no response ({type(e).__name__})")
@@ -212,7 +234,7 @@ class Api:
             raise Fail("GET policy: response is not JSON")
 
     def validate(self, text):
-        """Stop on a non-200, or on a 200 whose body carries a message or data (test failures)."""
+        """Pass only on 200 with an empty body or a JSON object without message/data/errors."""
         status, _, raw = self.call(
             "POST", "/api/v2/tailnet/-/acl/validate", text.encode(),
             {"Content-Type": "application/hujson"})
@@ -222,14 +244,14 @@ class Api:
         try:
             data = json.loads(raw) if raw.strip() else {}
         except ValueError:
-            data = {}
-        if isinstance(data, dict) and (data.get("message") or data.get("data")):
+            raise Fail(f"validate: unexpected response {msg}")
+        if not isinstance(data, dict):
+            raise Fail(f"validate: unexpected response {msg}")
+        if any(k in data for k in ("message", "data", "errors")):
             raise Fail(f"validate failed: {msg}")
 
     def post_policy(self, text, etag):
-        headers = {"Content-Type": "application/hujson"}
-        if etag:
-            headers["If-Match"] = etag
+        headers = {"Content-Type": "application/hujson", "If-Match": etag}
         status, _, raw = self.call("POST", "/api/v2/tailnet/-/acl", text.encode(), headers)
         if status == 412:
             raise Fail("HTTP 412: the policy was edited (console?) since it was read; "
@@ -262,8 +284,13 @@ def run(args):
             fd = os.open(args.pull_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except OSError as e:
             raise Fail(f"cannot create {args.pull_path}: {e.strerror}")
+        pulled = unrender(live, logins)
         with os.fdopen(fd, "w") as f:
-            f.write(pretty(unrender(live, logins)))
+            f.write(pretty(pulled))
+        left = count_at(pulled)
+        if left:
+            print(f"warning: {left} strings with @ remain (logins not in {ADMIN_FIELD}?); "
+                  "replace them before committing", file=sys.stderr)
         print(f"wrote {args.pull_path} (comments are not kept; merge the changes into the file)")
         return 0
 
@@ -279,8 +306,11 @@ def run(args):
         return 0
     print(diff(live, want), end="")
     if args.mode == "report":
-        print("DRIFT: the live policy differs; scripts/tailscale-policy-sync.sh --apply replaces it")
+        print("DRIFT: the live policy differs; "
+              "scripts/tailscale-policy-sync.sh --apply replaces it")
         return 1
+    if not etag:
+        raise Fail("GET policy: no ETag; refusing an unconditional replace")
     api.validate(text)
     print("validate: OK (policy tests passed)")
     api.post_policy(text, etag)

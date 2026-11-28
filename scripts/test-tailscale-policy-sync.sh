@@ -80,13 +80,16 @@ class H(BaseHTTPRequestHandler):
         log(f"GET {self.path} accept={self.headers.get('Accept')}")
         if not self.authed():
             return self.send(401, b"{}")
-        self.send(200, json.dumps(state["live"]).encode(), [("ETag", state["etag"])])
+        hdrs = [] if state.get("no_etag") else [("ETag", state["etag"])]
+        self.send(200, json.dumps(state["live"]).encode(), hdrs)
 
     def do_POST(self):
         body = self.body()
         if self.path == "/api/v2/oauth/token":
             q = urllib.parse.parse_qs(body)
             log("TOKEN")
+            if state.get("token_401"):
+                return self.send(401, b"{}")
             if q.get("client_id") == [CID] and q.get("client_secret") == [SECRET]:
                 return self.send(200, json.dumps({"access_token": TOKEN}).encode())
             return self.send(401, b"{}")
@@ -97,6 +100,8 @@ class H(BaseHTTPRequestHandler):
             if state.get("validate_fail"):
                 return self.send(200, json.dumps({"message": "test(s) failed", "data": [
                     {"user": "tag:ci", "errors": ["denied by test"]}]}).encode())
+            if state.get("validate_raw"):
+                return self.send(200, state["validate_raw"].encode())
             return self.send(200, b"{}")
         if self.path.endswith("/acl"):
             log("POST if-match=%s ctype=%s" % (self.headers.get("If-Match"),
@@ -104,6 +109,8 @@ class H(BaseHTTPRequestHandler):
             open(LOG + ".body", "w").write(body)
             if state.get("post_412"):
                 return self.send(412, b'{"message":"precondition failed"}')
+            if "want" in state:
+                state["live"] = state["want"]
             return self.send(200, b"{}")
         self.send(404, b"{}")
 
@@ -161,10 +168,10 @@ if [ "$rc" -eq 0 ] && grep -q '^OK' <<<"$out" && [ "$(posts)" -eq 0 ]; then ok "
 if grep -q 'accept=application/json' "$tmp/req.log"; then ok "GET asks for JSON"; else bad "GET Accept header"; fi
 out=$("$sync" --apply 2>&1); rc=$?
 if [ "$rc" -eq 0 ] && [ "$(posts)" -eq 0 ] && ! grep -q VALIDATE "$tmp/req.log"; then ok "--apply on matching policy writes nothing"; else bad "--apply matching rc=$rc"; fi
-if grep -q SECRET "$tmp/req.log"; then bad "log leak"; fi
+if grep -q "$SECRET" "$tmp/req.log"; then bad "log leak"; fi
 
 # 2. Drift: diff + exit 1, no writes.
-start_server "{\"live\": $drifted, \"etag\": \"\\\"e2\\\"\"}"
+start_server "{\"live\": $drifted, \"want\": $LIVE, \"etag\": \"\\\"e2\\\"\"}"
 out=$("$sync" 2>&1); rc=$?
 if [ "$rc" -eq 1 ] && grep -q '^-.*"\*:\*"' <<<"$out" && grep -q '^--- live' <<<"$out" && [ "$(posts)" -eq 0 ]; then ok "drift: diff, exit 1, no writes"; else bad "drift rc=$rc: $out"; fi
 
@@ -173,6 +180,8 @@ out=$("$sync" --apply 2>&1); rc=$?
 if [ "$rc" -eq 0 ] && [ "$(posts)" -eq 1 ] && grep -q '^VALIDATE' "$tmp/req.log" \
   && grep -q 'if-match="e2" ctype=application/hujson' "$tmp/req.log" \
   && grep -q 'applied' <<<"$out"; then ok "--apply validates then posts once with If-Match"; else bad "--apply rc=$rc: $out"; fi
+out=$("$sync" --apply 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && [ "$(posts)" -eq 1 ] && grep -q '^OK' <<<"$out"; then ok "second --apply after a drift apply writes nothing"; else bad "second apply rc=$rc posts=$(posts)"; fi
 if [ "$(grep -n 'VALIDATE\|^POST' "$tmp/req.log" | head -1 | cut -d: -f2)" = "VALIDATE" ]; then ok "validate precedes post"; else bad "order"; fi
 if grep -q '// Admins: SSH and Prometheus' "$tmp/req.log.body" \
   && grep -q '"alice@github", "bob@github"' "$tmp/req.log.body" \
@@ -182,6 +191,18 @@ if grep -q '// Admins: SSH and Prometheus' "$tmp/req.log.body" \
 start_server "{\"live\": $drifted, \"etag\": \"\\\"e3\\\"\", \"validate_fail\": true}"
 out=$("$sync" --apply 2>&1); rc=$?
 if [ "$rc" -eq 1 ] && grep -q 'denied by test' <<<"$out" && [ "$(posts)" -eq 0 ]; then ok "validate failure: message, no POST, exit 1"; else bad "validate fail rc=$rc: $out"; fi
+
+# 4b. Validate: a 200 with an unparseable body, or a non-object, is not a pass; no POST.
+for raw in 'oops not json' '[1]'; do
+  start_server "{\"live\": $drifted, \"etag\": \"\\\"e3\\\"\", \"validate_raw\": \"$raw\"}"
+  out=$("$sync" --apply 2>&1); rc=$?
+  if [ "$rc" -eq 1 ] && grep -q 'validate: unexpected response' <<<"$out" && [ "$(posts)" -eq 0 ]; then ok "validate body '$raw': exit 1, no POST"; else bad "validate raw '$raw' rc=$rc: $out"; fi
+done
+
+# 4c. No ETag on GET: refuse before validate; no POST.
+start_server "{\"live\": $drifted, \"no_etag\": true}"
+out=$("$sync" --apply 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'no ETag' <<<"$out" && [ "$(posts)" -eq 0 ] && ! grep -q VALIDATE "$tmp/req.log"; then ok "missing ETag: refused before validate, no POST"; else bad "no etag rc=$rc: $out"; fi
 
 # 5. 412.
 start_server "{\"live\": $drifted, \"etag\": \"\\\"e4\\\"\", \"post_412\": true}"
@@ -217,9 +238,28 @@ if [ "$rc" -eq 0 ]; then ok "pulled file round-trips to no drift"; else bad "rou
 # 8. The OAuth secret and token never appear in output.
 all=$({ "$sync"; "$sync" --apply; } 2>&1)
 if ! grep -q "$SECRET\|$TOKEN" <<<"$all$(cat "$tmp/req.log")"; then ok "secret and token not in output"; else bad "secret or token leaked"; fi
-# Wrong credentials fail with a clean message.
+# The token endpoint rejecting the OAuth client: clean message, exit 1, no secret printed.
+start_server "{\"live\": $LIVE, \"etag\": \"\\\"e7\\\"\", \"token_401\": true}"
+out=$("$sync" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'OAuth token request' <<<"$out" && ! grep -q "$SECRET" <<<"$out"; then ok "token endpoint 401: clean error, exit 1"; else bad "token 401 rc=$rc: $out"; fi
+# Different logins than the live policy: drift is reported.
+start_server "{\"live\": $LIVE, \"etag\": \"\\\"e8\\\"\"}"
 out=$(PTT_TS_API_URL="$PTT_TS_API_URL" FAKE_LOGINS="x@github" "$sync" 2>&1); rc=$?
 if [ "$rc" -eq 1 ]; then ok "different logins: drift reported"; else bad "logins rc=$rc"; fi
+
+# sops itself failing (no key / bad file) is told apart from an empty field.
+mkdir -p "$tmp/sopsfail"
+printf '#!/bin/sh\necho "secret-stderr-text" >&2\nexit 7\n' >"$tmp/sopsfail/sops"
+chmod +x "$tmp/sopsfail/sops"
+out=$(PTT_SOPS_FILE="$tmp/github.sops.yaml" PATH="$tmp/sopsfail:$PATH" "$sync" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'sops -d failed' <<<"$out" && grep -q 'rc 7' <<<"$out" && ! grep -q 'secret-stderr-text' <<<"$out"; then ok "sops failure: distinct error"; else bad "sops fail rc=$rc: $out"; fi
+# A login without @ warns (value not printed).
+err=$(FAKE_LOGINS="alice@github, typo" "$sync" 2>&1 >/dev/null); rc=$?
+if grep -q 'has no @' <<<"$err" && ! grep -q 'typo' <<<"$err"; then ok "login without @ warns, value not printed"; else bad "no-@ warn: $err"; fi
+# --pull warns when strings with @ remain.
+start_server "{\"live\": $LIVE, \"etag\": \"\\\"e9\\\"\"}"
+out=$(FAKE_LOGINS="alice@github" "$sync" --pull "$tmp/pulled2.hujson" 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && grep -q 'strings with @ remain' <<<"$out" && ! grep -q 'bob' <<<"$out"; then ok "--pull warns about remaining @ strings"; else bad "pull warn rc=$rc: $out"; fi
 
 # 9. Usage.
 "$sync" --bogus >/dev/null 2>&1; rc=$?

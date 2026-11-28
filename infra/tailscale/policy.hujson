@@ -1,4 +1,4 @@
-// The WHOLE Tailscale tailnet policy for the ptt tailnet (HuJSON: comments and trailing commas ok).
+// The WHOLE Tailscale policy for the ptt tailnet (HuJSON: comments and trailing commas ok).
 // Edit it here, not in the console: scripts/tailscale-policy-sync.sh reports drift and --apply
 // replaces the live policy with this file. Setup: docs/runbooks/infra-bootstrap.md section 5.
 {
@@ -42,7 +42,10 @@
 
   // Checked by Tailscale on every policy change (and by the sync script's validate step before
   // --apply); a failing test rejects the policy. The admin tests use src "group:ptt-admins"
-  // (the docs allow a group as src), so no login name is needed in this public file.
+  // (the docs allow a group as src), so no login name is needed in this public file. The admin
+  // test checks the group's rules, not its members (a test src is one string, so the placeholder
+  // cannot expand there): a mistyped login still validates. The script warns on stderr for any
+  // TAILSCALE_ADMIN_LOGINS entry without an @.
   "tests": [
     {
       "src": "tag:ci",
