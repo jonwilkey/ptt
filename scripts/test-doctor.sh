@@ -192,6 +192,8 @@ FAKE_RUN="completed failure" run --only deploy
 if [ "$rc" -eq 1 ] && grep -q '^FAIL  *deploy' "$tmp/out"; then ok "failed workflow run: FAIL"; else bad "failed workflow run"; fi
 FAKE_RUN="in_progress " run --only deploy
 if [ "$rc" -eq 0 ] && has 'latest release server-v1.2.3 is deployed'; then ok "deploy in progress and deployed: OK"; else bad "deploy in progress"; fi
+FAKE_RUN="waiting " run --only deploy
+if [ "$rc" -eq 0 ] && grep -q '^WARN *deploy.*waiting for approval' "$tmp/out"; then ok "waiting run: WARN"; else bad "waiting run"; fi
 FAKE_RUN="" run --only deploy
 if [ "$rc" -eq 0 ] && has 'no runs'; then ok "no runs: SKIP"; else bad "no runs"; fi
 FAKE_RUN_FAIL=1 run --only deploy
@@ -241,7 +243,7 @@ lw() { : >"$FAKE_LOG"; env -u PTT_REPO_ROOT -u PTT_PROD_TFVARS -u PTT_SITE_VARS 
   PTT_SOPS_FILE="$PTT_SOPS_FILE" "$1/scripts/doctor.sh" --only local,rotation >"$tmp/out" 2>&1; rc=$?; }
 cp "$here/doctor.sh" "$tmp/main/scripts/doctor.sh"
 lw "$tmp/wt"
-if grep -q "linked worktree; local and rotation read the main checkout's files\$" "$tmp/out" && has "$tmp/main/infra" && ! has "$tmp/wt/infra"; then ok "linked worktree: WARN row, main checkout paths used"; else bad "linked worktree row"; fi
+if grep -q "sops, secrets and healthchecks use this worktree's committed sops files\$" "$tmp/out" && has "infra/tofu/bootstrap/terraform.tfvars missing" && ! has "prod/terraform.tfvars missing" && ! has "$tmp/wt/infra"; then ok "linked worktree: WARN row, main checkout paths used"; else bad "linked worktree row"; fi
 lw "$tmp/main"
 if ! has 'linked worktree'; then ok "main checkout: no worktree row"; else bad "main checkout shows worktree row"; fi
 

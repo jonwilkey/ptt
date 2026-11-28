@@ -257,7 +257,7 @@ check_local() {
     file=${spec%%|*}
     field=${spec#*|}
     if [ ! -f "$file" ]; then
-      row WARN local "${file#"$root"/} missing; values are in sops: $field (scripts/secrets-fill-local.sh)"
+      row WARN local "${file#"$local_root"/} missing; values are in sops: $field (scripts/secrets-fill-local.sh)"
       missing=1
     fi
   done
@@ -332,6 +332,7 @@ check_deploy() {
       "completed success") row OK deploy "$wf: last run succeeded" ;;
       "completed failure" | "completed timed_out" | "completed startup_failure") row FAIL deploy "$wf: last run ${out#completed }" ;;
       completed*) row WARN deploy "$wf: last run ${out#completed }" ;;
+      "waiting "*) row WARN deploy "$wf: waiting for approval" ;;
       *) row OK deploy "$wf: run in progress" ;;
     esac
   done
@@ -412,8 +413,8 @@ for c in json.load(sys.stdin).get("checks", []):
 }
 
 # ---- run -------------------------------------------------------------------------------------
-if [ "$linked" -eq 1 ] && { want local || want rotation; }; then
-  row WARN local "doctor running from a linked worktree; local and rotation read the main checkout's files"
+if [ "$linked" -eq 1 ] && { want local || want rotation || want sops || want secrets || want healthchecks; }; then
+  row WARN local "doctor running from a linked worktree; local and rotation read the main checkout's gitignored files; sops, secrets and healthchecks use this worktree's committed sops files"
 fi
 for c in "${all_checks[@]}"; do
   want "$c" || continue
