@@ -7,7 +7,7 @@
 # no-new-privileges, and a volume at /data, which is the only writable path. SQLite keeps its
 # transient files in memory (temp_store=MEMORY); SQLITE_TMPDIR points any that remain at /data.
 
-FROM golang:1.27.3-trixie@sha256:fbb7ae40b62ff8afe31662df570d39b4f5052ac32b90dae8e60d7657a20a74f4 AS build
+FROM golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee AS build
 
 # Build with exactly the toolchain in this image and the committed go.sum.
 ENV GOTOOLCHAIN=local \
