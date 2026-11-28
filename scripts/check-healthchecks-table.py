@@ -21,10 +21,11 @@ def seconds(text):
 
 
 def table_rows(md):
-    rows, on = [], False
+    rows, on, cols = [], False, {}
     for line in md.splitlines():
         if line.startswith("| Slug |"):
             on = True
+            cols = {c.strip(): i for i, c in enumerate(line.strip().strip("|").split("|"))}
             continue
         if on:
             if not line.startswith("|"):
@@ -32,7 +33,7 @@ def table_rows(md):
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
             if cells[0].startswith("---"):
                 continue
-            rows.append(cells)
+            rows.append({name: cells[i] for name, i in cols.items()})
     return rows
 
 
@@ -42,9 +43,9 @@ def main():
     with open(sys.argv[2]) as f:
         rows = table_rows(f.read())
     want = {}
-    for cells in rows:
-        slug = cells[0].strip("`")
-        sched, grace = cells[2], cells[3]
+    for row in rows:
+        slug = row["Slug"].strip("`")
+        sched, grace = row["Schedule"], row["Grace"]
         m = re.fullmatch(r"cron `([^`]+)`, (\S+)", sched)
         if m:
             want[slug] = {"schedule": m.group(1), "tz": m.group(2), "grace": seconds(grace)}

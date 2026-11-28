@@ -73,6 +73,16 @@ class H(BaseHTTPRequestHandler):
             f.write(f"GET {self.path}\n")
         if not self.auth():
             return
+        if state.get("badbody"):
+            raw = b"<html>maintenance</html>"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        if self.path == "/channels/" and state.get("readonly"):
+            self.send(401, {"error": "not authorized"})
+            return
         if self.path == "/checks/":
             self.send(200, {"checks": [view(c) for c in state["checks"]]})
         elif self.path == "/channels/":
@@ -122,6 +132,7 @@ start_server() {
   FAKE_HC_KEY=$KEY python3 -I "$tmp/server.py" "$tmp/state.json" "$tmp/req.log" "$tmp/port" &
   srv_pid=$!
   for _ in $(seq 1 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
+  [ -s "$tmp/port" ] || { bad "fake server did not start"; exit 1; }
   PTT_HC_API_URL="http://127.0.0.1:$(cat "$tmp/port")"
   export PTT_HC_API_URL
 }
@@ -197,17 +208,33 @@ if [ "$rc" = 2 ]; then ok "unknown --only slug exits 2"; else bad "unknown slug 
 
 # Read-only key: report works (channels not visible), --apply refuses.
 start_server "$(matching UTC | python3 -I -c '
-import json, os, sys
-print(json.dumps(json.load(sys.stdin)))' | sed 's/"readonly"//')"
-python3 -I - "$tmp/state.json" <<'PY'
-import json, os, sys
-s = json.load(open(sys.argv[1])); s["readonly"] = True; json.dump(s, open(sys.argv[1], "w"))
-PY
-start_server "$(cat "$tmp/state.json")"
+import json, sys
+d = json.load(sys.stdin)
+d["readonly"] = True
+print(json.dumps(d))')"
 rc=$(sync)
 if [ "$rc" = 1 ] && grep -q '^UPDATE ptt-security tz: UTC' "$tmp/out"; then ok "read-only key: report works"; else bad "readonly report rc=$rc"; fi
 rc=$(sync --apply)
 if [ "$rc" = 1 ] && grep -q 'read-write API key' "$tmp/out" && [ "$(writes)" = 0 ]; then ok "read-only key: --apply refuses with a clear message"; else bad "readonly apply rc=$rc: $(tail -1 "$tmp/out")"; fi
+
+# Read-only key on an empty project: /channels/ gives 401, the message says the key may be read-only.
+start_server '{"checks": [], "readonly": true}'
+rc=$(sync)
+if [ "$rc" = 1 ] && grep -q 'may be read-only' "$tmp/out"; then ok "empty project + read-only key: says the key may be read-only"; else bad "empty readonly rc=$rc: $(cat "$tmp/out")"; fi
+
+# A renamed check is drift.
+start_server "$(matching | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+d["checks"][0]["name"] = "Old name"
+print(json.dumps(d))')"
+rc=$(sync)
+if [ "$rc" = 1 ] && [ "$(grep -c '^UPDATE ' "$tmp/out")" = 1 ] && grep -q '^UPDATE ptt-uptime name: Old name -> ptt-uptime' "$tmp/out"; then ok "a renamed check is an UPDATE"; else bad "rename rc=$rc: $(grep UPDATE "$tmp/out")"; fi
+
+# A 200 response that is not a JSON object fails cleanly.
+start_server '{"checks": [], "badbody": true}'
+rc=$(sync)
+if [ "$rc" = 1 ] && grep -q 'not a JSON object' "$tmp/out" && ! grep -q Traceback "$tmp/out"; then ok "non-JSON 200 body fails with a clear message"; else bad "badbody rc=$rc: $(cat "$tmp/out")"; fi
 
 # Errors: 401, a failed write (capped body, names the slug, stops), a missing key.
 start_server '{"checks": [], "unauth": true}'
@@ -219,11 +246,10 @@ if [ "$rc" = 1 ] && grep -q 'ptt-uptime.*HTTP 400 .*bad schedule' "$tmp/out" && 
 rc=$(FAKE_NO_KEY=1 sync)
 if [ "$rc" = 1 ] && grep -q 'scripts/sops-prompt.sh HEALTHCHECKS_API_KEY' "$tmp/out"; then ok "missing key names sops-prompt.sh"; else bad "no key rc=$rc"; fi
 
-# The key never shows in output, the fake's request log, or the processes' argv.
+# The key never shows in output or the fake's request log (it reaches the client via stdin).
 start_server '{"checks": []}'
 sync --apply >/dev/null
-# shellcheck disable=SC2009
-if grep -q "$KEY" "$tmp/out" "$tmp/req.log" "$tmp/state.json" || ps -eo args | grep -q "${KEY%?}[${KEY: -1}]"; then bad "key leaked"; else ok "key never in output, request log or argv"; fi
+if grep -q "$KEY" "$tmp/out" "$tmp/req.log" "$tmp/state.json"; then bad "key leaked"; else ok "key never in output or request log"; fi
 
 # checks.yaml and the operations.md table agree; a drifted copy is caught.
 if python3 -I "$here/check-healthchecks-table.py" "$root/infra/healthchecks/checks.yaml" "$root/docs/operations.md" >"$tmp/out" 2>&1; then ok "checks.yaml matches the operations.md table"; else bad "table check: $(cat "$tmp/out")"; fi

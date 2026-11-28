@@ -3,6 +3,8 @@
 
 Reads the API key as the first line of stdin. Never prints it (it is only sent as a header).
 Run as `python3 -I`; needs PyYAML.
+Switching a check between simple and cron relies on Healthchecks.io switching its kind when the update
+carries schedule+tz (or timeout); upstream does, untested here.
 """
 import argparse
 import json
@@ -56,13 +58,19 @@ def read_get(api, path):
         raise Fail("HTTP 401: key rejected (use the project's API key from Project Settings > API Access)")
     if status != 200:
         raise Fail(f"GET /{path}: HTTP {status} {snippet(payload)}")
+    if not isinstance(payload, dict):
+        raise Fail(f"GET /{path}: HTTP 200 but the body is not a JSON object: {snippet(payload)}")
     return payload
 
 
 def desired_fields(check):
     if "schedule" in check:
-        return ["schedule", "tz", "grace"]
-    return ["timeout", "grace"]
+        return ["name", "schedule", "tz", "grace"]
+    return ["name", "timeout", "grace"]
+
+
+def desired_value(check, field):
+    return check["slug"] if field == "name" else check[field]
 
 
 def desired_body(check, channels):
@@ -108,7 +116,11 @@ def main():
         try:
             all_channels = {c["id"] for c in read_get(api, "channels/").get("channels", [])}
         except Fail as e:
-            print(f"healthchecks: {e}", file=sys.stderr)
+            msg = str(e)
+            if msg.startswith("HTTP 401") and not listing:
+                msg = ("HTTP 401 on /channels/: the key may be read-only; use a read-write key "
+                       "from Project Settings > API Access")
+            print(f"healthchecks: {msg}", file=sys.stderr)
             return 1
 
     drift = False
@@ -123,11 +135,11 @@ def main():
             continue
         diffs = []
         for field in desired_fields(want):
-            actual = have.get(field)
-            if actual == want[field]:
+            actual, desired = have.get(field), desired_value(want, field)
+            if actual == desired:
                 print(f"OK     {slug} {field} {actual}")
             else:
-                print(f"UPDATE {slug} {field}: {actual} -> {want[field]}")
+                print(f"UPDATE {slug} {field}: {actual} -> {desired}")
                 diffs.append(field)
         if channels == "*":
             if readonly:
