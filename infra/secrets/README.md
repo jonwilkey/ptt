@@ -59,3 +59,39 @@ stores `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIA
 refuses when the keystore field is already set and has no `--force`: replacing the release key
 breaks updates for every installed phone. It prints the public SHA-1 and SHA-256 fingerprints
 for the Firebase API key restriction.
+
+## Typing a console-issued secret into sops
+
+`scripts/sops-prompt.sh NAME [NAME...]` reads each value from the terminal with echo off and
+stores it in `github.sops.yaml` (`sops set`, never via argv). Each NAME must be a stored field
+in the inventory (not `transient`, `from_file` or `same_as`). Fields marked `multiline: true`
+in the inventory are read until a line holding a single `.` or end of input. Trailing
+whitespace on every line is stripped (it prints a warning, never the value), empty input is
+refused, and an already-set field asks `replace? [y/N]` first. Use it for any value a console
+shows once (Tailscale OAuth client, cloud API keys), then push with
+`scripts/gh-secrets-sync.sh --apply --only NAME,..`.
+
+## Rotating the deploy SSH key
+
+`scripts/rotate-deploy-key.sh start|finish|status [--yes]` rotates the CI deploy key in two
+phases so CI can log in at every step. The base role installs `base_deploy_ssh_keys`
+exclusively, and the `infra` workflow runs `site.yml` from the GitHub secret `ANSIBLE_SITE_VARS`,
+so the server must learn the new public key before GitHub gets the new private key.
+
+1. `start`: generates an ed25519 pair (comment `ptt-ci-deploy-<YYYYMMDD>`) in a temp dir,
+   appends the public key to `base_deploy_ssh_keys` in the local `site.yml` (old key kept),
+   stores the private key in sops `DEPLOY_SSH_KEY` (`--yes` if it is already set), refreshes
+   `ANSIBLE_SITE_VARS` in sops and pushes only that secret. `start --resume` redoes the refresh
+   and push after a failure.
+2. Run the `infra` workflow (`gh workflow run infra --ref main`) and approve the
+   `ansible (site.yml)` job in the `production` environment.
+3. `finish`: pushes `DEPLOY_SSH_KEY`, keeps only the newest `ptt-ci-deploy-*` entry, refreshes
+   and pushes `ANSIBLE_SITE_VARS`. Run `infra` once more; it logs in with the new key and
+   removes the old public key. Confirm it is green.
+4. `status` lists the entries by comment and fingerprint and says whether the sops private key
+   matches one.
+
+`site.yml` is edited as text, touching only the `base_deploy_ssh_keys` item lines (comments and
+the rest of the file stay byte-identical; `admin_users[].ssh_keys` is never touched). Each edit
+is verified with PyYAML (expected list, all other keys unchanged); on failure the file is
+restored. Paths are overridable with `PTT_SITE_VARS` and `PTT_SOPS_FILE`.

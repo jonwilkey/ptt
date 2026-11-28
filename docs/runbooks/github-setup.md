@@ -144,8 +144,15 @@ infra-bootstrap.md step 5 lets reach only `tag:ptt-server:22`.
    - Description: `ptt GitHub Actions`
    - Scopes: **Keys > Auth Keys: Write** only.
    - Tags: **`tag:ci`** only.
-3. Save the client ID as `TS_OAUTH_CLIENT_ID` and the secret as `TS_OAUTH_SECRET`
-   (`production` environment secrets). The secret is shown once.
+3. Type the values into the sops file (echo off; the secret is shown once) and push them:
+
+   ```sh
+   scripts/sops-prompt.sh TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET
+   scripts/gh-secrets-sync.sh --apply --only TS_OAUTH_CLIENT_ID,TS_OAUTH_SECRET
+   ```
+
+4. Run a deploy or the `infra` ansible job to prove the new client works. When replacing an
+   existing client, revoke the old one in the console only after that run is green.
 
 The `tailscale/github-action` step mints a pre-authorized, ephemeral auth key with this client
 for each job; the node leaves the tailnet when the job ends. Rotate the client yearly (generate a
@@ -153,25 +160,20 @@ new one, update both secrets, revoke the old one).
 
 ## 5. Deploy SSH key
 
-CI logs in to the server as the `deploy` user with a key used for nothing else. On a trusted
-laptop:
+CI logs in to the server as the `deploy` user with a key used for nothing else. The public half
+lives in `base_deploy_ssh_keys` in your local `site.yml` (and so in `ANSIBLE_SITE_VARS`); the
+private half is the secret `DEPLOY_SSH_KEY`. `scripts/rotate-deploy-key.sh` creates and rotates
+the pair without ever showing the private key (see `infra/secrets/README.md`):
 
 ```sh
-cd "$(mktemp -d)"
-ssh-keygen -t ed25519 -N '' -C ptt-ci-deploy -f ptt-deploy
-cat ptt-deploy.pub    # public half
-cat ptt-deploy        # private half
+scripts/rotate-deploy-key.sh start     # new key pair; old public key kept; pushes ANSIBLE_SITE_VARS
+gh workflow run infra --ref main       # approve the "ansible (site.yml)" job: server learns the new key
+scripts/rotate-deploy-key.sh finish    # pushes DEPLOY_SSH_KEY, drops the old public key
+gh workflow run infra --ref main       # approve again; it logs in with the new key, must be green
+scripts/rotate-deploy-key.sh status
 ```
 
-- **Public half** (`ptt-deploy.pub`): into `base_deploy_ssh_keys` in your local
-  `infra/ansible/inventory/group_vars/prod/site.yml`, and so also into `ANSIBLE_SITE_VARS`.
-  The `base` role installs it for `deploy`, usable only from Tailscale addresses.
-- **Private half** (`ptt-deploy`, including the `BEGIN`/`END` lines): the `production`
-  environment secret `DEPLOY_SSH_KEY`, and the password-manager vault.
-
-Then delete both files (`rm ptt-deploy ptt-deploy.pub`). To rotate: generate a new pair, add the
-new public key next to the old one, run `site.yml`, replace `DEPLOY_SSH_KEY`, then remove the old
-public key and run `site.yml` again.
+The first run ever works the same way (`start` with an empty `DEPLOY_SSH_KEY`).
 
 ## 6. `ANSIBLE_SITE_VARS`
 
