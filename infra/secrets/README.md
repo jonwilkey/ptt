@@ -80,18 +80,32 @@ so the server must learn the new public key before GitHub gets the new private k
 
 1. `start`: generates an ed25519 pair (comment `ptt-ci-deploy-<YYYYMMDD>`) in a temp dir,
    appends the public key to `base_deploy_ssh_keys` in the local `site.yml` (old key kept),
-   stores the private key in sops `DEPLOY_SSH_KEY` (`--yes` if it is already set), refreshes
-   `ANSIBLE_SITE_VARS` in sops and pushes only that secret. `start --resume` redoes the refresh
-   and push after a failure.
-2. Run the `infra` workflow (`gh workflow run infra --ref main`) and approve the
-   `ansible (site.yml)` job in the `production` environment.
-3. `finish`: pushes `DEPLOY_SSH_KEY`, keeps only the newest `ptt-ci-deploy-*` entry, refreshes
-   and pushes `ANSIBLE_SITE_VARS`. Run `infra` once more; it logs in with the new key and
-   removes the old public key. Confirm it is green.
-4. `status` lists the entries by comment and fingerprint and says whether the sops private key
-   matches one.
+   stores the private key in the local-scope sops field `DEPLOY_SSH_KEY_NEXT` (never pushed by a
+   full `gh-secrets-sync.sh --apply`; `--yes` replaces a stale one that has no dated entry),
+   refreshes `ANSIBLE_SITE_VARS` in sops and pushes only that secret. `start --resume` redoes
+   the refresh and push after a failure.
+2. Run the infra workflow: `gh workflow run infra.yml --ref main`. If the plan shows changes,
+   approve the `tofu apply (prod)` job FIRST, otherwise `ansible (site.yml)` is skipped. Then
+   approve `ansible (site.yml)` in `production` and wait until it is green.
+3. `finish`: first checks (read-only, via `gh`) that `ansible (site.yml)` concluded `success`
+   (skipped does not count) in a main run created after the `ANSIBLE_SITE_VARS` push; otherwise
+   it refuses before pushing anything. `--i-ran-site-yml` overrides this (prints a warning) for
+   a `site.yml` run made from a laptop. It then copies NEXT to `DEPLOY_SSH_KEY`, pushes it,
+   keeps only the newest `ptt-ci-deploy-*` entry, refreshes and pushes `ANSIBLE_SITE_VARS`, and
+   empties NEXT last. If it fails after that point it prints the recovery command
+   `scripts/secrets-fill-local.sh --force --only ANSIBLE_SITE_VARS && scripts/gh-secrets-sync.sh --apply --only ANSIBLE_SITE_VARS`;
+   re-running `finish` also works. Run infra once more; it logs in with the new key and removes
+   the old public key. Confirm it is green.
+4. `status` lists the entries by comment and fingerprint, whether the sops private keys match
+   one, and any extra entries.
+
+`keep-newest` drops every entry that is not a dated `ptt-ci-deploy-*` one, so a second deploy
+key in `base_deploy_ssh_keys` is removed by `finish`; `status` lists it under "extra entries".
+When the `maintenance` environment does not exist yet, the scripts remind you to sync
+`DEPLOY_SSH_KEY` and `TS_OAUTH_*` there once it does. CRLF `site.yml` files are refused; zero-indent
+list items are supported.
 
 `site.yml` is edited as text, touching only the `base_deploy_ssh_keys` item lines (comments and
-the rest of the file stay byte-identical; `admin_users[].ssh_keys` is never touched). Each edit
+the rest of the file stay byte-identical; `base_admin_users[].ssh_keys` is never touched). Each edit
 is verified with PyYAML (expected list, all other keys unchanged); on failure the file is
 restored. Paths are overridable with `PTT_SITE_VARS` and `PTT_SOPS_FILE`.

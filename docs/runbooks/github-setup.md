@@ -167,13 +167,14 @@ the pair without ever showing the private key (see `infra/secrets/README.md`):
 
 ```sh
 scripts/rotate-deploy-key.sh start     # new key pair; old public key kept; pushes ANSIBLE_SITE_VARS
-gh workflow run infra --ref main       # approve the "ansible (site.yml)" job: server learns the new key
-scripts/rotate-deploy-key.sh finish    # pushes DEPLOY_SSH_KEY, drops the old public key
-gh workflow run infra --ref main       # approve again; it logs in with the new key, must be green
+gh workflow run infra.yml --ref main     # approve tofu apply first if the plan has changes, then "ansible (site.yml)"; wait for green
+scripts/rotate-deploy-key.sh finish    # refuses unless that ansible job was green; pushes DEPLOY_SSH_KEY, drops the old public key
+gh workflow run infra.yml --ref main     # approve again; it logs in with the new key, must be green
 scripts/rotate-deploy-key.sh status
 ```
 
-The first run ever works the same way (`start` with an empty `DEPLOY_SSH_KEY`).
+The very first deploy key is not rotated: bootstrap it by running `site.yml` from the laptop, see
+`docs/runbooks/infra-bootstrap.md`.
 
 ## 6. `ANSIBLE_SITE_VARS`
 

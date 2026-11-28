@@ -53,6 +53,8 @@ keys = {k for k in sops if k != "sops"}
 for k in sorted(keys - stored):
     errors.append(f"{k}: in github.sops.yaml but not a stored inventory entry")
 for k in sorted(stored - keys):
+    if inv[k].get("scopes") == ["local"]:
+        continue  # a local entry may be absent from sops (the scripts treat it as empty)
     errors.append(f"{k}: stored inventory entry missing from github.sops.yaml")
 
 if errors:

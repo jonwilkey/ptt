@@ -1,27 +1,36 @@
 #!/usr/bin/env python3
 """Helper for rotate-deploy-key.sh: text edits of the base_deploy_ssh_keys list in site.yml.
 
-Only the list entries (lines "  - ssh-... comment" under a column-0 "base_deploy_ssh_keys:") are
-added or removed; every other byte of the file, comments and formatting included, is left alone.
+Only the list entries (lines "  - ssh-... comment" under a column-0 "base_deploy_ssh_keys:"; the
+items may be indented or sit at column 0) are added or removed; every other byte of the file, comments and formatting included, is left alone.
 The result is verified with PyYAML before and after writing: the list must be exactly the expected
 entries and every other top-level key must be unchanged; otherwise the file is restored (or never
-written) and the exit code is non-zero.
+written) and the exit code is non-zero. Files are written atomically (temp file in the same
+directory, then os.replace). A file with CRLF line endings is refused.
 
 Subcommands (FILE is the site.yml path):
   list FILE                 one line per entry: "<comment>\t<key type and blob>" (comment may be "-")
   add FILE "<type> <blob> <comment>"    append the entry after the last one (no-op when present)
-  keep-newest FILE          keep only the newest entry whose comment is ptt-ci-deploy-<YYYYMMDD>
+  keep-newest FILE          keep only the newest entry whose comment is ptt-ci-deploy-<YYYYMMDD>;
+                            EVERY other entry (any non-dated comment, extra deploy keys) is dropped
+  runs-after - T            gh "run list" JSON on stdin: ids of runs created after T, newest first
+  updated-at - NAME         gh "secret list --json name,updatedAt" JSON on stdin: updatedAt of NAME
+  job-green -               gh "run view --json jobs" JSON on stdin: exit 0 when the job named
+                            "ansible (site.yml)" concluded success (skipped does not count)
 Exit codes: 0 done, 1 failed (message on stderr; FILE unchanged or restored), 2 bad usage.
 """
 
+import json
+import os
 import re
 import sys
+import tempfile
 
 import yaml
 
 KEY = "base_deploy_ssh_keys"
 HEADER = re.compile(r"^" + KEY + r":[ \t]*(#.*)?$")
-ITEM = re.compile(r"^([ \t]+)-[ \t]+(\S.*?)[ \t]*$")
+ITEM = re.compile(r"^([ \t]*)-[ \t]+(\S.*?)[ \t]*$")
 DATED = re.compile(r"^ptt-ci-deploy-(\d{8})$")
 
 
@@ -31,6 +40,8 @@ class Fail(Exception):
 
 def locate(lines):
     """Return (header index, [(line index, indent, entry text)])."""
+    if "\r" in "".join(lines):
+        raise Fail("site.yml has CRLF line endings; convert it to LF first (e.g. dos2unix)")
     heads = [i for i, ln in enumerate(lines) if HEADER.match(ln.rstrip("\n"))]
     if len(heads) != 1:
         if re.search(r"^" + KEY + r":[ \t]*[\[\"'|>]", "".join(lines), re.M):
@@ -80,16 +91,41 @@ def verify(old_text, new_text, expected):
 
 def write(path, old_text, new_text, expected):
     verify(old_text, new_text, expected)
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(new_text)
+    d = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".site.yml.")
     try:
-        with open(path, encoding="utf-8", newline="") as f:
-            back = f.read()
-        verify(old_text, back, expected)
-    except Exception:
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.write(old_text)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(new_text)
+        os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+        with open(tmp, encoding="utf-8", newline="") as f:
+            verify(old_text, f.read(), expected)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
         raise
+
+
+JOB = "ansible (site.yml)"
+
+
+def runs_after(raw, t):
+    """Ids of runs created after t (ISO-8601 UTC strings compare lexicographically)."""
+    runs = json.loads(raw)
+    return [str(r["databaseId"]) for r in sorted(runs, key=lambda r: r["createdAt"], reverse=True)
+            if r["createdAt"] > t]
+
+
+def updated_at(raw, name):
+    for sec in json.loads(raw):
+        if sec.get("name") == name:
+            return sec["updatedAt"]
+    raise KeyError(name)
+
+
+def job_green(raw):
+    jobs = json.loads(raw).get("jobs", [])
+    return any(j.get("name") == JOB and j.get("conclusion") == "success" for j in jobs)
 
 
 def main(argv):
@@ -97,6 +133,26 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     cmd, path = argv[1], argv[2]
+    if cmd == "runs-after" and len(argv) == 4:
+        try:
+            print("\n".join(runs_after(sys.stdin.read(), argv[3])))
+        except (ValueError, KeyError, TypeError) as e:
+            print(f"rotate-deploy-key: bad gh run list JSON: {type(e).__name__}", file=sys.stderr)
+            return 1
+        return 0
+    if cmd == "updated-at" and len(argv) == 4:
+        try:
+            print(updated_at(sys.stdin.read(), argv[3]))
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            print(f"rotate-deploy-key: cannot find {argv[3]} in the gh secret list "
+                  f"({type(e).__name__})", file=sys.stderr)
+            return 1
+        return 0
+    if cmd == "job-green" and len(argv) == 3:
+        try:
+            return 0 if job_green(sys.stdin.read()) else 1
+        except (ValueError, AttributeError, TypeError):
+            return 1
     try:
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
