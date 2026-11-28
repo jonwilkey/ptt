@@ -89,6 +89,13 @@ cat >"$tmp/bin/age" <<'SH'
 #!/bin/sh
 echo "age v1.0"
 SH
+# CI's runner may have no shellcheck on PATH; the all-green run must not depend on the host.
+cat >"$tmp/bin/shellcheck" <<'SH'
+#!/bin/sh
+printf 'ShellCheck - shell script analysis tool\nversion: 0.0.1\n'
+SH
+printf '#!/bin/sh\necho "OpenTofu v0.0.1"\n' >"$tmp/bin/tofu"
+printf '#!/bin/sh\necho "ansible [core 0.0.1]"\n' >"$tmp/bin/ansible"
 cat >"$tmp/bin/gh" <<'SH'
 #!/bin/sh
 echo "gh $*" >>"$FAKE_LOG"

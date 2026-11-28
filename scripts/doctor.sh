@@ -107,14 +107,21 @@ sops_get() { sops -d --extract "[\"$1\"]" "$sops_file" 2>/dev/null; }
 # ---- tools -----------------------------------------------------------------------------------
 check_tools() {
   local t v
-  for t in sops age shellcheck; do
+  for t in sops age; do
     if command -v "$t" >/dev/null 2>&1; then
-      if [ "$t" = shellcheck ]; then v=$(shellcheck --version 2>&1 | sed -n 's/^version: //p'); else v=$(first_line "$t" --version); fi
+      v=$(first_line "$t" --version)
       row OK tools "$t: ${v:-present}"
     else
       row FAIL tools "$t: not installed"
     fi
   done
+  # Only scripts/test-scripts.sh needs shellcheck, so its absence is a WARN.
+  if command -v shellcheck >/dev/null 2>&1; then
+    v=$(shellcheck --version 2>&1 | sed -n 's/^version: //p')
+    row OK tools "shellcheck: ${v:-present}"
+  else
+    row WARN tools "shellcheck: not installed (needed by scripts/test-scripts.sh)"
+  fi
   if command -v gh >/dev/null 2>&1; then
     v=$(first_line gh --version)
     if gh auth status >/dev/null 2>&1; then
