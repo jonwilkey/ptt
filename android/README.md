@@ -248,7 +248,9 @@ errors, a Firebase SDK is calling a host the config does not allow; see the ADR 
 Every configuration is locked (`app/gradle.lockfile`, `buildSrc/gradle.lockfile`,
 `buildscript-gradle.lockfile`), which is what OSV-Scanner reads in CI, and every downloaded
 artifact must match a checksum in `gradle/verification-metadata.xml`. A build fails if either is
-out of date, so **after any dependency, plugin, or Gradle version change** (including each
+out of date. The `org.robolectric` group is resolved from Google's public Maven Central mirror
+(`settings.gradle.kts`), with Central as the fallback, because Central rate-limits CI runners on
+the large `android-all` jars; the checksums apply to either source. So **after any dependency, plugin, or Gradle version change** (including each
 Renovate monthly PR, which needs this step pushed to its branch) refresh both:
 
 ```sh

@@ -111,6 +111,16 @@ jobs:
       - name: Version logic tests (buildSrc)
         run: ./gradlew --no-daemon -p buildSrc test
 
+      # With a cold Gradle cache the three large Robolectric jars can hit Maven Central's rate limit
+      # (HTTP 429). Fetch just those first, retrying with backoff.
+      - name: Fetch Robolectric jars (retry on rate limit)
+        run: |
+          for wait in 0 60 180; do
+            sleep "$wait"
+            ./gradlew --no-daemon :app:syncRobolectricDeps && exit 0
+          done
+          exit 1
+
       # Dependency locking and verification (gradle.lockfile, gradle/verification-metadata.xml)
       # are enforced by every Gradle invocation here. Release signing is not part of CI.
       - name: ktlint, detekt, Android Lint, unit and Robolectric tests, debug build
