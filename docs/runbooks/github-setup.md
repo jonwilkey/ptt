@@ -12,49 +12,41 @@ user names). Only the two on/off switches are variables.
 
 ## 1. Repository settings
 
-**Settings > General > Pull Requests**: allow squash merging (Conventional Commit PR titles
-become the changelog).
+Run `scripts/github-configure.sh` (report) then `scripts/github-configure.sh --apply`. Desired
+state is `infra/github/settings.yaml`; `--only repo,actions,branch,tag-ruleset` limits it to this
+section. It sets:
 
-**Settings > Branches** (or a ruleset) for `main`:
+- Squash merging on (Conventional Commit PR titles become the changelog).
+- Branch protection on `main`: a pull request, the required checks (`OpenTofu plan (prod)` is
+  conditional; do not require it) plus `waivers`, no force pushes or deletion.
+- Actions: all actions allowed (every third-party action is pinned by commit SHA), read-only
+  `GITHUB_TOKEN`, and **create and approve pull requests: on** (release-please opens its release
+  PRs with `GITHUB_TOKEN`), fork PR workflows needing approval for all external contributors. If
+  the API does not expose the fork setting the script says UNKNOWN; set it by hand.
+- A tag ruleset on `server-v*` and `android-v*`: updates and deletions restricted, creation not
+  (release-please, acting as GitHub Actions, creates the tags), admin role bypass.
 
-- Require a pull request before merging.
-- Require status checks to pass: `server`, `server-image`, `actionlint`, `osv-scanner`,
-  `gitleaks`, `OpenTofu fmt and validate`, `Ansible (syntax check, ansible-lint)`,
-  `compose-smoke`. (`OpenTofu plan (prod)` is conditional; do not require it.)
-- Do not allow force pushes or deletion.
-
-**Settings > Actions > General**:
-
-- Actions permissions: allow actions and reusable workflows (every third-party action is pinned
-  by commit SHA).
-- Workflow permissions: **Read repository contents and packages permissions** (the default for
-  `GITHUB_TOKEN`; each job asks for what it needs).
-- **Allow GitHub Actions to create and approve pull requests: on.** release-please opens its
-  release PRs with `GITHUB_TOKEN`.
-- Fork pull request workflows: **Require approval for all external contributors**.
-
-**Settings > Rules > Rulesets > New tag ruleset** (optional): target `server-v*` and
-`android-v*`, restrict updates and deletions, and add the repository admin role to the bypass
-list. A pushed `server-v*` tag starts a release; with only admins having write access this is
-already limited to admins. Do not restrict creations unless release-please (acting as GitHub
-Actions) can still create tags, or releases stop.
+Manual fallback: the same settings are under Settings > General, Branches, Actions > General and
+Rules > Rulesets.
 
 ## 2. The `production` environment
 
-**Settings > Environments > New environment** `production` (if
-[infra-bootstrap.md](infra-bootstrap.md) step 7 already created it, edit it):
+Run `scripts/github-configure.sh --only environments` (report) then `--apply`; it creates or
+edits `production` (if [infra-bootstrap.md](infra-bootstrap.md) step 7 already created it) and
+prints the next step, `scripts/gh-secrets-sync.sh --apply`. Admins come from `GITHUB_ADMIN_LOGINS`
+in `infra/secrets/github.sops.yaml` (empty = the repo owner only). It sets:
 
-- **Required reviewers:** both admins. Any one approval releases the job (spec: "either admin's
-  approval").
+- **Required reviewers:** the admins. Any one approval releases the job.
 - **Prevent self-review: off.** With it on, the admin who merged a release PR could not approve
-  its deploy, so a deploy would always need the other admin. Turn it on if you want two-person
-  approval and accept that one admin alone cannot ship.
-- **Deployment branches and tags: Selected branches and tags**, with two rules:
+  its deploy, so a deploy would always need the other admin. Turn it on in the settings file for
+  two-person approval, accepting that one admin alone cannot ship.
+- **Deployment branches and tags: selected**, with these rules:
   - Branch `main`: release-please's calls of `server-release`, manual `server-release` runs
     (they run from `main`), `rollback-drill`, and the `infra` workflow.
   - Tag `server-v*`: `server-release` runs started by pushing a tag.
-  - Tag `android-v*`: `android-release` runs started by pushing a tag (its `publish` job). Its
-    runs from release-please and by hand run from `main`.
+  - Tag `android-v*`: `android-release` runs started by pushing a tag (its `publish` job).
+
+Manual fallback: Settings > Environments.
 
 Jobs that use it: `deploy-prod` / `deploy (production)` (called by `server-release` and
 `rollback-drill`), `android-release` / `publish to the server`, `infra` / `apply`,
@@ -63,20 +55,15 @@ starts.
 
 ## 2a. The `release` environment
 
-Holds the Android signing keystore. **Settings > Environments > New environment** `release`:
-
-- **Required reviewers:** both admins (the first of the two approvals an Android release needs;
-  the second is `production`, which publishes the APK).
-- **Prevent self-review: off**, for the same reason as `production`.
-- **Deployment branches and tags: Selected branches and tags**, with two rules:
-  - Branch `main`: release-please's calls of `android-release` and manual runs.
-  - Tag `android-v*`: runs started by pushing a tag.
+Holds the Android signing keystore. Created by `scripts/github-configure.sh` (section 2): the
+admins as required reviewers (the first of the two approvals an Android release needs; the second
+is `production`, which publishes the APK), prevent self-review off for the same reason as
+`production`, and rules for branch `main` (release-please's calls of `android-release` and manual
+runs) and tag `android-v*` (runs started by pushing a tag). The script also adds the `android-v*`
+tag rule to `production`, where `android-release` / `publish to the server` runs.
 
 Jobs that use it: `android-release` / `build and sign`. Only that job can read the environment
 secrets below, and nothing else in the repository can read them.
-
-Also add the tag rule `android-v*` to the `production` environment (section 2): `android-release`
-/ `publish to the server` runs there.
 
 **Create the release keystore** on a trusted laptop (once; the APK's signing certificate can
 never change without every phone reinstalling the app):
@@ -306,16 +293,14 @@ is done.
 
 ### The `maintenance` environment
 
-**Settings > Environments > New environment** `maintenance`:
-
-GitHub creates an environment automatically the first time a workflow names it, with no
-deployment branch rule and no secrets. If `maintenance` already exists (a workflow run or a
-pull request's checks may have created it), edit it rather than creating it, and make sure the
-settings below are all in place; an environment without the `main` rule is open to every branch.
+Run `scripts/github-configure.sh --only environments,workflows` (report) then `--apply`. It
+creates `maintenance` (GitHub also creates it, open to every branch, the first time a workflow
+names it; the script closes that), and enables the two scheduled workflows only once the
+environment, its secrets and `HC_PING_KEY` are in place (BLOCKED otherwise).
 
 - **Required reviewers: none.** That is the point of the environment.
-- **Deployment branches and tags: Selected branches and tags**, one rule: branch `main`. No tag
-  rule: only `main` may use it, and `weekly-maintenance` refuses to run from anywhere else.
+- **Deployment branches and tags: selected**, one rule: branch `main`. No tag rule: only `main`
+  may use it, and `weekly-maintenance` refuses to run from anywhere else.
 - **Environment secrets:** copies of the `production` environment's `TS_OAUTH_CLIENT_ID`,
   `TS_OAUTH_SECRET`, `DEPLOY_SSH_KEY`, `PTT_DOMAIN` and `SOPS_AGE_KEY` (the same values, from the
   password-manager vault; sections 4 to 6 say where each comes from). Nothing else: not

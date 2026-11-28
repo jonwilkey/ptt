@@ -14,7 +14,7 @@ fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
-scripts=(stop-daemons.sh check.sh refresh-locks.sh pr-status.sh test-scripts.sh gh-secrets-sync.sh test-gh-secrets-sync.sh secrets-fill-local.sh new-release-keystore.sh test-secrets-fill-local.sh sops-prompt.sh test-sops-prompt.sh rotate-deploy-key.sh test-rotate-deploy-key.sh)
+scripts=(stop-daemons.sh check.sh refresh-locks.sh pr-status.sh test-scripts.sh gh-secrets-sync.sh test-gh-secrets-sync.sh secrets-fill-local.sh new-release-keystore.sh test-secrets-fill-local.sh sops-prompt.sh test-sops-prompt.sh rotate-deploy-key.sh test-rotate-deploy-key.sh github-configure.sh test-github-configure.sh)
 for s in "${scripts[@]}"; do
   if bash -n "$here/$s"; then ok "bash -n $s"; else bad "bash -n $s"; fi
 done
@@ -81,6 +81,7 @@ if is_shutting_down "$tmp/gh" 9.9.9 222 && ! is_shutting_down "$tmp/gh" 9.9.9 11
 else bad "is_shutting_down"; fi
 
 if "$here/test-gh-secrets-sync.sh"; then ok "test-gh-secrets-sync.sh"; else bad "test-gh-secrets-sync.sh"; fi
+if "$here/test-github-configure.sh"; then ok "test-github-configure.sh"; else bad "test-github-configure.sh"; fi
 if "$here/test-secrets-fill-local.sh"; then ok "test-secrets-fill-local.sh"; else bad "test-secrets-fill-local.sh"; fi
 if "$here/test-sops-prompt.sh"; then ok "test-sops-prompt.sh"; else bad "test-sops-prompt.sh"; fi
 if "$here/test-rotate-deploy-key.sh"; then ok "test-rotate-deploy-key.sh"; else bad "test-rotate-deploy-key.sh"; fi

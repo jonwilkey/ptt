@@ -1,0 +1,88 @@
+# Desired GitHub repository settings, applied by scripts/github-configure.sh (report by default,
+# --apply to change). It replaces the click-through in docs/runbooks/github-setup.md sections 1,
+# 2, 2a and 10. Only the keys named here are managed; anything else is left as GitHub has it.
+# No logins live here: the admins come from GITHUB_ADMIN_LOGINS in infra/secrets/github.sops.yaml
+# (empty = the repo owner only).
+
+# Area "repo". Conventional Commit PR titles become the changelog, so squash merging must be on
+# (runbook section 1). Other merge methods are left alone; add allow_merge_commit or
+# allow_rebase_merge here to manage them.
+repo:
+  allow_squash_merge: true
+
+# Area "actions" (runbook section 1, Settings > Actions > General).
+actions:
+  # Each job asks for the permissions it needs; the default token is read-only.
+  default_workflow_permissions: read
+  # release-please opens its release PRs with GITHUB_TOKEN.
+  can_approve_pull_request_reviews: true
+  # Every third-party action is pinned by commit SHA, so allowing all is safe.
+  allowed_actions: all
+  # Settings > Actions > General > Fork pull request workflows. If the API does not expose it
+  # (404) the script reports UNKNOWN and prints the Settings path.
+  fork_pr_approval: all_external_contributors
+
+# Area "branch": classic branch protection on main (runbook section 1). The PUT replaces the
+# whole protection, so the script reads the current one and changes only what is listed here;
+# enforce_admins and every other field keep their current values unless named.
+branch:
+  name: main
+  require_pull_request: true
+  # false: a PR need not be rebased on the latest main to merge (no merge queue yet).
+  strict: false
+  # `OpenTofu plan (prod)` is conditional, so it is not required. `waivers` became required on
+  # 2026-11-28 (closes M6 exit-check item 6).
+  required_checks:
+    - server
+    - server-image
+    - actionlint
+    - osv-scanner
+    - gitleaks
+    - OpenTofu fmt and validate
+    - Ansible (syntax check, ansible-lint)
+    - compose-smoke
+    - waivers
+  allow_force_pushes: false
+  allow_deletions: false
+  # enforce_admins: true   # not set: keeps its current value (cannot lock out an admin)
+
+# Area "tag-ruleset": a pushed server-v* tag starts a release (runbook section 1). Updates and
+# deletions are restricted; creation is NOT, because release-please (acting as GitHub Actions)
+# creates the tags. The repository admin role may bypass.
+tag_ruleset:
+  name: release tags
+  patterns: ["refs/tags/server-v*", "refs/tags/android-v*"]
+  rules: [update, deletion]
+  bypass_actor_id: 5        # RepositoryRole "admin"
+  bypass_mode: always
+
+# Area "environments" (runbook sections 2, 2a, 10). reviewers: admins = GITHUB_ADMIN_LOGINS.
+# prevent_self_review is off so the admin who merged a release PR can approve its deploy; turn it on
+# for two-person approval at the cost that one admin alone cannot ship. Policies are what may use
+# the environment: branch and tag name patterns, nothing else (custom_branch_policies).
+environments:
+  production:
+    reviewers: admins
+    prevent_self_review: false
+    branches: [main]
+    tags: ["server-v*", "android-v*"]
+  release:                     # holds the Android signing keystore
+    reviewers: admins
+    prevent_self_review: false
+    branches: [main]
+    tags: ["android-v*"]
+  maintenance:                 # ADR 0012: weekly-maintenance deploys with nobody to approve
+    reviewers: none
+    prevent_self_review: false
+    branches: [main]           # only main may use it; an environment without this is open to all
+    tags: []
+
+# Area "workflows". Scheduled workflows run from the default branch as soon as they merge, and
+# fail without the maintenance environment and the ping key (runbook section 10, ADR 0012). The
+# script enables them only when the gate holds: the maintenance environment exists with a main-only
+# policy, its inventory secrets (scope maintenance) are present, and the repository secrets below
+# are present. Names are checked, never values.
+workflows:
+  enable: [weekly-maintenance, nightly-security]
+  gate_environment: maintenance
+  gate_repo_secrets: [HC_PING_KEY]
