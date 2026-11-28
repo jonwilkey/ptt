@@ -16,3 +16,5 @@ Written alongside the features they cover, mostly in milestone 6 (hardening and 
 | [operations.md](operations.md) | When something breaks, and the maintenance calendar: concrete commands for each situation |
 
 Run `scripts/doctor.sh` (read-only; `--quick` skips the checks that reach hosts other than GitHub) before and after any infra or secrets work, and monthly. It prints one OK/WARN/FAIL/SKIP row per check: tools, sops, GitHub secrets and settings, pending key rotation, local config files, deployed version, production health, and Healthchecks.io.
+
+Run `scripts/rollback-drill.sh pre`, then `start`, then `verify` for the [rollback drill](rollback-drill.md): it checks that production is idle and on a release with the drill build, dispatches the drill after you type `break production`, and afterwards checks the run, the restored snapshot, the schema version and the Healthchecks flips. `pre` and `verify` are read-only.
