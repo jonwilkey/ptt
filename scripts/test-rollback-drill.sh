@@ -53,11 +53,12 @@ case "$1 $2" in
   "workflow run") exit 0 ;;
   "run watch") exit 0 ;;
   "run list")
-    if [ -n "$st" ]; then
-      [ "${FAKE_BUSY:-}" = "$wf:$st" ] && echo 55
-      exit 0
-    fi
-    if [ -n "${FAKE_NO_RUN:-}" ]; then echo '[]'; else echo '[{"databaseId":777,"createdAt":"2099-01-01T00:00:00Z"}]'; fi ;;
+    case "$*" in
+      *workflowName*) echo "${FAKE_BUSY_JSON:-[]}"; exit 0 ;;
+    esac
+    if [ -n "${FAKE_NO_RUN:-}" ]; then echo '[]'
+    elif [ -n "${FAKE_RUNS_JSON:-}" ]; then echo "$FAKE_RUNS_JSON"
+    else echo '[{"databaseId":777,"createdAt":"2099-01-01T00:00:00Z"}]'; fi ;;
   "run view")
     if [ -n "${FAKE_RUN_ONCE:-}" ] && [ ! -e "$FAKE_RUN_ONCE" ]; then
       : >"$FAKE_RUN_ONCE"
@@ -69,8 +70,10 @@ case "$1 $2" in
     case "$*" in
       */contents/*) [ -n "${FAKE_NO_DRILL:-}" ] && exit 1
         case "$*" in *Dockerfile*) echo "ARG GO_TAGS=" ;; *) echo file ;; esac ;;
-      *jobs*) echo 11 ;;
-      *annotations*) echo "${FAKE_ANN:-[]}" ;;
+      "api user"*) echo me ;;
+      *jobs*) echo '{"jobs":[{"id":11,"name":"build the drill image","started_at":"2026-11-28T10:00:10Z","completed_at":"2026-11-28T10:03:00Z"},{"id":12,"name":"deploy / deploy (production)","started_at":"2026-11-28T10:04:00Z","completed_at":"2026-11-28T10:11:00Z"}]}' ;;
+      *annotations*) [ -n "${FAKE_ANN_FAIL:-}" ] && exit 1
+        echo "${FAKE_ANN:-[]}" ;;
     esac ;;
 esac
 SH
@@ -124,10 +127,14 @@ expect "pre FAIL on active sessions" 1 "FAIL  *prod.*wait"
 if [ ! -e "$tmp/state.json" ]; then ok "no state written on FAIL"; else bad "no state written on FAIL"; fi
 FAKE_NO_DRILL=1 t nostate pre
 expect "pre FAIL release without drill build" 1 "FAIL  *release.*drill build"
-FAKE_BUSY=deploy-prod.yml:in_progress t nostate pre
-expect "pre FAIL run in progress" 1 "FAIL  *runs.*deploy-prod"
-FAKE_BUSY=infra.yml:queued t nostate pre
+FAKE_BUSY_JSON='[{"workflowName":"weekly-maintenance","status":"in_progress"}]' t nostate pre
+expect "pre FAIL weekly-maintenance in progress" 1 "FAIL  *runs.*weekly-maintenance"
+FAKE_BUSY_JSON='[{"workflowName":"infra","status":"queued"}]' t nostate pre
 expect "pre FAIL run queued" 1 "FAIL  *runs.*infra"
+FAKE_BUSY_JSON='[{"workflowName":"release-please","status":"waiting"}]' t nostate pre
+expect "pre FAIL release-please waiting" 1 "FAIL  *runs.*release-please"
+FAKE_BUSY_JSON='[{"workflowName":"infra","status":"completed"},{"workflowName":"other","status":"in_progress"}]' t nostate pre
+expect "pre ignores completed and unrelated runs" 0 "0 FAIL"
 
 STDIN_FILE=/dev/null t nostate start
 expect "start refuses without the phrase" 1 "not confirmed"
@@ -139,6 +146,9 @@ printf 'break production\n' >"$tmp/phrase"
 STDIN_FILE="$tmp/phrase" t nostate start
 expect "start dispatches and prints the run" 0 "actions/runs/777"
 if [ "$(stateval run_id)" = 777 ] && grep -q "workflow run rollback-drill.yml.*confirm=break production" "$FAKE_LOG"; then ok "start records the run id"; else bad "start records the run id"; fi
+if grep -q 'run list.*--event workflow_dispatch.*--branch main.*--user me' "$FAKE_LOG"; then ok "start filters the run lookup"; else bad "start filters the run lookup"; fi
+FAKE_RUNS_JSON='[{"databaseId":901,"createdAt":"2099-01-01T00:05:00Z"},{"databaseId":888,"createdAt":"2099-01-01T00:00:00Z"},{"databaseId":700,"createdAt":"2000-01-01T00:00:00Z"}]' STDIN_FILE="$tmp/phrase" t nostate start
+if [ "$(stateval run_id)" = 888 ]; then ok "start picks the oldest run after dispatch"; else bad "start picks the oldest run after dispatch"; fi
 FAKE_NO_RUN=1 STDIN_FILE="$tmp/phrase" t nostate start
 expect "start reports a run it cannot find" 1 "not found"
 FAKE_NO_DRILL=1 STDIN_FILE="$tmp/phrase" t nostate start
@@ -146,7 +156,7 @@ if ! grep -q 'workflow run' "$FAKE_LOG"; then ok "start does not dispatch after 
 
 t state verify
 expect "verify happy path" 0 "0 FAIL"
-expect "verify prints the drill-log row" 0 '^| 2026-11-28 | 777 | success; 12 min;'
+expect "verify prints the drill-log row" 0 '^| 2026-11-28 | 777 | success; 7 min;'
 expect "verify prints TODO rows" 0 "TODO.*emails"
 RUNJ='{"status":"completed","conclusion":"failure","createdAt":"2026-11-28T10:00:00Z","updatedAt":"2026-11-28T10:12:00Z","url":"u"}'
 FAKE_RUN_JSON=$RUNJ t state verify
@@ -164,11 +174,16 @@ expect "verify FAIL on missing rolled-back dir" 1 "FAIL  *marks"
 FAKE_ANN='[{"message":"NO PRE-MIGRATION SNAPSHOT: x"}]' t state verify
 expect "verify FAIL on missing-snapshot annotation" 1 "FAIL  *annots"
 FAKE_FLIPS='[{"timestamp":"2026-11-28T10:05:00+00:00","up":1}]' t state verify
-expect "verify FAIL without an HC down flip" 1 "FAIL  *hc"
+expect "verify FAIL without an HC down flip" 1 "FAIL  *hc.*no down flip"
+FAKE_FLIPS='[{"timestamp":"2026-11-28T10:05:00+00:00","up":0}]' t state verify
+expect "verify FAIL with a down flip but no up flip" 1 "FAIL  *hc.*no up flip"
+FAKE_ANN_FAIL=1 t state verify
+expect "verify WARN when annotations cannot be read" 0 "WARN  *annots.*cannot read annotations for job 11"
 FAKE_RUN_JSON='{"status":"in_progress","conclusion":null,"createdAt":"2026-11-28T10:00:00Z","updatedAt":"2026-11-28T10:01:00Z","url":"u"}' t state verify
 expect "verify still running" 1 "still running, rerun verify later"
 FAKE_RUN_ONCE="$tmp/once" t state verify --wait
 expect "verify --wait watches then passes" 0 "0 FAIL"
+expect "verify --wait says it is waiting" 0 "waiting for run 777 .approve production"
 FAKE_HC_KEY='' t state verify
 expect "verify SKIP HC without a key" 0 "SKIP  *hc"
 t nostate verify --run 777

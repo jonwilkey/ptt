@@ -7,10 +7,15 @@ Each subcommand prints simple lines on stdout; exit 0 means the input parsed, 1 
   status               admin status --json: key=value lines (db_ok, schema, binary_schema, version, sessions)
   state-get FILE KEY   one string/number from the state file (empty when missing)
   state-set FILE K=V.. merge the pairs into the state file (mode 600)
-  pick-run SINCE       run id of the newest run created at or after SINCE (ISO UTC) in a gh run list JSON
+  pick-run SINCE       run id of the OLDEST run created at or after SINCE (ISO UTC) in a gh run list JSON
+  busy NAME...         gh run list JSON (workflowName,status): "name(status)" for active runs of the NAMEs
+  jobids               run jobs JSON: the job ids, one per line
+  jobspan              run jobs JSON: whole minutes from the deploy jobs' first start to last completion
   runinfo              gh run view JSON: "status conclusion createdAt updatedAt url"
-  annotations          check-run annotations JSON: "snapshot", "unknown" or "none" per the deploy scripts' warnings
-  flips START          Healthchecks flips JSON: "ok" when a down flip is followed by an up flip, else "no"
+  annotations          check-run annotations JSON: "snapshot", "unknown" or "none" per the deploy scripts' warnings;
+                       "error" (exit 1) when the input is not a JSON array
+  flips START          Healthchecks flips JSON: "ok" when a down flip is followed by an up flip, else
+                       "nodown" (no down flip) or "noup" (down but no up flip yet)
   find-check NAME      Healthchecks checks list JSON: the check's uuid or unique_key
   minutes A B          whole minutes between two ISO UTC times
 """
@@ -94,7 +99,7 @@ def main(argv):
         best = None
         for r in load():
             created = ts(r["createdAt"])
-            if created >= since and (best is None or created > best[0]):
+            if created >= since and (best is None or created < best[0]):
                 best = (created, r["databaseId"])
         if best is None:
             return 1
@@ -106,7 +111,14 @@ def main(argv):
         return 0
     if cmd == "annotations":
         found = "none"
-        for a in load():
+        try:
+            data = json.load(sys.stdin)
+        except ValueError:
+            data = None
+        if not isinstance(data, list):
+            print("error")
+            return 1
+        for a in data:
             msg = (a.get("message") or "") + " " + (a.get("title") or "")
             if "NO PRE-MIGRATION SNAPSHOT" in msg:
                 found = "snapshot"
@@ -118,7 +130,7 @@ def main(argv):
     if cmd == "flips":
         start = ts(args[0])
         seen_down = False
-        for f in sorted(load(), key=lambda x: x["timestamp"]):
+        for f in sorted(load(), key=lambda x: ts(x["timestamp"])):
             if ts(f["timestamp"]) < start:
                 continue
             if f.get("up") == 0:
@@ -126,7 +138,30 @@ def main(argv):
             elif f.get("up") == 1 and seen_down:
                 print("ok")
                 return 0
-        print("no")
+        print("noup" if seen_down else "nodown")
+        return 0
+    if cmd == "busy":
+        names = set(args)
+        states = {"in_progress", "queued", "pending", "requested", "waiting"}
+        out = []
+        for r in load():
+            if r.get("workflowName") in names and r.get("status") in states:
+                out.append("%s(%s)" % (r["workflowName"], r["status"]))
+        print(" ".join(sorted(set(out))))
+        return 0
+    if cmd == "jobids":
+        for j in load().get("jobs", []):
+            print(j["id"])
+        return 0
+    if cmd == "jobspan":
+        # Minutes from the first start to the last completion of the deploy jobs (the approval wait
+        # is not part of a job's started_at..completed_at).
+        spans = [j for j in load().get("jobs", []) if str(j.get("name", "")).startswith("deploy") and j.get("started_at") and j.get("completed_at")]
+        if not spans:
+            return 1
+        first = min(ts(j["started_at"]) for j in spans)
+        last = max(ts(j["completed_at"]) for j in spans)
+        print(max(0, round((last - first).total_seconds() / 60)))
         return 0
     if cmd == "find-check":
         for c in load().get("checks", []):

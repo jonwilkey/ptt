@@ -5,7 +5,8 @@
 #        scripts/rollback-drill.sh verify [--run ID] [--wait] [--state FILE] [--ssh-host HOST]
 #
 #   pre     READ-ONLY. Checks that the drill can start: gh login, the deployed release contains the
-#           drill build, no deploy-prod / infra / rollback-drill / server-release run in progress,
+#           drill build, no infra / rollback-drill / server-release / weekly-maintenance /
+#           release-please run active (deploy-prod only runs inside those),
 #           production database ok with no active sessions, public /healthz 200. Records version,
 #           schema version, time and deployed tag in the state file (default .drill/rollback-state.json,
 #           gitignored).
@@ -187,20 +188,17 @@ check_release() {
 }
 
 check_busy() {
-  local wf st ids busy=""
-  for wf in deploy-prod infra rollback-drill server-release; do
-    for st in in_progress queued waiting; do
-      if ! ids=$(gh run list -R "$repo" --workflow "$wf.yml" --status "$st" --json databaseId --jq '.[].databaseId' 2>/dev/null); then
-        row FAIL runs "cannot list $wf runs"
-        return
-      fi
-      if [ -n "$ids" ]; then busy="$busy $wf($st)"; fi
-    done
-  done
+  local list busy
+  # deploy-prod is workflow_call only: its jobs belong to its callers' runs, so list the callers.
+  if ! list=$(gh run list -R "$repo" -L 50 --json workflowName,status 2>/dev/null) ||
+    ! busy=$(py busy infra rollback-drill server-release weekly-maintenance release-please <<<"$list"); then
+    row FAIL runs "cannot list the workflow runs"
+    return
+  fi
   if [ -n "$busy" ]; then
-    row FAIL runs "not idle:$busy; wait for them to finish"
+    row FAIL runs "not idle: $busy; wait for them to finish"
   else
-    row OK runs "no deploy-prod, infra, rollback-drill or server-release run in progress or queued"
+    row OK runs "no infra, rollback-drill, server-release, weekly-maintenance or release-please run active"
   fi
 }
 
@@ -239,7 +237,7 @@ do_pre() {
 
 # ---- start -----------------------------------------------------------------------------------
 do_start() {
-  local phrase since n id
+  local phrase since n id me
   do_pre
   if [ "$(nfails)" -ne 0 ]; then
     finish
@@ -255,6 +253,11 @@ do_start() {
     echo "not confirmed; nothing was dispatched" >&2
     exit 1
   fi
+  me=$(gh api user --jq .login 2>/dev/null) || me=""
+  if [ -z "$me" ]; then
+    echo "cannot read the gh login; nothing was dispatched" >&2
+    exit 1
+  fi
   since=$(date -u -d '-30 seconds' +%Y-%m-%dT%H:%M:%SZ)
   if ! gh workflow run rollback-drill.yml -R "$repo" --ref main -f confirm='break production' >/dev/null; then
     echo "gh workflow run failed" >&2
@@ -262,7 +265,9 @@ do_start() {
   fi
   id=""
   for n in 1 2 3 4 5 6; do
-    id=$(gh run list -R "$repo" --workflow rollback-drill.yml -L 5 --json databaseId,createdAt 2>/dev/null | py pick-run "$since") || id=""
+    # Our dispatch: workflow_dispatch on main by this user; the oldest run since the dispatch.
+    id=$(gh run list -R "$repo" --workflow rollback-drill.yml --event workflow_dispatch --branch main \
+      --user "$me" -L 10 --json databaseId,createdAt 2>/dev/null | py pick-run "$since") || id=""
     if [ -n "$id" ]; then break; fi
     if [ "$n" -lt 6 ]; then sleep "$poll"; fi
   done
@@ -300,10 +305,6 @@ check_marks() {
 
 check_hc() {
   local key code ident epoch crc=0 res
-  if ! command -v sops >/dev/null 2>&1; then
-    row SKIP hc "sops not installed"
-    return
-  fi
   key=$(sops_get HEALTHCHECKS_API_KEY)
   if [ -z "$key" ]; then
     row SKIP hc "no HEALTHCHECKS_API_KEY in sops (scripts/sops-prompt.sh HEALTHCHECKS_API_KEY)"
@@ -323,6 +324,7 @@ check_hc() {
     return
   fi
   epoch=$(date -u -d "$run_created" +%s)
+  crc=0
   code=$(printf 'header = "X-Api-Key: %s"\n' "$key" |
     curl -sS --max-time 10 -K - -o "$tmp/flips.json" -w '%{http_code}' "$hc_api/checks/$ident/flips/?start=$epoch" 2>/dev/null) || crc=$?
   key=""
@@ -331,15 +333,16 @@ check_hc() {
     return
   fi
   res=$(py flips "$run_created" <"$tmp/flips.json") || res=""
-  if [ "$res" = ok ]; then
-    row OK hc "ptt-uptime went down and back up since the run start"
-  else
-    row FAIL hc "ptt-uptime did not flip down and then up since the run start"
-  fi
+  case "$res" in
+    ok) row OK hc "ptt-uptime went down and back up since the run start" ;;
+    nodown) row FAIL hc "ptt-uptime has no down flip since the run start: the outage was not seen" ;;
+    noup) row FAIL hc "ptt-uptime went down but has no up flip yet: not recovered, or the flip is late; rerun verify" ;;
+    *) row FAIL hc "cannot read the ptt-uptime flips" ;;
+  esac
 }
 
 do_verify() {
-  local info st concl run_end url ann jobs j s ver schema want_v want_s dur
+  local info st concl run_end url ann annerr jobs j s ver schema want_v want_s dur
   [ -n "$run_id" ] || run_id=$(py state-get "$state" run_id)
   if [ -z "$run_id" ]; then
     echo "no run id: pass --run ID (or run start first)" >&2
@@ -354,6 +357,7 @@ do_verify() {
   fi
   read -r st concl run_created run_end url <<<"$info"
   if [ "$st" != completed ] && [ "$wait_run" -eq 1 ]; then
+    echo "waiting for run $run_id (approve production if you haven't)..." >&2
     gh run watch "$run_id" -R "$repo" >/dev/null 2>&1
     info=$(gh run view "$run_id" -R "$repo" --json status,conclusion,createdAt,updatedAt,url 2>/dev/null | py runinfo) || info=""
     read -r st concl run_created run_end url <<<"$info"
@@ -371,28 +375,32 @@ do_verify() {
 
   # The deploy scripts emit ::warning:: annotations in capitals when no snapshot could be restored.
   ann=none
-  jobs=$(gh api "repos/$repo/actions/runs/$run_id/jobs" --jq '.jobs[].id' 2>/dev/null) || jobs=""
+  annerr=""
+  gh api "repos/$repo/actions/runs/$run_id/jobs?per_page=100" >"$tmp/jobs.json" 2>/dev/null || : >"$tmp/jobs.json"
+  jobs=$(py jobids <"$tmp/jobs.json" 2>/dev/null) || jobs=""
   if [ -z "$jobs" ]; then
     row WARN annots "cannot list the run's jobs; read the run summary for a missing-snapshot warning"
   else
     for j in $jobs; do
-      s=$(gh api "repos/$repo/check-runs/$j/annotations" 2>/dev/null | py annotations) || s=""
+      if ! s=$(gh api "repos/$repo/check-runs/$j/annotations?per_page=100" 2>/dev/null | py annotations) || [ -z "$s" ] || [ "$s" = error ]; then
+        annerr="$annerr $j"
+        continue
+      fi
       if [ "$s" = snapshot ]; then ann=snapshot; break; fi
       if [ "$s" = unknown ]; then ann=unknown; fi
     done
-    case "$ann" in
-      snapshot) row FAIL annots "a job warns that NO PRE-MIGRATION SNAPSHOT existed: only the image was rolled back" ;;
-      unknown) row WARN annots "a job warns it could not tell whether the deploy migrated; read the run summary" ;;
-      *) row OK annots "no missing-snapshot warning in the run's annotations" ;;
-    esac
+    if [ "$ann" = snapshot ]; then
+      row FAIL annots "a job warns that NO PRE-MIGRATION SNAPSHOT existed: only the image was rolled back"
+    elif [ -n "$annerr" ]; then
+      row WARN annots "cannot read annotations for job$annerr; read the run summary"
+    elif [ "$ann" = unknown ]; then
+      row WARN annots "a job warns it could not tell whether the deploy migrated; read the run summary"
+    else
+      row OK annots "no missing-snapshot warning in the run's annotations"
+    fi
   fi
 
-  domain=$(sops_get TOFU_RECORD_NAME)
-  if [ -n "$domain" ]; then
-    check_healthz
-  else
-    row FAIL healthz "no domain in sops (TOFU_RECORD_NAME)"
-  fi
+  check_healthz
 
   s=$(prod_status)
   if [ -z "$s" ]; then
@@ -424,10 +432,14 @@ do_verify() {
   finish
   # shellcheck disable=SC2181
   if [ $? -eq 0 ]; then
-    dur=$(py minutes "$run_created" "$run_end")
+    if dur=$(py jobspan <"$tmp/jobs.json" 2>/dev/null); then
+      dur="$dur min"
+    else
+      dur="$(py minutes "$run_created" "$run_end") min incl. approval wait"
+    fi
     echo
     echo "Drill log row (docs/runbooks/rollback-drill.md):"
-    echo "| ${run_created%%T*} | $run_id | success; $dur min; rolled back to $ver, schema $schema |"
+    echo "| ${run_created%%T*} | $run_id | success; $dur; rolled back to $ver, schema $schema |"
     exit 0
   fi
   exit 1

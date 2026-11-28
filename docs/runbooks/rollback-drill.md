@@ -13,8 +13,8 @@ alert path ([healthchecks-setup.md](healthchecks-setup.md)). Do not pause the ch
 ## Before you start
 
 `scripts/rollback-drill.sh` does the checking and the comparing. It needs `gh` (logged in), `ssh` to
-the production host, `curl` and `python3`; `sops` is optional (the Healthchecks check is skipped
-without it). The ssh host defaults to `ptt-prod`; set `--ssh-host` or `PTT_SSH_HOST` to change it.
+the production host, `curl` and `python3`; `sops` is required (the domain
+comes from `TOFU_RECORD_NAME`; only a missing `HEALTHCHECKS_API_KEY` skips the Healthchecks check). The ssh host defaults to `ptt-prod`; set `--ssh-host` or `PTT_SSH_HOST` to change it.
 The ssh user comes from your own ssh config (`~/.ssh/config`), not from the script.
 
 ```sh
@@ -28,7 +28,9 @@ overrides). It checks that:
 - The release behind the GHCR `deployed` tag **contains the drill build** (the drill SQL and Go
   files and the `GO_TAGS` build argument). A release cut before they merged does not; merge the
   pending server release PR and approve its deploy first.
-- No `deploy-prod`, `infra`, `rollback-drill` or `server-release` run is in progress or queued.
+- No `infra`, `rollback-drill`, `server-release`, `weekly-maintenance` or `release-please` run is
+  active (in progress, queued, pending, requested or waiting). `deploy-prod` is not checked: it only
+  runs inside those workflows.
 - Production reports `database: ok` and **no active sessions** (wait if a phone is mid-session).
 - `https://<server-name>/healthz` answers 200.
 
@@ -72,7 +74,7 @@ It records the `version` and `schema version` to compare afterwards. Fix every `
   `/data/rolled-back-*` directory (the failed database, kept for inspection), both newer than the
   run's start.
 - The Healthchecks `ptt-uptime` check flipped down and back up since the run started (`SKIP` if
-  `sops` or `HEALTHCHECKS_API_KEY` is unavailable).
+  `HEALTHCHECKS_API_KEY` is unavailable).
 
 Two things the script cannot see are printed as `TODO` rows. Check them yourself:
 
