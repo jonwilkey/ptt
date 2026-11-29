@@ -705,6 +705,18 @@ def cmd_status(a, st):
     d = named(devs, exact=LABEL)
     if d:
         row("OK" if d[0].get("connectedToControl") else "WARN", "tailscale", "ptt-drill present, %s" % ("online" if d[0].get("connectedToControl") else "offline"))
+        # Positive proof that the tailnet's ptt-drill is the scratch instance (also what to trust
+        # before accepting its new ssh host key: cloud-init regenerates host keys on a new instance).
+        ip = (inst or {}).get("main_ip")
+        dcode, dj = ts.call("GET", "/api/v2/device/%s?fields=all" % d[0].get("id"))
+        raw = ((dj or {}).get("clientConnectivity") or {}).get("endpoints") if dcode == 200 else None
+        if not isinstance(raw, list) or not ip or ip == "0.0.0.0":
+            row("WARN", "drill-ip", "cannot check ptt-drill's endpoints against the scratch IP (device HTTP %s)" % dcode)
+        elif any(isinstance(e, str) and e.rsplit(":", 1)[0].strip("[]") == ip for e in raw):
+            row("OK", "drill-ip", "ptt-drill's Tailscale endpoints include the scratch instance's IP")
+        else:
+            row("FAIL", "drill-ip", "ptt-drill's Tailscale endpoints do NOT include the scratch IP: this ptt-drill is "
+                                    "not the scratch instance; do not trust its ssh host key")
     else:
         row("WARN", "tailscale", "no device named ptt-drill yet")
     prod_dev = st.get("prod", "ts_device")
@@ -776,14 +788,20 @@ def cmd_check(a, st):
     def run(*cmd):
         return ssh_run_err(host, *cmd)
 
-    def ssh_down(rc, what):
+    def ssh_down(rc, what, err=""):
         if rc == 255:
-            fail("ssh", "cannot reach %s for: %s" % (host, what))
+            first = next((x.strip() for x in (err or "").splitlines() if x.strip()), "")
+            if "Host key verification failed" in first:
+                fail("ssh", "%s has an unknown ssh host key (expected: cloud-init makes new host keys on a new "
+                            "instance). Run `restore-drill.sh status` (drill-ip must be OK), compare "
+                            "`ssh-keyscan -t ed25519 %s | ssh-keygen -lf -` with what ssh shows, then `ssh %s true` "
+                            "and answer yes" % (host, host, host))
+            fail("ssh", "cannot reach %s for: %s%s" % (host, what, (": " + first[:200]) if first else ""))
 
     try:
         # 1. Identity. Nothing else runs before this passes.
-        rc, out, _ = run("sudo", "tailscale", "status", "--self", "--json")
-        ssh_down(rc, "tailscale status")
+        rc, out, err = run("sudo", "tailscale", "status", "--self", "--json")
+        ssh_down(rc, "tailscale status", err)
         try:
             me = json.loads(out)["Self"]
             name, online = me["HostName"], bool(me.get("Online"))
@@ -797,8 +815,9 @@ def cmd_check(a, st):
         row("OK", "identity", "remote Tailscale node is %s and Online" % DRILL_NAME)
         # The Vultr metadata service names the instance this box really is: a leftover ptt-drill
         # from an earlier drill would carry the right Tailscale name but another instance id.
-        rc, out, _ = run("curl", "-fsS", "-m", "5", "http://169.254.169.254/v1/instanceid")
-        ssh_down(rc, "metadata instanceid")
+        # /v1/instanceid is the legacy numeric id; the API's UUID is /v1/instance-v2-id.
+        rc, out, _ = run("curl", "-fsS", "-m", "5", "http://169.254.169.254/v1/instance-v2-id")
+        ssh_down(rc, "metadata instance-v2-id")
         want_id = st.get("scratch", "id")
         if rc != 0 or not out.strip():
             row("WARN", "identity", "Vultr metadata instance id unreachable (curl rc %d); cannot confirm this box is the drill instance" % rc)
@@ -1150,7 +1169,9 @@ def cmd_down(a, st):
                 continue
             row("FAIL" if stt == "down" else "WARN", "prod", "Healthchecks %s: %s" % (c.get("name"), stt))
         if code == 200 and checks:
-            row("OK", "prod", "Healthchecks: %d checks read, %d not up" % (len(checks), sum(1 for c in checks if c.get("status") != "up")))
+            notup = ["%s (%s)" % (c.get("slug") or c.get("name"), c.get("status")) for c in checks if c.get("status") != "up"]
+            row("OK", "prod", "Healthchecks: %d checks read, %d not up%s" % (
+                len(checks), len(notup), (": " + ", ".join(notup) + "; new = never pinged yet") if notup else ""))
     else:
         row("SKIP", "prod", "HEALTHCHECKS_API_KEY not in sops")
 
