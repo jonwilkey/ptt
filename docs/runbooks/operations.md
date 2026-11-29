@@ -246,7 +246,10 @@ Open the failed run (**Actions > weekly-maintenance**); its first lines say wher
 Every value lives in `infra/secrets/github.sops.yaml` ([ADR 0015](../adr/0015-github-secrets-in-sops.md)).
 Rotate there, then push with `scripts/gh-secrets-sync.sh --apply --only NAME,..`. A new one-time value goes
 into sops at once with `scripts/sops-prompt.sh NAME`. Revoke the old credential only after the new one is
-proven. `scripts/doctor.sh --only rotation` shows what is due.
+proven. `scripts/doctor.sh --only rotation` only reports a pending deploy-key rotation; the yearly
+rotations in the [maintenance calendar](#maintenance-calendar) are yours to remember.
+`gh-secrets-sync.sh` pushes every scope, so each rotation updates both the `production` and the
+`maintenance` copies ([ADR 0012](../adr/0012-weekly-maintenance-deploys-without-approval.md)).
 
 ### Firebase key
 
@@ -272,15 +275,15 @@ Project Settings > API Access, `scripts/sops-prompt.sh HEALTHCHECKS_API_KEY`, ru
 
 The ping key (after a suspected leak, or when an admin leaves): create a new one in Project Settings > Ping
 key, re-encrypt it into `infra/secrets/healthchecks-ping-key.sops.txt` (setup guide,
-[ping key](../setup.md#6-monitoring)), `scripts/gh-secrets-sync.sh --apply --only HC_PING_KEY`, let `infra`
+[ping key](../setup.md#44-the-ci-age-key-and-the-encrypted-secrets)), `scripts/gh-secrets-sync.sh --apply --only HC_PING_KEY`, let `infra`
 deploy it, check that all six checks still receive pings, then revoke the old key.
 
 ### Deploy key
 
 `scripts/rotate-deploy-key.sh start`, then `gh workflow run infra.yml --ref main`. If the plan shows
 changes, approve `tofu apply (prod)` first, then `ansible (site.yml)`. Then
-`scripts/rotate-deploy-key.sh finish` (it refuses unless that ansible job was green), run the infra
-workflow once more, and check with `scripts/rotate-deploy-key.sh status`. If `finish` fails part-way, re-run
+`scripts/rotate-deploy-key.sh finish` (it refuses unless that ansible job was green; after a laptop
+`site.yml` run use `--i-ran-site-yml`), run the infra workflow once more, and check with `scripts/rotate-deploy-key.sh status`. If `finish` fails part-way, re-run
 it. If CI's `ANSIBLE_SITE_VARS` and the local file drifted:
 `scripts/secrets-fill-local.sh --force --only ANSIBLE_SITE_VARS && scripts/gh-secrets-sync.sh --apply --only ANSIBLE_SITE_VARS`,
 then `finish` again.
@@ -299,17 +302,25 @@ then revoke the old one.
 
 ### Vultr keys
 
-Yearly. Two keys: `VULTR_API_KEY` (apply, production) and `VULTR_API_KEY_PLAN` (read-only, plans). In the
+Yearly. Two keys: `VULTR_API_KEY` (apply, production) and `VULTR_API_KEY_PLAN` (a repository secret for plans; it
+has `subscriptions_view` and `firewall`, so it can also change firewall groups). In the
 Vultr console create the replacement with the same access restrictions, `scripts/sops-prompt.sh <NAME>`,
 `scripts/gh-secrets-sync.sh --apply --only <NAME>`, run the `infra` workflow (plan, and apply if it
 shows changes), then delete the old key.
 
 ### CI age key
 
-`age-keygen -o ci-age.key`, replace `SOPS_AGE_KEY` in sops (`scripts/sops-prompt.sh SOPS_AGE_KEY`), put the
-new public key in `.sops.yaml` in place of the old one, `sops updatekeys` every `infra/secrets/*.sops.*`
-file except `github.sops.yaml`, delete `ci-age.key`, `scripts/gh-secrets-sync.sh --apply --only SOPS_AGE_KEY`,
-and merge. Run the `infra` workflow to prove CI still decrypts.
+Order matters, so CI can always decrypt:
+
+1. `age-keygen -o ci-age.key`. Add the new public key to `.sops.yaml` as an **extra** recipient (keep the
+   old one) and `sops updatekeys` every `infra/secrets/*.sops.*` file except `github.sops.yaml`. Merge.
+2. Put the new identity in sops (`scripts/sops-prompt.sh SOPS_AGE_KEY`), delete `ci-age.key`, and push it:
+   `scripts/gh-secrets-sync.sh --apply --only SOPS_AGE_KEY`.
+3. Run the `infra` workflow to prove CI decrypts with the new key.
+4. Remove the old public key from `.sops.yaml`, `sops updatekeys` the same files again, and merge.
+
+After a **leak** of the old key, `updatekeys` keeps the data key, and the old ciphertext is in git history,
+so rotate every secret those files contain too: the FCM key, the ping key and each other sops value.
 
 ### Keystore
 

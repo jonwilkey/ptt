@@ -1,15 +1,16 @@
 # Desired GitHub repository settings, applied by scripts/github-configure.sh (report by default,
-# --apply to change). It replaces the click-through; see docs/setup.md section 4.1. Only the keys named here are managed; anything else is left as GitHub has it.
+# --apply to change). It replaces the click-through; see docs/setup.md section 4.1. Only the keys
+# named here are managed; anything else is left as GitHub has it.
 # No logins live here: the admins come from GITHUB_ADMIN_LOGINS in infra/secrets/github.sops.yaml
 # (empty = the repo owner only).
 
 # Area "repo". Conventional Commit PR titles become the changelog, so squash merging must be on
-# (runbook section 1). Other merge methods are left alone; add allow_merge_commit or
+# (docs/setup.md section 4.1). Other merge methods are left alone; add allow_merge_commit or
 # allow_rebase_merge here to manage them.
 repo:
   allow_squash_merge: true
 
-# Area "actions" (runbook section 1, Settings > Actions > General).
+# Area "actions" (docs/setup.md section 4.1, Settings > Actions > General).
 actions:
   # Each job asks for the permissions it needs; the default token is read-only.
   default_workflow_permissions: read
@@ -21,7 +22,7 @@ actions:
   # (404) the script reports UNKNOWN and prints the Settings path.
   fork_pr_approval: all_external_contributors
 
-# Area "branch": classic branch protection on main (runbook section 1). The PUT replaces the
+# Area "branch": classic branch protection on main (docs/setup.md section 4.1). The PUT replaces the
 # whole protection, so the script reads the current one and changes only what is listed here;
 # enforce_admins and every other field keep their current values unless named.
 branch:
@@ -45,7 +46,7 @@ branch:
   allow_deletions: false
   # enforce_admins: true   # not set: keeps its current value (cannot lock out an admin)
 
-# Area "tag-ruleset": a pushed server-v* tag starts a release (runbook section 1). Updates and
+# Area "tag-ruleset": a pushed server-v* tag starts a release (docs/setup.md section 4.1). Updates and
 # deletions are restricted; creation is NOT, because release-please (acting as GitHub Actions)
 # creates the tags. The repository admin role may bypass.
 tag_ruleset:
@@ -55,7 +56,7 @@ tag_ruleset:
   bypass_actor_id: 5        # RepositoryRole "admin"
   bypass_mode: always
 
-# Area "environments" (runbook sections 2, 2a, 10). reviewers: admins = GITHUB_ADMIN_LOGINS.
+# Area "environments" (docs/setup.md section 4.1). reviewers: admins = GITHUB_ADMIN_LOGINS.
 # prevent_self_review is off so the admin who merged a release PR can approve its deploy; turn it on
 # for two-person approval at the cost that one admin alone cannot ship. Policies are what may use
 # the environment: branch and tag name patterns, nothing else (custom_branch_policies).
@@ -77,7 +78,7 @@ environments:
     tags: []
 
 # Area "workflows". Scheduled workflows run from the default branch as soon as they merge, and
-# fail without the maintenance environment and the ping key (runbook section 10, ADR 0012). The
+# fail without the maintenance environment and the ping key (docs/setup.md section 4.1, ADR 0012). The
 # script enables them only when the gate holds: the maintenance environment exists with a main-only
 # policy, its inventory secrets (scope maintenance) are present, and the repository secrets below
 # are present. Names are checked, never values.

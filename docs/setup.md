@@ -78,8 +78,10 @@ Do them together, saving each into sops as you go. Keep the sops commands next t
 
 ### 2.1 Vultr API keys
 
-Vultr console > Account > API. Two keys, each for its own API user, because the plan key runs on
-every pull request and must not be able to create anything.
+First sign in (or create the account), enable two-factor authentication and add a payment method.
+Then Vultr console > Account > API. Two keys, each for its own API user, because the plan key runs on
+every pull request and must not be able to create anything. If your account uses Vultr's newer
+organization roles and policies instead of the classic ACL, create the equivalent minimal policy.
 
 | Key | Vultr user | ACL | sops field |
 | --- | --- | --- | --- |
@@ -88,9 +90,13 @@ every pull request and must not be able to create anything.
 
 **Save:** `scripts/sops-prompt.sh VULTR_API_KEY VULTR_API_KEY_PLAN`.
 
-Vultr cannot restrict a CI key to GitHub's IP ranges, so these keys are not IP-restricted. The plan
-key can still change firewall groups (known residual risk). Keep a third key, restricted to your
-home IP, for laptop use; it never goes into GitHub.
+**Access Control:** GitHub-hosted runners use a large, changing set of addresses, so in each CI
+key's Access Control add "allow all IPv4" and "allow all IPv6". Vultr has no read-only firewall
+permission, so the plan key can still change firewall groups (known residual risk). Keep a third
+key, restricted to your home IP, for laptop use; it never goes into GitHub.
+
+If the first `tofu apply` (5.1) or the first CI plan fails with a permission error, add only the
+permission it names (or the equivalent policy on newer organization roles).
 
 ### 2.2 AWS check
 
@@ -159,14 +165,18 @@ Both admins take part: one creates the project, the other accepts the team invit
    `scripts/sops-prompt.sh HEALTHCHECKS_API_KEY`.
 3. Project > Integrations > Email: add each admin's address as its own integration (one per
    admin, so each can be muted alone). Settings > Team: invite the other admin.
-4. Project > Settings > Ping key: create it, then keep the page open: step 6.2 encrypts it into
+4. Project > Settings > Ping key: create it, then keep the page open: step 4.4 encrypts it into
    `infra/secrets/healthchecks-ping-key.sops.txt` (it has no sops field of its own; it is
    re-readable from the same page, so it cannot be lost).
 5. Each admin: Account settings > Email reports > reminders **daily**. Healthchecks.io emails once
    on a state change, and the daily reminder is what makes a check that stays down speak up again.
+   These reminders go to each account's own email address, not to the project integrations.
    Check the spam folder once and allow mail from Healthchecks.io.
+6. Create the checks now, so they exist before the first pings (5.3 onward):
+   `scripts/healthchecks-sync.sh --apply`. It reads `HEALTHCHECKS_API_KEY` from sops and talks to
+   the real Healthchecks.io project, so run it only once step 2 above is done.
 
-Success: all five sub-steps done; sops now holds the fields named in bold above. Check with
+Success: all sub-steps done; sops now holds the fields named in bold above. Check with
 `scripts/doctor.sh --only sops --quick`.
 
 ## 3. Bootstrap tofu and local config
@@ -216,7 +226,7 @@ All paths from the repo root. The tfvars files are gitignored and hold real valu
    `admin_users` is a list of `{name, ssh_public_keys}`, one entry per admin who may SSH in.
 5. Ansible site variables: `cp infra/ansible/inventory/group_vars/prod/site.yml.example
    infra/ansible/inventory/group_vars/prod/site.yml` and set `ptt_domain`, `base_admin_users` and
-   `base_deploy_ssh_keys` (leave the deploy key list for step 4.3; the file is gitignored and is the
+   `base_deploy_ssh_keys` (leave the deploy key list for step 5.2; the file is gitignored and is the
    source of `ANSIBLE_SITE_VARS`). Update the secret whenever this file changes, or the next
    infra run reverts it.
 6. **Fill sops from local config:**
@@ -301,28 +311,39 @@ age-keygen -o ci-age.key                         # prints the public key age1...
    (paste the file, finish with a line holding `.`), then delete `ci-age.key`.
 2. Put the CI public key in `.sops.yaml` as the second recipient of `infra/secrets/.*\.sops\..*`
    (not the `github.sops.yaml` rule). Existing files: `sops updatekeys <file>`.
-3. Encrypt the FCM key from 2.4. The ping key follows in 6.2.
+3. Encrypt the FCM key from 2.4 and the ping key from 2.5. Run from the repository root; only the
+   CI recipient from step 2 is needed (the files are encrypted to the admin and CI keys by the
+   `.sops.yaml` path rules). Neither plaintext may land in the repository.
 
    ```sh
-   cd infra/secrets
    sops --encrypt --filename-override infra/secrets/fcm-service-account.sops.json \
-     --input-type json --output-type json key.json > fcm-service-account.sops.json
-   shred -u key.json
-   grep -c 'PRIVATE KEY' fcm-service-account.sops.json   # must print 0
+     --input-type json --output-type json /path/to/private/fcm-key.json \
+     > infra/secrets/fcm-service-account.sops.json
+   shred -u /path/to/private/fcm-key.json
+   grep -c 'PRIVATE KEY' infra/secrets/fcm-service-account.sops.json   # must print 0
+
+   # ping key: a bare value with no trailing newline, so encrypt it as binary.
+   # Paste the key at the silent prompt (nothing is written to disk in plaintext).
+   read -rsp 'ping key: ' k; echo
+   printf %s "$k" | sops --encrypt --filename-override infra/secrets/healthchecks-ping-key.sops.txt \
+     --input-type binary --output-type binary /dev/stdin \
+     > infra/secrets/healthchecks-ping-key.sops.txt; unset k
    ```
 
-   Never commit the plaintext. The file is already listed in `app_secrets` in
-   `infra/ansible/inventory/group_vars/prod/main.yml` (`dest: fcm-service-account.json`), which makes
-   the app role write `PTTD_FCM_CREDENTIALS_FILE` into the compose `.env`. Commit it in a PR.
+   Never commit a plaintext. Both files are already listed in `app_secrets` in
+   `infra/ansible/inventory/group_vars/prod/main.yml` (`dest: fcm-service-account.json` and
+   `dest: healthchecks-ping-key`; nothing to uncomment), so the first Ansible run (5.3) needs them
+   to exist. The FCM entry makes the app role write `PTTD_FCM_CREDENTIALS_FILE` into the compose
+   `.env`. Commit both in a PR.
 4. `scripts/gh-secrets-sync.sh --apply --only SOPS_AGE_KEY` pushes it to `production` and
-   `maintenance`.
+   `maintenance`. Then, once the ping key file is merged, `scripts/gh-secrets-sync.sh --apply
+   --only HC_PING_KEY` pushes the ping key to GitHub (it is read from the encrypted file).
 
 ### 4.5 The Healthchecks ping key secret
 
 `HC_PING_KEY` is a repository secret read by `weekly-maintenance` and `nightly-security`. Without
-it they warn and skip the ping, and the check goes down. It is sourced from the encrypted file in
-6.2, so set it there. The label `security` must exist (the nightly scan opens issues with it); the
-scheduled workflows are switched on in 6.4.
+it they warn and skip the ping, and the check goes down. It is pushed from the encrypted file in
+4.4 (step 4); nothing else to do here. The scheduled workflows are switched on in 6.4.
 
 ## 5. Production apply, Ansible and the first deploy
 
@@ -365,41 +386,59 @@ does not leave half of the setup missing.
    PR touching `infra/tofu/` should now show a "No changes" comment from `OpenTofu plan (prod)`;
    close it. Leave the auth key unset for later plans, unless a plan creates or replaces the instance.
 
-### 5.2 Tailscale and deploy key generation (before the first Ansible run)
+### 5.2 The deploy key (generate it before the first Ansible run)
 
 Run `scripts/rotate-deploy-key.sh start` now: it generates the CI deploy key, adds its public half
 to `base_deploy_ssh_keys` in `site.yml`, stores the private half (`DEPLOY_SSH_KEY_NEXT`) and pushes
-`ANSIBLE_SITE_VARS`. Because the server does not know the key yet, run the first `site.yml` from
-your laptop (5.3), then `scripts/rotate-deploy-key.sh finish --i-ran-site-yml` moves it to
-`DEPLOY_SSH_KEY` and pushes it (its green-run check is overridden because CI did not run it).
+`ANSIBLE_SITE_VARS`. The server does not know the key yet, so 5.3 runs the first `site.yml` from
+your laptop and then finishes the rotation.
 
 ### 5.3 First Ansible run
 
-Why from a laptop: CI cannot log in until the `deploy` user and its key exist.
+Why from a laptop: CI cannot log in until the `deploy` user and its key exist. Do these in order:
 
-Follow [infra/ansible/README.md](../infra/ansible/README.md#first-run-after-tofu-apply-creates-the-host): from a tailnet machine run
-`site.yml` as yourself. It creates the `deploy` user, installs the deploy key and writes `/opt/ptt`.
-Then prove CI's path: `ssh -i <the deploy key> deploy@ptt-prod true` from a tailnet machine.
+1. **Laptop `site.yml`.** Follow [infra/ansible/README.md](../infra/ansible/README.md#first-run-after-tofu-apply-creates-the-host):
+   from a tailnet machine run `site.yml` as yourself. It creates the `deploy` user, installs the
+   deploy key and writes `/opt/ptt`. The encrypted FCM and ping key files from 4.4 must already be
+   merged, because `app_secrets` lists them. CI passes its `GITHUB_TOKEN` to Ansible as
+   `GHCR_TOKEN`; a laptop run needs its own `GHCR_TOKEN` only if the image is private (5.4.3).
+2. **Prove CI's login.** The private key lives only in sops (`DEPLOY_SSH_KEY_NEXT`), so extract it
+   to a private temporary file, test, and delete it:
 
-Set `ANSIBLE_ENABLED=true` (sops, then `gh-secrets-sync.sh --apply --only ANSIBLE_ENABLED`). Run
-**Actions > infra > Run workflow** on `main`: the plan shows no changes; approve the `ansible` job
-in `production`. A green run proves the OAuth client, the deploy key and the site vars together.
+   ```sh
+   k="$(mktemp)"; chmod 600 "$k"
+   sops -d --extract '["DEPLOY_SSH_KEY_NEXT"]' infra/secrets/github.sops.yaml > "$k"
+   ssh -i "$k" -o IdentitiesOnly=yes deploy@ptt-prod true && echo login-ok
+   shred -u "$k"
+   ```
+
+3. **Finish the rotation:** `scripts/rotate-deploy-key.sh finish --i-ran-site-yml`. It copies
+   `DEPLOY_SSH_KEY_NEXT` into `DEPLOY_SSH_KEY` and pushes it (its green-run check is overridden
+   because CI did not run `site.yml`).
+4. **Switch Ansible on:** set `ANSIBLE_ENABLED=true` (`sops edit`, then
+   `scripts/gh-secrets-sync.sh --apply --only ANSIBLE_ENABLED`).
+5. **Actions > infra > Run workflow** on `main` (this is also the "run the infra job once more"
+   that `finish` asks for): the plan shows no changes; approve the `ansible` job in `production`.
+   A green run proves the OAuth client, the deploy key and the site vars together.
 
 ### 5.4 First deploy
 
 1. Merge a `feat:` or `fix:` PR that touches `server/`. release-please opens a **release PR**.
-   Close and reopen it before merging, and again whenever release-please updates it
+   Close and reopen it (or push an empty commit) before merging, and again whenever release-please updates it
    ([ADR 0005](adr/0005-release-please-calls-server-release.md)): merging the unreopened PR does not start CI.
 2. Merging creates the tag `server-vX.Y.Z` and calls `server-release`. Approve
    `deploy (production)`. The deploy waits for `https://<your-domain>/healthz` and runs
    `deploy/smoke.sh`; the job summary shows the version, the image digest and a `cosign verify`
-   command. A failed deploy rolls back by itself ([operations](runbooks/operations.md#a-bad-release-or-a-bad-migration)).
+   command. A failed deploy rolls back by itself when an earlier release was deployed
+   ([operations](runbooks/operations.md#a-bad-release-or-a-bad-migration)); a failed first deploy
+   has nothing to roll back to and only fails, so fix the cause and re-run it.
 3. The first push of `ghcr.io/<owner>/<repo>/pttd` creates the package. Set its visibility: **public**
    is recommended. If private, add the repository under the package's Manage Actions access, and a
    laptop Ansible run needs a `GHCR_TOKEN` with `read:packages`.
 4. FCM check (after 4.4): `sudo docker compose -f /opt/ptt/compose.yaml logs --tail 50 pttd | grep -i fcm`
-   shows no "FCM is not configured" warning. With a phone enrolled:
-   `... exec pttd /pttd admin devices`, then `... admin test-push <device-id>`.
+   shows no "FCM is not configured" warning. The admin test push needs an enrolled phone, so do
+   it after 7.4 (7.3 re-checks): `... exec pttd /pttd admin devices`, then
+   `... admin test-push <device-id>`.
 
    | Message | Cause |
    | --- | --- |
@@ -417,39 +456,27 @@ Success: `https://<your-domain>/healthz` answers 200 and `scripts/doctor.sh --on
 Why after the first deploy: the scheduled workflows need a deployed release (the `deployed` tag)
 and the ping key must reach the server and CI.
 
-1. **Checks:** `scripts/healthchecks-sync.sh` (report) then `scripts/healthchecks-sync.sh --apply`.
+1. **Checks** (already created in 2.5; re-run to confirm or to attach new integrations):
+   `scripts/healthchecks-sync.sh` (report) then `scripts/healthchecks-sync.sh --apply`.
    It creates the six checks in `infra/healthchecks/checks.yaml` (`ptt-uptime`, `ptt-fcm`,
    `ptt-phones`, `ptt-snapshot`, `ptt-weekly`, `ptt-security`), attaches every email integration to
    each, and never deletes or pauses a check. Add integrations (2.5) first, or re-run to attach
    them. If the yaml and the table in [operations.md](operations.md#healthchecksio) differ, the table wins.
-2. **Ping key** (it lets anyone mark our checks up or down; treat it like the FCM key). Encrypt it as
-   a bare value with no trailing newline, to the admin key and the CI key (the `.sops.yaml` rule does this):
-
-   ```sh
-   cd infra/secrets
-   read -rs PING_KEY                                    # paste the key from 2.5, then Enter
-   printf %s "$PING_KEY" > healthchecks-ping-key.plain.txt   # gitignored name
-   unset PING_KEY
-   sops -e --filename-override infra/secrets/healthchecks-ping-key.sops.txt \
-     --input-type binary --output-type binary healthchecks-ping-key.plain.txt \
-     > healthchecks-ping-key.sops.txt
-   shred -u healthchecks-ping-key.plain.txt
-   ```
-
-   Check the encrypted file does not contain the key. In `group_vars/prod/main.yml` uncomment the
-   `{src: healthchecks-ping-key.sops.txt, dest: healthchecks-ping-key}` line under `app_secrets`.
-   `HC_PING_KEY` in GitHub is read from this same file (`from_file`):
-   `scripts/gh-secrets-sync.sh --apply --only HC_PING_KEY`.
-3. **Deploy it:** commit and merge a PR with the sops file and the `app_secrets` line. The `infra`
-   workflow runs; approve `ansible` in `production`. The `app` role writes the ping key file and the
-   `.env` line and recreates `pttd`, and the `snapshot` role installs the nightly snapshot timer.
+2. **Ping key.** Already encrypted and pushed in 4.4 (it lets anyone mark our checks up or down;
+   treat it like the FCM key). Nothing to do here; if the pings fail, check that file and
+   `HC_PING_KEY` first.
+3. **Deployed already:** the first Ansible run (5.3) wrote the ping key file and the `.env` line,
+   and the `snapshot` role installed the nightly snapshot timer. After a later change to the ping
+   key, merge it and approve `ansible` in `production` on the `infra` workflow; the `app` role
+   recreates `pttd`.
 4. **Seed the `deployed` tag if needed, then enable the schedule.** A deployed release creates the
    `deployed` tag; see [Notes](#notes) to seed it by hand. Then:
    `scripts/github-configure.sh --apply --only workflows` and run `weekly-maintenance` and
    `nightly-security` once each by hand at a quiet time (the weekly run deploys).
 5. **Confirm each check goes green** (on the server, `ssh <admin>@ptt-prod`):
    `sudo docker compose -f /opt/ptt/compose.yaml logs --tail 50 pttd | grep -i -E 'healthchecks|ping'`
-   must show no unset-key or `ping failed` lines.
+   must show no unset-key or `ping failed` lines. Also
+   `sudo docker compose -f /opt/ptt/compose.yaml exec pttd /pttd admin status`.
 
    | Check | Goes green | Make it happen now |
    | --- | --- | --- |
@@ -472,6 +499,12 @@ and the ping key must reach the server and CI.
    `sudo systemctl start ptt-snapshot.service` sends a good ping and both get an "up" email. Do
    **not** test by pausing: a paused check sends nothing, and a forgotten pause hides real outages.
 
+   Optional, a truly missed ping: `sudo systemctl stop ptt-snapshot.timer`; after the next 02:00
+   Pacific plus the 1 hour grace, `ptt-snapshot` goes down and both admins are emailed. Then
+   `sudo systemctl start ptt-snapshot.timer`. (Do not stop `pttd` for this: it takes the family's
+   pages down.) The [rollback drill](runbooks/rollback-drill.md) also proves the whole alert path
+   end to end: both admins get a `ptt-uptime` "down" and "up" email.
+
 ## 7. Android
 
 Why last: it needs the Firebase identifiers (2.4), a running server to enroll against, and the
@@ -489,8 +522,8 @@ release keystore whose SHA-1 the API key restriction needs.
    SHA-1 for the next step.** **Warning:** it refuses when the keystore is already set (and
    has no `--force`). Replacing the key breaks updates on every installed phone; a lost keystore means a new
    app identity and a reinstall on every phone
-   ([operations](runbooks/operations.md#signing-keystore-lost)). Also back the keystore up in the
-   password manager.
+   ([operations](runbooks/operations.md#signing-keystore-lost)). The keystore lives only in sops (the
+   script deletes its temp directory), so its backup is the admin age key from step 1.
 2. **Firebase identifiers.** Fill the four `PTT_FIREBASE_*` fields from `google-services.json`
    (downloaded to a private directory, not the repo) or from `~/.gradle/gradle.properties`:
 
@@ -498,6 +531,9 @@ release keystore whose SHA-1 the API key restriction needs.
    scripts/secrets-fill-local.sh --only PTT_FIREBASE_PROJECT_ID,PTT_FIREBASE_APP_ID,PTT_FIREBASE_API_KEY,PTT_FIREBASE_SENDER_ID \
      --google-services /path/to/google-services.json
    ```
+
+   If the file lists several Android clients, add `--firebase-package NAME` (the app's package name)
+   to pick the right one.
 
    Sources in the JSON: `project_info.project_id`, `client[0].client_info.mobilesdk_app_id`,
    `client[0].api_key[0].current_key`, `project_info.project_number`. The build fails if one of the
@@ -549,7 +585,10 @@ rotations: [runbooks/operations.md](runbooks/operations.md#key-rotation).
   `/opt/ptt/.env`):
   `docker buildx imagetools create --prefer-index=false --tag ghcr.io/<owner>/<repo>/pttd:deployed ghcr.io/<owner>/<repo>/pttd@sha256:<digest>`.
 - **Concurrency.** The deploy jobs share the group `deploy-production`: one runs, at most one
-  waits, a third cancels the waiting one. Session approvals wait up to 10 minutes.
+  waits, a third cancels the waiting one. The deploy and infra-ansible jobs wait up to 10 minutes for
+  active sessions to end, then fail without changing the host.
+- **A failed first deploy has nothing to roll back to:** there is no previous release, so the host
+  is left as it was; fix the cause and run the workflow again.
 - **Redeploy a release.** Actions > server-release > Run workflow, branch `main`, tag
   `server-vX.Y.Z`. The rebuilt image has a new digest; an older tag also copies that tag's
   `compose.yaml` and `Caddyfile`.
