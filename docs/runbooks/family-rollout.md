@@ -138,7 +138,8 @@ after the tests.
 
 Pass (spec): A page to an idle phone in Doze starts alerting within 5 s in at least 19 of 20 tries.
 
-Measured as: receiver plugged in via adb, screen off. Run `adb shell dumpsys deviceidle force-idle`,
+Measured as: receiver plugged in via adb, screen off. Run `adb shell dumpsys battery unplug` (a charging phone leaves Doze), then
+`adb shell dumpsys deviceidle force-idle`,
 confirm with `adb shell dumpsys deviceidle get deep` (IDLE), then page it from the other phone with
 Page. Time from the tap to ringing. 20 tries per receiving model, re-forcing idle each time. Repeat
 20 tries with `adb shell am set-standby-bucket com.example.ptt restricted`.
