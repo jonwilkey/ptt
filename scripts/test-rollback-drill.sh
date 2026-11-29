@@ -93,7 +93,7 @@ case "$last" in
   *blobs/*) printf '{"config":{"Labels":{"org.opencontainers.image.version":"1.2.3"}}}' ;;
   *healthz) printf '200' ;;
   */checks/) printf '{"checks":[{"name":"ptt-uptime","uuid":"u-1"}]}' >"$out"; printf '200' ;;
-  */flips/*) if [ -n "${FAKE_FLIPS+x}" ]; then printf "%s" "$FAKE_FLIPS" >"$out"; else printf "%s" '[{"timestamp":"2026-11-28T10:05:00+00:00","up":0},{"timestamp":"2026-11-28T10:09:00+00:00","up":1}]' >"$out"; fi; printf 200 ;;
+  */flips/*) if [ -n "${FAKE_FLIPS+x}" ]; then printf "%s" "$FAKE_FLIPS" >"$out"; else printf "%s" '{"flips":[{"timestamp":"2026-11-28T10:09:00+00:00","up":1},{"timestamp":"2026-11-28T10:05:00+00:00","up":0}]}' >"$out"; fi; printf 200 ;;
 esac
 SH
 chmod +x "$tmp/bin/"*
@@ -177,6 +177,10 @@ FAKE_FLIPS='[{"timestamp":"2026-11-28T10:05:00+00:00","up":1}]' t state verify
 expect "verify FAIL without an HC down flip" 1 "FAIL  *hc.*no down flip"
 FAKE_FLIPS='[{"timestamp":"2026-11-28T10:05:00+00:00","up":0}]' t state verify
 expect "verify FAIL with a down flip but no up flip" 1 "FAIL  *hc.*no up flip"
+FAKE_FLIPS='[{"timestamp":"2026-11-28T10:05:00+00:00","up":0},{"timestamp":"2026-11-28T10:09:00+00:00","up":1}]' t state verify
+expect "verify OK with a bare flips list (documented shape)" 0 "OK  *hc"
+FAKE_FLIPS='{"error":"x"}' t state verify
+expect "verify FAIL (no traceback) on an unexpected flips body" 1 "FAIL  *hc  *cannot read the ptt-uptime flips"
 FAKE_ANN_FAIL=1 t state verify
 expect "verify WARN when annotations cannot be read" 0 "WARN  *annots.*cannot read annotations for job 11"
 FAKE_RUN_JSON='{"status":"in_progress","conclusion":null,"createdAt":"2026-11-28T10:00:00Z","updatedAt":"2026-11-28T10:01:00Z","url":"u"}' t state verify
