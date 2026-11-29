@@ -321,7 +321,7 @@ person stopped it, or something is stuck); [Server down, VPS reachable](runbooks
 5. Writes the job summary (what failed, the image and snapshot it restored, where the failed
    database is kept) and fails the job: `::error::Deploy of <image> failed; rolled back to
    <previous>`. If step 4 failed too, the error says the rollback failed and a person is needed
-   ([runbook](runbooks/operations.md#a-bad-release-or-a-bad-migration)).
+   ([runbook](runbooks/operations.md#server-down-vps-reachable)).
 
 ### The `deployed` tag
 
@@ -661,7 +661,8 @@ name. Before its first normal boot it must lose all of that.
 5. Start `pttd` alone (`docker compose up -d --no-deps pttd`, FCM unset so pushes are disabled,
    no ping key) and check `curl 127.0.0.1:9090/internal/status`: healthy, schema at the
    expected version, roster present. Caddy is never started.
-6. Record the result and timings (`scripts/restore-drill.sh down` destroys the instance and the auth key), destroy the instance, remove `ptt-drill`
-   from the tailnet, and delete the temporary root password if you set one.
+6. Record the result and timings in the drill log (`check` prints the row).
+   `scripts/restore-drill.sh down` destroys the instance and firewall group and removes the `ptt-drill`
+   device and the auth key; delete the temporary root password if you set one.
 
 The spec's target for a real restore is under 60 minutes; the drill times the runbook from `scripts/restore-drill.sh prepare` through `check` against it.

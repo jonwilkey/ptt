@@ -25,8 +25,9 @@ ALLOWED_TARGETS = {
     "docs/adr/README.md": {"NNNN-title.md"},
 }
 
-FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
-HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)])\s")
+HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
 INLINE_LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*(<[^>]*>|[^)\s]*)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
 REF_DEF = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -45,18 +46,29 @@ def slugify(text):
 def scan(path):
     """Return (anchors, links): the heading slugs and (lineno, target) pairs of one file."""
     anchors, seen, links = set(), {}, []
-    fence = None
+    fence = None  # the opening fence's marker, e.g. "````" or "~~~"
+    in_list = False
     with open(path, encoding="utf-8") as fh:
         lines = fh.read().splitlines()
     for no, line in enumerate(lines, 1):
+        if fence is None:
+            if LIST_ITEM.match(line):
+                in_list = True
+            elif line.strip() and not line[0].isspace():
+                in_list = False
         m = FENCE.match(line)
         if m:
-            marker = m.group(1)
+            indent, marker, rest = len(m.group(1).expandtabs(4)), m.group(2), m.group(3)
             if fence is None:
-                fence = marker[0] * 3
-            elif marker[0] == fence[0] and len(marker) >= 3:
+                # Up to 3 spaces of indent, or any indent inside a list item. A backtick fence's
+                # info string cannot contain a backtick (that is an inline code span).
+                if (indent <= 3 or in_list) and not (marker[0] == "`" and "`" in rest):
+                    fence = marker
+                    continue
+            elif marker[0] == fence[0] and len(marker) >= len(fence) and not rest.strip() \
+                    and (indent <= 3 or in_list):
                 fence = None
-            continue
+                continue
         if fence:
             continue
         h = HEADING.match(line)
@@ -91,7 +103,10 @@ def markdown_files(root):
 def main(argv):
     root = None
     args = argv[1:]
-    if args == ["--root"] or args[:1] not in ([], ["--root"]):
+    if args in (["--help"], ["-h"]):
+        print(__doc__)
+        return 0
+    if args ==["--root"] or args[:1] not in ([], ["--root"]):
         print(__doc__.split("\n\n")[0], file=sys.stderr)
         return 2
     if args:

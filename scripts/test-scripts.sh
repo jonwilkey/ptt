@@ -106,11 +106,28 @@ cat >"$fx/README.md" <<'EOF'
 ```
 [fenced](gone.md)
 ```
+~~~
+[tilde](gone.md)
+~~~
+````
+```
+[four](gone.md)
+```
+[four2](gone.md)
+````
+1. step
+   ```
+   [listfence](gone.md)
+   ```
+[goodref]: docs/a.md#dup-2
+[badref]: docs/gone-ref.md
+[dup2](docs/a.md#dup-2) [hash](docs/a.md#c)
 EOF
-printf '# A\n\n## Section one\n\n## Dup\n\n## Dup\n' >"$fx/docs/a.md"
+printf '# A\n\n## Section one\n\n## Dup\n\n## Dup\n\n## Dup\n\n## C# ##\n' >"$fx/docs/a.md"
 fxout=$(python3 -I "$here/check-doc-links.py" --root "$fx"); fxrc=$?
-if [ "$fxrc" = 1 ] && [ "$(printf '%s\n' "$fxout" | wc -l)" = 2 ] \
+if [ "$fxrc" = 1 ] && [ "$(printf '%s\n' "$fxout" | wc -l)" = 3 ] \
   && printf '%s\n' "$fxout" | grep -q 'README.md:4: docs/missing.md -> missing file' \
+  && printf '%s\n' "$fxout" | grep -q 'README.md:22: docs/gone-ref.md -> missing file' \
   && printf '%s\n' "$fxout" | grep -q 'README.md:4: docs/a.md#nope -> missing anchor'; then
   ok "check-doc-links.py fixture"
 else bad "check-doc-links.py fixture: rc=$fxrc out=$fxout"; fi

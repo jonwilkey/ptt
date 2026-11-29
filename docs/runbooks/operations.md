@@ -74,7 +74,8 @@ curl -fsS 127.0.0.1:9090/internal/status
    images; snapshots are in `/data/snapshots`.
 6. If the last deploy is the suspect and was not rolled back automatically (a cancelled or
    timed-out deploy gets no rollback), rerun the **previous** release's deploy: **Actions >
-   server-release > Run workflow** with the previous `server-v<version>` tag, and approve it.
+   server-release > Run workflow** with the previous `server-v<version>` tag, and approve it
+   (or `gh workflow run server-release.yml -f tag=server-v<previous>`).
 7. If the host does not answer over Tailscale at all, use the Vultr web console
    ([infra/ansible/README.md](../../infra/ansible/README.md), "Lock-out recovery"), or go to
    [VPS lost or corrupted](#vps-lost-or-corrupted).
@@ -93,6 +94,7 @@ Check that production is healthy on the previous image:
 
 ```sh
 gh run list --workflow server-release.yml --limit 5     # the failed run; gh run view <id> --log-failed
+gh run list --workflow weekly-maintenance.yml --limit 5 # a bad deploy can come from the weekly run too
 ssh <admin>@ptt-prod 'sudo docker compose -f /opt/ptt/compose.yaml exec -T pttd /pttd admin status'
 ```
 
@@ -131,9 +133,10 @@ down. If the host answers, use [Server down, VPS reachable](#server-down-vps-rea
 Choose one:
 
 **A. Restore the latest Vultr backup** (preferred; keeps data). This is exactly the procedure the
-[restore drill](restore-drill.md) rehearses, minus the isolation: `scripts/restore-drill.sh up` shows
-the steps against a scratch instance, and the drill runbook has the console and rescue-ISO details.
-Restore the newest automatic backup onto the replacement instance, then boot normally. Do **not**
+[restore drill](restore-drill.md) rehearses, without the rescue-ISO isolation steps (the rescue ISO is
+drill-only). Restore the newest automatic backup onto the instance (Vultr console > ptt-prod >
+Backups > Restore), then boot normally. Do not use `scripts/restore-drill.sh` here: it only targets a
+scratch instance. Do **not**
 remove `ptt-prod` from the tailnet: the restored disk is the same node (it carries production's
 `/var/lib/tailscale`, the same `100.x` addresses that `20-ptt-listen.conf` and node-exporter rely
 on), and removing it first locks admins and CI out. Make sure the old instance is destroyed or
@@ -145,8 +148,23 @@ state. Only if the instance is gone, restore onto a new one, move the reserved I
 **B. A fresh VPS from OpenTofu.** `tofu apply` in `infra/tofu/prod` recreates the instance and
 reuses the reserved IP ([setup guide](../setup.md#5-production-apply-ansible-and-the-first-deploy), section 5).
 It needs a fresh one-time Tailscale auth key and the Vultr apply key, and the lost node removed from
-the tailnet first. If your local config files (tfvars, `backend.hcl`, `site.yml`) are gone, refill
-them with `scripts/secrets-fill-local.sh` and check with `scripts/doctor.sh --only local`. The
+the tailnet first. If your local config files are gone, `scripts/doctor.sh --only local` names the sops
+field for each missing file; recreate each from its field in `infra/secrets/github.sops.yaml`:
+
+- `infra/ansible/inventory/group_vars/prod/site.yml` is the whole of field `ANSIBLE_SITE_VARS` (a
+  multi-line string):
+  `sops --decrypt --extract '["ANSIBLE_SITE_VARS"]' infra/secrets/github.sops.yaml > infra/ansible/inventory/group_vars/prod/site.yml`
+- `infra/tofu/backend.hcl` is one line, `bucket = "<TOFU_STATE_BUCKET>"` (see `infra/tofu/backend.hcl.example`).
+- `infra/tofu/prod/terraform.tfvars` is assembled from several fields: `zone_name` = `TOFU_ZONE_NAME`,
+  `record_name` = `TOFU_RECORD_NAME`, `admin_users` = `TOFU_ADMIN_USERS` (stored as a JSON list; HCL
+  accepts it as written). The other variables in `terraform.tfvars.example` are not in sops.
+- `infra/tofu/bootstrap/terraform.tfvars` takes `state_bucket_name` = `TOFU_STATE_BUCKET`, plus
+  `zone_name` and `record_name` as above; `github_repository` and `github_oidc_subject_prefix` are
+  not in sops ([setup guide](../setup.md), section 2).
+
+Extract a single value with `sops --decrypt --extract '["TOFU_ZONE_NAME"]' infra/secrets/github.sops.yaml`.
+Note that `scripts/secrets-fill-local.sh` copies the other way (local files into sops); it does not
+restore files. Check with `scripts/doctor.sh --only local`. The
 database is empty: restore it from a snapshot copied off the old disk if you still have one, or use C.
 
 Then, for A and B:
@@ -155,9 +173,9 @@ Then, for A and B:
    **Actions > infra > Run workflow**, approve the plan and the Ansible job. It writes `/opt/ptt`,
    the secrets (including the Healthchecks.io ping key) and the snapshot timer.
 2. Deploy the digest production should run: **Actions > server-release > Run workflow** with the
-   current `server-v<version>` tag and approve it. `.github/scripts/deployed-image.sh` prints the digest
-   the `deployed` tag names; after a fresh disk that image may be one the host no longer has, and the
-   deploy moves the tag.
+   current `server-v<version>` tag and approve it. `.github/scripts/deployed-image.sh` prints the image
+   the host runs (`PTTD_IMAGE` in `/opt/ptt/.env`, over ssh); it is empty on a fresh disk. The GHCR
+   `deployed` tag may name an image the host no longer has; the deploy moves the tag.
 3. Check `dc exec pttd /pttd admin status` and `dc exec pttd /pttd admin devices`, then
    `scripts/doctor.sh` (all rows OK, and `healthchecks` up within about 10 minutes).
 
@@ -375,7 +393,7 @@ Order matters, so CI can always decrypt:
 4. Remove the old public key from `.sops.yaml`, `sops updatekeys` the same files again, and merge.
 
 After a **leak** of the old key, `updatekeys` keeps the data key, and the old ciphertext is in git history,
-so rotate every secret those files contain too: the FCM key, the ping key and each other sop value.
+so rotate every secret those files contain too: the FCM key, the ping key and each other sops value.
 
 ### Keystore
 
@@ -383,9 +401,12 @@ Not rotated: a different signing key breaks updates on every installed phone. On
 compromised there is no recovery, and you release with a new key:
 
 1. Clear the `ANDROID_KEYSTORE_*` fields in sops (`scripts/new-release-keystore.sh` refuses to replace an
-   existing keystore), then run `scripts/new-release-keystore.sh`. It generates the keystore and updates the
-   `release` environment secrets and `ANDROID_SIGNING_CERT_SHA256` (see the
-   [setup guide](../setup.md#7-android)); push them with `scripts/gh-secrets-sync.sh --apply`.
+   existing keystore), then run `scripts/new-release-keystore.sh`. It writes only sops
+   (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+   `ANDROID_SIGNING_CERT_SHA256`; see the [setup guide](../setup.md#7-android)); push them with
+   `scripts/gh-secrets-sync.sh --apply`. Put the new release SHA-1 (the script prints it) into the
+   Firebase Android API key restriction (setup guide, section 7 step 3), or the newly signed app
+   cannot register with FCM.
 2. Publish a release (see [Android release](#android-release)).
 3. **Reinstall the app on every phone and enroll it again**: Android refuses an update signed with a
    different key, and the self-update check requires the old certificate.

@@ -24,8 +24,11 @@ unless the flag in the third column is given.
 | `rotate-deploy-key.sh` | Two-phase rotation of the CI deploy SSH key | Writes local config, GitHub and the VPS | Yearly, or when the key leaks |
 | `github-configure.sh` | Makes repository settings match `infra/github/settings.yaml` | Report; `--apply` writes to GitHub | Setup, and after a settings change |
 | `healthchecks-sync.sh` | Makes the Healthchecks.io checks match `infra/healthchecks/checks.yaml` | Report; `--apply` writes to Healthchecks.io | Setup, and after a check change |
-| `tailscale-policy-sync.sh` | Keeps the tailnet policy equal to `infra/tailscale/policy.hujson` | Report; `--apply` writes to Tailscale | Setup, and after a policy change |
+| `tailscale-policy-sync.sh` | Keeps the tailnet policy equal to `infra/tailscale/policy.hujson` | Report; `--apply` writes to Tailscale; `--pull PATH` writes a local file | Setup, and after a policy change |
 | `rollback-drill.sh` | `pre`, `start`, `verify` for the [rollback drill](rollback-drill.md) | `pre` and `verify` read-only; `start` dispatches the drill | Yearly drill |
-| `restore-drill.sh` | `prepare`, `up`, `rescue`, `boot`, `status`, `check`, `down` for the [restore drill](restore-drill.md) | Creates and removes only the scratch VPS and auth key it made; `status` and `check` read-only | Yearly drill |
+| `restore-drill.sh` | `prepare`, `up`, `rescue`, `boot`, `status`, `check`, `down` for the [restore drill](restore-drill.md) | Creates and removes only what it made: `prepare` writes local state and a Tailscale auth key, `up` creates the firewall group and the scratch instance, `down` removes them; `status` is read-only; `check` is not read-only (it starts `pttd` on the scratch host) | Yearly drill |
+| `restore-drill-rescue.sh` | Runs inside the rescue ISO on the scratch instance only: strips production's identity from the restored disk (`restore-drill.sh rescue` prints the command) | Writes the scratch disk only | Yearly drill, step 3 |
+| `setup-hooks.sh` | Installs the git hooks (public-repo hygiene) into the clone's shared hooks directory | Writes the clone's hooks | Once per clone, and when `.githooks/` changes |
+| `check-secrets-inventory.py` | Fails when the secrets inventory, the workflows and `github.sops.yaml` disagree | Read-only | Before a secrets or workflow change; runs in `test-scripts.sh` |
 | `check-doc-links.py` | Checks relative links and anchors in every tracked Markdown file | Read-only | Before a docs change; runs in `test-scripts.sh` |
 | `check.sh`, `stop-daemons.sh`, `refresh-locks.sh`, `pr-status.sh` | Developer tooling for builds, Gradle daemons, lockfiles and PRs (see `CLAUDE.md`) | Local only (`pr-status.sh` reads GitHub) | While developing |
