@@ -12,8 +12,8 @@ Put the **Family PTT** widget on your home screen. Each person has two buttons:
 - **Urgent**: rings loudly, even on silent or Do Not Disturb, and takes over their screen. Use it only
   when you really need them now.
 
-Under each name the widget says whether the phone is reachable. If it says a phone is offline or
-"may not ring", that person might not hear you.
+The dot next to each name shows if their phone can be reached: green is fine, orange means it may
+not ring, grey means it is offline. If it is not green, that person might not hear you.
 
 ## What you see after you page
 
@@ -21,7 +21,8 @@ You get a waiting notification and a word that changes as things happen:
 
 - **Sending**, then **Delivered** (their phone has it).
 - **Acknowledged**: they saw it but cannot talk yet. Wait for them.
-- **Answered**: they are ready, so start talking.
+- **Answered**: they picked up. Wait for them to speak first; **Hold to talk** turns on after they
+  finish (or after 10 seconds of quiet).
 - **Not delivered yet**, **No answer** or **Failed**: try again, or call them.
 
 While you wait, a "Waiting for ..." notification stays up. Tap **End** to stop paging.
@@ -41,15 +42,18 @@ urgent page shows a full-screen **Answer** button instead. If you cannot talk ri
 
 ## Missed pages
 
-A normal page rings for up to 15 minutes. If nobody answers, it stops and you get a
-"Missed page from ..." notification.
+A normal page rings for up to 15 minutes. If nobody answers, it stops. The person you paged gets a
+"Missed page from ..." notification, and you see **No answer**. An Urgent page keeps ringing until
+it is answered.
 
 ## If it stops working
 
-1. Open the app and tap **Setup**. Every row should say **OK**. For any row that says **Needs
-   attention**, tap **Open settings**, fix it, and come back.
+1. Open the app and tap **Setup**. Every row should say **OK** or **Nothing to check**. For any
+   row that says **Needs attention**, tap **Open settings**, fix it, and come back. A row that says
+   "Cannot be checked: please look" (the lock screen row) needs you to look at that setting yourself.
 2. A warning on the widget ("Setup needs attention: tap to fix") means the same thing: tap it.
-3. Try **Test alert** in the app, lock your phone, and check that it rings.
+3. At the bottom of the Setup screen, under **Test alert**, tap the button, lock your phone, and
+   check that it rings.
 4. Still stuck? Tell a parent.
 
 ## Updates
