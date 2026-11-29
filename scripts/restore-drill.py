@@ -262,14 +262,29 @@ def wait_restore(st, v, sid):
     isomounted the restored disk may be booting: halt at once and fail."""
     t0 = time.monotonic()
     left = False
+    blind = 0
+    warned = False
     while True:
         s = iso_state(v, sid)
+        if s is None:
+            blind += 1
+            if blind >= 3 and not warned:
+                warned = True
+                row("WARN", "iso", "cannot see ISO state (3 polls in a row without HTTP 200); watch the web console")
+        else:
+            blind = 0
         if s is not None and s != "isomounted":
-            guard_scratch(st, v)
-            hc, _ = v.call("POST", "/v2/instances/%s/halt" % sid)
-            fail("iso", "ISO state %r during the restore: the restored disk may have booted with production's "
-                 "identity. Halt sent to %s (HTTP %s). If the scratch instance booted the restored disk by "
-                 "mistake: %s." % (s, sid, hc, RECOVERY))
+            # Report first, so a failing guard or halt cannot hide the recovery steps.
+            row("FAIL", "iso", "ISO state %r during the restore: the restored disk may have booted with "
+                "production's identity. Halting %s now. If the scratch instance booted the restored disk by "
+                "mistake: %s." % (s, sid, RECOVERY))
+            try:
+                guard_scratch(st, v)
+                hc, _ = v.call("POST", "/v2/instances/%s/halt" % sid)
+                row("OK" if hc in (200, 201, 202, 204) else "FAIL", "iso", "halt sent to %s (HTTP %s)" % (sid, hc))
+            except Stop:
+                row("FAIL", "iso", "halt NOT sent (guard failed); halt %s in the Vultr console" % sid)
+            raise Stop()
         code, j = v.call("GET", "/v2/instances/" + sid)
         i = (j or {}).get("instance") or {}
         if code == 200 and i.get("server_status") not in (None, "ok"):
@@ -357,8 +372,9 @@ def require_tools(*tools):
 
 def cmd_prepare(a, st):
     require_tools("sops", "curl", "python3", "ssh")
-    if st.get("scratch", "id"):
-        fail("prepare", "state already holds a scratch instance; run `restore-drill.sh status` or `down` first")
+    if st.get("scratch", "id") or st.get("scratch", "fw_id"):
+        fail("prepare", "state already holds scratch resources (instance %s, firewall %s); run `restore-drill.sh "
+             "status` or `down` first" % (st.get("scratch", "id"), st.get("scratch", "fw_id")))
     host = a.ssh_host
     if not re.match(r"^[A-Za-z0-9._@-]+$", host):
         fail("ssh", "bad host name")
@@ -427,7 +443,6 @@ def cmd_prepare(a, st):
             else:
                 row("WARN", "authkey", "could not revoke the earlier auth key %s (HTTP %s); revoke it in the "
                     "Tailscale console (Settings > Keys)" % (old["id"], code))
-        endpoints = None
         if prod_dev:
             code, j = ts.call("GET", "/api/v2/device/%s?fields=all" % prod_dev)
             eps = ((j or {}).get("clientConnectivity") or {}).get("endpoints")
@@ -448,6 +463,10 @@ def cmd_prepare(a, st):
             row("WARN", "authkey", "create failed: HTTP %s; " % code + Tailscale.TODO_KEY)
     else:
         row("TODO", "authkey", Tailscale.TODO_KEY)
+        old = st.get("ts_key") or {}
+        if old.get("id"):
+            row("WARN", "authkey", "Tailscale is unavailable, so the earlier auth key %s could not be revoked and is "
+                "no longer recorded; revoke it in the Tailscale console (Settings > Keys)" % old["id"])
 
     st.d = {"prod": {"id": prod["id"], "label": prod.get("label"), "region": prod.get("region") or tf["region"],
                      "plan": prod.get("plan") or tf["plan"], "hostname": tf["hostname"], "ts_device": prod_dev,
@@ -599,7 +618,7 @@ def cmd_rescue(a, st):
     key = (st.get("ts_key") or {}).get("value") or ""
     if key and not re.match(r"^tskey-[A-Za-z0-9-]+$", key):
         fail("rescue", "the auth key in the state file is not a tskey-... value; not printing it")
-    extra =(" --auth-key " + key if key else "") + (" --root-password" if a.root_password else "")
+    extra = (" --auth-key " + key if key else "") + (" --root-password" if a.root_password else "")
     if not key:
         row("TODO", "rescue", "no auth key in the state file: runbook step 4 (tailscale up) stays manual")
     url = "https://raw.githubusercontent.com/%s/%s/%s" % (slug, commit, rel)
@@ -657,11 +676,16 @@ def cmd_status(a, st):
                               "ptt-prod connected, ptt-uptime green, ssh ptt-prod)")
     if prod_dev:
         code, j = ts.call("GET", "/api/v2/device/%s?fields=all" % prod_dev)
-        eps = sorted(((j or {}).get("clientConnectivity") or {}).get("endpoints") or []) if code == 200 else None
+        raw = ((j or {}).get("clientConnectivity") or {}).get("endpoints") if code == 200 else None
+        eps = sorted(raw) if isinstance(raw, list) else None
         ip = (inst or {}).get("main_ip")
         if eps is None:
-            row("TODO", "prod-endpoints", "device GET HTTP %s; check ptt-prod in the admin console" % code)
-        elif ip and any(e.rsplit(":", 1)[0] == ip for e in eps):
+            row("TODO", "prod-endpoints", "cannot check: device GET HTTP %s%s; check ptt-prod in the admin console"
+                % (code, "" if code != 200 else " has no clientConnectivity.endpoints"))
+        elif not ip or ip == "0.0.0.0":
+            row("WARN", "prod-endpoints", "cannot check production's endpoints against the scratch IP: no usable "
+                "scratch instance address (instance gone or no main_ip); check ptt-prod in the admin console")
+        elif any(e.rsplit(":", 1)[0].strip("[]") == ip for e in eps if isinstance(e, str)):
             row("FAIL", "identity", "production's Tailscale endpoints include the scratch IP %s: the restored disk is "
                                     "using production's node key. Stop it (restore-drill.sh down), then check ptt-prod" % ip)
         else:
@@ -774,7 +798,7 @@ def cmd_down(a, st):
                 continue
             row("FAIL" if stt == "down" else "WARN", "prod", "Healthchecks %s: %s" % (c.get("name"), stt))
         if code == 200 and checks:
-            row("OK", "prod", "Healthchecks: %d checks read" % len(checks))
+            row("OK", "prod", "Healthchecks: %d checks read, %d not up" % (len(checks), sum(1 for c in checks if c.get("status") != "up")))
     else:
         row("SKIP", "prod", "HEALTHCHECKS_API_KEY not in sops")
 

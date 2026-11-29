@@ -158,7 +158,10 @@ if host == "vultr.example.test":
         del S["fw"][mm.group(1)]
         out(204)
     if method == "POST" and path == "/v2/instances":
-        S["inst"]["scratch-1"] = {"label": body.get("label"), "iso": "ready"}
+        if env("FAKE_CREATE_PROD_ID"):  # a broken API answering the create with production's id
+            out(202, {"instance": {"id": "prod-1"}})
+        # FAKE_CREATE_LABEL: the created instance comes back labelled something else (e.g. ptt-prod)
+        S["inst"]["scratch-1"] = {"label": env("FAKE_CREATE_LABEL", body.get("label")), "iso": "ready"}
         out(202, {"instance": {"id": "scratch-1"}})
     mm = re.match(r"^/v2/instances/([^/]+)(/.*)?$", path)
     if mm:
@@ -179,6 +182,8 @@ if host == "vultr.example.test":
                 I["dropin"] -= 1
                 if I["dropin"] == 0:
                     I["iso"] = "ready"
+            if I.get("blind"):  # FAKE_ISO_BLIND: after the restore the ISO state cannot be read
+                out(500)
             out(200, {"iso_status": {"state": I["iso"]}})
         if method == "POST" and sub == "/iso/attach":
             I["iso"] = "isomounting" if env("FAKE_ISO_NEVER") else "isomounted"
@@ -193,6 +198,8 @@ if host == "vultr.example.test":
                 I["iso"] = "ready"
             if env("FAKE_DROP_MID"):
                 I["dropin"] = 3
+            if env("FAKE_ISO_BLIND"):
+                I["blind"] = True
             I["lock"] = int(env("FAKE_LOCK_POLLS", "2"))
             out(202)
         if method == "POST" and sub in ("/reboot", "/halt"):
@@ -217,6 +224,10 @@ if host == "ts.example.test":
             d.append({"id": "d-prod2", "hostname": "ptt-prod-1", "name": "ptt-prod-1.tail.example.ts.net", "connectedToControl": True})
         out(200, {"devices": d})
     if method == "GET" and path == "/api/v2/device/d-prod":
+        if env("FAKE_PROD_DEV") == "403":
+            out(403, {"message": "forbidden"})
+        if env("FAKE_PROD_DEV") == "noconn":  # 200 but no clientConnectivity block
+            out(200, {"id": "d-prod"})
         eps = env("FAKE_PROD_EPS", "198.51.100.7:41641,198.51.100.8:41641").split(",")
         out(200, {"id": "d-prod", "clientConnectivity": {"endpoints": eps}})
     if method == "DELETE" and path.startswith("/api/v2/tailnet/-/keys/") and env("FAKE_KEY_REVOKE_403"):
@@ -251,6 +262,7 @@ newcase() {
   unset FAKE_NO_TS FAKE_PROD_COUNT FAKE_NO_BACKUP FAKE_BACKUP_AGE FAKE_TS_403 FAKE_ISO_NEVER FAKE_DETACH_ON_RESTORE
   unset FAKE_SECOND_PROD FAKE_DRILL_DEVICE FAKE_SEED_SCRATCH FAKE_SCRATCH_LABEL FAKE_HC_STATUS FAKE_HEALTHZ
   unset FAKE_PAGES FAKE_FW_DELETE_FAIL FAKE_PROD_SS FAKE_DROP_MID FAKE_LOCK_POLLS FAKE_PROD_EPS FAKE_KEY_REVOKE_403
+  unset FAKE_CREATE_PROD_ID FAKE_CREATE_LABEL FAKE_ISO_BLIND FAKE_PROD_DEV
 }
 # drill ARGS...: run restore-drill.sh with the case state file; stdin is empty unless piped.
 drill() { "$here/restore-drill.sh" "$@" --state "$st" >"$out" 2>&1 </dev/null; rc=$?; }
@@ -357,14 +369,36 @@ drill up
 eq "up waits through a locked restore: exit 0" "$rc" "0"
 has "up waits through a locked restore: attach after ok" 'iso/attach' "$FAKE_LOG"
 hasnt "up waits through a locked restore: no halt" '/halt' "$FAKE_LOG"
+# the instance was polled at least once per locked poll after the restore call
+n=$(sed -n '/scratch-1\/restore/,$p' "$FAKE_LOG" | grep -c 'GET vultr.example.test /v2/instances/scratch-1$')
+if [ "$n" -ge 4 ]; then ok "up waits through a locked restore: instance polled >= lock polls ($n)"; else bad "up waits through a locked restore: instance polled $n times after /restore, want >= 4"; fi
 
 newcase
 cp "$base" "$st"
-export FAKE_DETACH_ON_RESTORE=1 FAKE_DROP_MID=1
+export FAKE_LOCK_POLLS=0
+drill up
+eq "up restore never left ok: exit 0" "$rc" "0"
+has "up restore never left ok: WARN row" '^WARN +restore .*never left ok' "$out"
+
+newcase
+cp "$base" "$st"
+export FAKE_DROP_MID=1
 drill up
 eq "up ISO drops mid-restore: exit 1" "$rc" "1"
 has "up ISO drops mid-restore: FAIL row" '^FAIL +iso' "$out"
 has "up ISO drops mid-restore: halted" '/scratch-1/halt' "$FAKE_LOG"
+n=$(sed -n '/scratch-1\/restore/,/scratch-1\/halt/p' "$FAKE_LOG" | grep -c '/scratch-1/iso$')
+if [ "$n" -gt 1 ]; then ok "up ISO drops mid-restore: >1 ISO poll before the halt ($n)"; else bad "up ISO drops mid-restore: $n ISO polls before the halt"; fi
+has "up ISO drops mid-restore: recovery shown" "ptt-uptime is green" "$out"
+
+# N2: a blind ISO (HTTP 500 after the restore) warns after 3 polls
+newcase
+cp "$base" "$st"
+export FAKE_ISO_BLIND=1 FAKE_LOCK_POLLS=5
+drill up
+has "up blind ISO: WARN row" '^WARN +iso .*cannot see ISO state' "$out"
+n=$(grep -cE "^WARN +iso" "$out")
+eq "up blind ISO: warned once" "$n" "1"
 
 newcase
 cp "$base" "$st"
@@ -677,5 +711,98 @@ for k in "$VKEY" "$TSEC" "$AKEY" "$HKEY"; do
   hasnt "full cycle: key not in output ($k)" "$k" "$out"
 done
 has "full cycle: Vultr key reached curl on stdin" "$VKEY" "$FAKE_STDIN"
+
+# B1: status never prints OK for prod-endpoints without checking
+newcase
+cp "$base" "$st"
+drill up
+export FAKE_DRILL_DEVICE=1 FAKE_PROD_DEV=403
+drill status
+has "status device GET 403: cannot-check row" '^(TODO|WARN) +prod-endpoints .*cannot check' "$out"
+hasnt "status device GET 403: never OK" '^OK +prod-endpoints' "$out"
+export FAKE_PROD_DEV=noconn
+drill status
+has "status device without clientConnectivity: cannot-check row" '^(TODO|WARN) +prod-endpoints .*cannot check' "$out"
+hasnt "status device without clientConnectivity: never OK" '^OK +prod-endpoints' "$out"
+unset FAKE_PROD_DEV
+drill status
+has "status checked endpoints: OK row" '^OK +prod-endpoints' "$out"
+drill down --yes
+export FAKE_DRILL_DEVICE=1
+drill status
+has "status without a scratch instance: cannot-check row" '^(TODO|WARN) +prod-endpoints .*cannot check' "$out"
+hasnt "status without a scratch instance: never OK" '^OK +prod-endpoints' "$out"
+
+# N4: a create that answers with production's label or id must never reach attach/restore/halt
+newcase
+cp "$base" "$st"
+export FAKE_CREATE_LABEL=ptt-prod
+drill up
+eq "up created instance labelled ptt-prod: exit 1" "$rc" "1"
+has "up created instance labelled ptt-prod: FAIL row" '^FAIL +' "$out"
+hasnt "up created instance labelled ptt-prod: no attach, restore or halt" '/(iso/attach|restore|halt)' "$FAKE_LOG"
+
+newcase
+cp "$base" "$st"
+export FAKE_CREATE_PROD_ID=1
+drill up
+eq "up create answers with the production id: exit 1" "$rc" "1"
+has "up create answers with the production id: FAIL row" '^FAIL +' "$out"
+hasnt "up create answers with the production id: no attach, restore or halt" '/(iso/attach|restore|halt)' "$FAKE_LOG"
+
+# N4: check_write unit test (drill-owned id allowed; production id, unowned id, production in body refused)
+cw="$tmp/cw.txt"
+python3 -I - "$here/restore-drill.py" >"$cw" 2>&1 <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rd", sys.argv[1])
+rd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rd)
+class S:
+    def __init__(self, d): self.d = d
+    def get(self, *k):
+        x = self.d
+        for i in k:
+            x = (x or {}).get(i)
+        return x
+v = rd.Vultr(S({"prod": {"id": "prod-1"}, "scratch": {"id": "scr-1", "fw_id": "fw-1"}}))
+def refused(m, p, b=None):
+    try:
+        v.check_write(m, p, b)
+    except RuntimeError:
+        return "refused"
+    return "ALLOWED"
+print("owned", refused("POST", "/v2/instances/scr-1/halt"))
+print("prod", refused("POST", "/v2/instances/prod-1/halt"))
+print("prodrm", refused("DELETE", "/v2/instances/prod-1"))
+print("unowned", refused("POST", "/v2/instances/other-9/restore"))
+print("body", refused("POST", "/v2/instances/scr-1/restore", {"backup_id": "x", "note": "prod-1"}))
+print("path", refused("PATCH", "/v2/instances/scr-1"))
+PY
+has "check_write: drill-owned id passes" '^owned ALLOWED' "$cw"
+has "check_write: production id refused" '^prod refused' "$cw"
+has "check_write: production delete refused" '^prodrm refused' "$cw"
+has "check_write: unowned id refused" '^unowned refused' "$cw"
+has "check_write: body naming production refused" '^body refused' "$cw"
+has "check_write: unlisted write refused" '^path refused' "$cw"
+
+# N5: prepare refuses on a leftover firewall id and warns about a dropped auth key
+newcase
+cp "$base" "$st"
+python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["scratch"] = {"fw_id": "fw-1"}
+json.dump(d, open(sys.argv[1], "w"))' "$st"
+drill prepare
+eq "prepare with a leftover fw_id: exit 1" "$rc" "1"
+has "prepare with a leftover fw_id: FAIL row" '^FAIL +prepare' "$out"
+newcase
+cp "$base" "$st"
+export FAKE_NO_TS=1
+drill prepare
+has "prepare without Tailscale: WARN about the dropped key" '^WARN +authkey .*earlier auth key' "$out"
+
+# N6: the rescue one-shot unit has a start timeout
+has "rescue unit: TimeoutStartSec" '^TimeoutStartSec=5min' "$here/restore-drill-rescue.sh"
 
 exit "$fail"

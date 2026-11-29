@@ -129,6 +129,7 @@ ConditionPathExists=/root/.ptt-drill-authkey
 
 [Service]
 Type=oneshot
+TimeoutStartSec=5min
 ExecStart=/usr/bin/tailscale up --auth-key=file:/root/.ptt-drill-authkey --advertise-tags=tag:ptt-server --hostname=ptt-drill --accept-dns=false
 ExecStartPost=/bin/systemctl disable ptt-drill-join.service
 ExecStopPost=/bin/rm -f /root/.ptt-drill-authkey
