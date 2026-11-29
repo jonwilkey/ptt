@@ -44,7 +44,7 @@ gates (Trivy, smoke test, signature) and the same automatic rollback as any depl
   can, and every change to `main` is a reviewed pull request; the `production` gate still
   covers every other deploy.
 - The five deploy secrets live in two environments, so each rotation updates both
-  (`docs/runbooks/github-setup.md` must say so).
+  (`docs/setup.md` must say so).
 - Weekly images are signed by `weekly-maintenance.yml@refs/heads/main`, not `server-release.yml`.
   [ADR 0005](0005-release-please-calls-server-release.md) gives the identity regex that accepts
   both for anyone verifying a deployed image; `server-release` keeps its strict check.

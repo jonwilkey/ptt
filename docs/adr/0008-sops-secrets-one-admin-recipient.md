@@ -8,7 +8,7 @@
 
 The spec's "Secrets" table says the FCM service-account key is a sops-encrypted file "encrypted to
 both admins' age keys", and the open-questions answer says each admin has an age key for the sops
-secrets. `infra/secrets/README.md` and `docs/runbooks/github-setup.md` add the CI key as a third
+secrets. `infra/secrets/README.md` and `docs/setup.md` add the CI key as a third
 recipient so deploys can decrypt.
 
 Only one admin has generated an age key so far. Waiting for the second key would hold the FCM key

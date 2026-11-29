@@ -108,7 +108,7 @@ gone, restore onto a new one, move the reserved IP to it, and expect `tofu plan`
 `site.yml` (below) and deploy the current digest.
 
 **B. A fresh VPS from OpenTofu.** `tofu apply` in `infra/tofu/prod` recreates the instance and
-reuses the reserved IP ([infra-bootstrap.md](infra-bootstrap.md), steps 6, 8 and 9; this needs a
+reuses the reserved IP ([setup guide](../setup.md#5-production-apply-ansible-and-the-first-deploy), section 5; this needs a
 fresh one-time Tailscale auth key and the Vultr apply key, and the lost node removed from the
 tailnet first). The database is empty: restore it from a snapshot copied off the old disk if you
 still have one, or use C.
@@ -148,7 +148,7 @@ avoids re-enrolling everyone.
    dc exec pttd /pttd admin test-push <device-id>
    ```
 
-   Errors are listed in [firebase-setup.md](firebase-setup.md#5-verify). `no FCM token` means
+   Errors are listed in [the setup guide](../setup.md#54-first-deploy). `no FCM token` means
    the phone has not registered: open the app once. Silent phones show an old `LAST SEEN`.
 4. If no phone receives pushes, check `ptt-fcm` and
    [FCM key leaked or expiring](#fcm-key-leaked-or-expiring).
@@ -183,7 +183,7 @@ and enrolls the replacement as an admin**. If **both admin phones are lost**, st
 
 ## FCM key leaked or expiring
 
-Follow the rotation section of [firebase-setup.md](firebase-setup.md#rotation-yearly-or-on-suspicion-of-a-leak):
+Follow [Key rotation: Firebase key](#firebase-key):
 a new key, `sops` it into `infra/secrets/fcm-service-account.sops.json`, merge so `infra`
 deploys it, check with `admin test-push`, **delete the old key** in Google Cloud. `ptt-fcm` goes
 green again within 6 hours of the redeploy (restart `pttd`, and it pings about a minute later).
@@ -192,7 +192,7 @@ green again within 6 hours of the redeploy (restart `pttd`, and it pings about a
 
 There is no recovery. Release with a new key: generate a new keystore, update the `release`
 environment secrets and `ANDROID_SIGNING_CERT_SHA256`
-([github-setup.md](github-setup.md#2a-the-release-environment)), publish a release, then
+([setup guide](../setup.md#7-android), `scripts/new-release-keystore.sh`), publish a release, then
 **reinstall the app on every phone and enroll it again**: Android refuses an update signed with a
 different key, and the self-update check requires the old certificate.
 
@@ -216,7 +216,7 @@ Open the failed run (**Actions > weekly-maintenance**); its first lines say wher
 
 | Message | Meaning and action |
 | --- | --- |
-| `deployed` tag does not exist | Deploy a release through `server-release` first, or seed the tag ([github-setup.md](github-setup.md#notes)) |
+| `deployed` tag does not exist | Deploy a release through `server-release` first, or seed the tag ([setup guide](../setup.md#notes)) |
 | production changed since this run resolved it | An approved release deployed meanwhile; nothing was changed. Next Monday rebuilds the new release. Nothing to do |
 | build, Trivy, smoke or signing failed | Read the step. A new base-image CVE with no fix needs a waiver PR or a wait; rerun with **Run workflow** on `main` when fixed |
 | deploy failed and rolled back | The job summary says what was restored. Production runs the previous image; see [A bad release or a bad migration](#a-bad-release-or-a-bad-migration) |
@@ -241,6 +241,82 @@ Open the failed run (**Actions > weekly-maintenance**); its first lines say wher
    `android-release` manually with the tag and `allow_older` true.
 4. To force old apps to update: raise `android/min-supported-version.txt` in a deliberate PR.
 
+## Key rotation
+
+Every value lives in `infra/secrets/github.sops.yaml` ([ADR 0015](../adr/0015-github-secrets-in-sops.md)).
+Rotate there, then push with `scripts/gh-secrets-sync.sh --apply --only NAME,..`. A new one-time value goes
+into sops at once with `scripts/sops-prompt.sh NAME`. Revoke the old credential only after the new one is
+proven. `scripts/doctor.sh --only rotation` shows what is due.
+
+### Firebase key
+
+Yearly, and immediately if the key file may have been copied.
+
+1. Google Cloud console > Service Accounts > `fcm-sender` > Keys: create a **new** JSON key. Keep the old
+   one until the new one works.
+2. Encrypt it over the old file (the setup guide's [CI age key step](../setup.md#44-the-ci-age-key-and-the-encrypted-secrets)
+   has the `sops --encrypt --filename-override infra/secrets/fcm-service-account.sops.json ...` command;
+   `grep -c 'PRIVATE KEY'` on the result must print 0) and merge the change, so `infra` redeploys and
+   `pttd` restarts with the new file.
+3. Check with `pttd admin test-push`.
+4. **Delete the old key** in the console. After a suspected leak, look in Logs Explorer for unexpected
+   `google.firebase.fcm` calls and review the account's activity.
+5. Shred every plaintext copy. If the service account itself may be compromised, delete it, create a new
+   one with the same single role, and repeat.
+
+### Healthchecks key
+
+The read-write API key (`HEALTHCHECKS_API_KEY`, used by `scripts/healthchecks-sync.sh`): create a new one in
+Project Settings > API Access, `scripts/sops-prompt.sh HEALTHCHECKS_API_KEY`, run
+`scripts/healthchecks-sync.sh` (report only) to prove it, then revoke the old one.
+
+The ping key (after a suspected leak, or when an admin leaves): create a new one in Project Settings > Ping
+key, re-encrypt it into `infra/secrets/healthchecks-ping-key.sops.txt` (setup guide,
+[ping key](../setup.md#6-monitoring)), `scripts/gh-secrets-sync.sh --apply --only HC_PING_KEY`, let `infra`
+deploy it, check that all six checks still receive pings, then revoke the old key.
+
+### Deploy key
+
+`scripts/rotate-deploy-key.sh start`, then `gh workflow run infra.yml --ref main`. If the plan shows
+changes, approve `tofu apply (prod)` first, then `ansible (site.yml)`. Then
+`scripts/rotate-deploy-key.sh finish` (it refuses unless that ansible job was green), run the infra
+workflow once more, and check with `scripts/rotate-deploy-key.sh status`. If `finish` fails part-way, re-run
+it. If CI's `ANSIBLE_SITE_VARS` and the local file drifted:
+`scripts/secrets-fill-local.sh --force --only ANSIBLE_SITE_VARS && scripts/gh-secrets-sync.sh --apply --only ANSIBLE_SITE_VARS`,
+then `finish` again.
+
+### Tailscale OAuth clients
+
+Two clients, both yearly. Create the new one in the admin console, put it into sops, push it, prove it,
+then revoke the old one.
+
+- CI client (scope Keys > Auth Keys: Write, tag `tag:ci`): `scripts/sops-prompt.sh TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET`,
+  then `scripts/gh-secrets-sync.sh --apply --only TS_OAUTH_CLIENT_ID,TS_OAUTH_SECRET`. It is stored in both
+  `production` and `maintenance`, so the sync updates both. Run the `infra` ansible job to prove it.
+- Admin client (scope Policy File: Write, used by `scripts/tailscale-policy-sync.sh`):
+  `scripts/sops-prompt.sh TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_SECRET`, then
+  `scripts/tailscale-policy-sync.sh` (report only) to prove it.
+
+### Vultr keys
+
+Yearly. Two keys: `VULTR_API_KEY` (apply, production) and `VULTR_API_KEY_PLAN` (read-only, plans). In the
+Vultr console create the replacement with the same access restrictions, `scripts/sops-prompt.sh <NAME>`,
+`scripts/gh-secrets-sync.sh --apply --only <NAME>`, run the `infra` workflow (plan, and apply if it
+shows changes), then delete the old key.
+
+### CI age key
+
+`age-keygen -o ci-age.key`, replace `SOPS_AGE_KEY` in sops (`scripts/sops-prompt.sh SOPS_AGE_KEY`), put the
+new public key in `.sops.yaml` in place of the old one, `sops updatekeys` every `infra/secrets/*.sops.*`
+file except `github.sops.yaml`, delete `ci-age.key`, `scripts/gh-secrets-sync.sh --apply --only SOPS_AGE_KEY`,
+and merge. Run the `infra` workflow to prove CI still decrypts.
+
+### Keystore
+
+Not rotated: a different signing key breaks updates on every installed phone. Only if it is lost or
+compromised, follow [Signing keystore lost](#signing-keystore-lost); `scripts/new-release-keystore.sh`
+refuses to replace an existing keystore, so clear the `ANDROID_KEYSTORE_*` fields in sops first.
+
 ## Maintenance calendar
 
 | When | Task | How |
@@ -249,6 +325,6 @@ Open the failed run (**Actions > weekly-maintenance**); its first lines say wher
 | Monthly | Merge the grouped Android dependency PR (Renovate); glance at the server | Review and merge; `dc exec pttd /pttd admin status` and the Healthchecks.io dashboard; the monthly 30 minutes |
 | Quarterly | Run Test alert on every phone; confirm every checklist is green | The app's setup checklist and **Test alert** on each phone; `dc exec pttd /pttd admin devices` for last-seen times |
 | Yearly | Raise `targetSdk` | Do the reminder issue Renovate raises; review new background, notification and lock-screen restrictions |
-| Yearly | Rotate the FCM key and API tokens | [firebase-setup.md](firebase-setup.md#rotation-yearly-or-on-suspicion-of-a-leak); rotate the Vultr, Tailscale OAuth and deploy keys ([github-setup.md](github-setup.md), [infra-bootstrap.md](infra-bootstrap.md)); the Healthchecks.io ping key if in doubt ([healthchecks-setup.md](healthchecks-setup.md#rotation)) |
+| Yearly | Rotate the FCM key and API tokens | [Key rotation](#key-rotation): Firebase, Vultr, Tailscale OAuth and deploy keys; the Healthchecks.io keys if in doubt |
 | Yearly | Restore a Vultr backup onto a scratch VPS | [restore-drill.md](restore-drill.md); run the [rollback drill](rollback-drill.md) the same week |
 | Yearly | Review costs | Vultr, Route 53, Healthchecks.io plan limits; the estimate is in [spec.md](../spec.md#operations) |

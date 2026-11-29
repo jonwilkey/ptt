@@ -19,7 +19,7 @@ in front of `pttd`. See `docs/spec.md` ("Infrastructure as code" › "Runtime" a
   files, from `/opt/ptt/apk`) is mounted read-only. Secrets from
   `/opt/ptt/secrets/` are mounted read-only at `/run/secrets/ptt` and read through `PTTD_*_FILE`
   variables (`PTTD_FCM_CREDENTIALS_FILE` once the Firebase key exists, see
-  `docs/runbooks/firebase-setup.md`; `PTTD_HEALTHCHECKS_PING_KEY_FILE` once the ping key exists).
+  `docs/setup.md`; `PTTD_HEALTHCHECKS_PING_KEY_FILE` once the ping key exists).
   Port 8080 (public API) is reachable only from Caddy on
   the compose network; port 9090 (`/metrics`, `/internal/status`) is published on the host's
   `127.0.0.1` only. On SIGTERM it drains for 15 s; compose waits 20 s.

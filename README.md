@@ -8,8 +8,7 @@ kept.
 
 The full design is in [docs/spec.md](docs/spec.md); the wire formats shared by the server and
 the app are in [docs/protocol.md](docs/protocol.md). Setting up the infrastructure and the CI/CD
-pipeline: [docs/runbooks/infra-bootstrap.md](docs/runbooks/infra-bootstrap.md), then
-[docs/runbooks/github-setup.md](docs/runbooks/github-setup.md).
+pipeline, in one ordered procedure: [docs/setup.md](docs/setup.md).
 
 ## Layout
 

@@ -15,7 +15,7 @@ terraform {
   # Bootstrap creates the bucket this backend points at, so the very first apply runs with local
   # state: copy local_backend_override.tf.example to local_backend_override.tf (an override file
   # replaces this backend with "local"), apply, then delete the override and run
-  # `tofu init -migrate-state -backend-config=../backend.hcl`. See docs/runbooks/infra-bootstrap.md.
+  # `tofu init -migrate-state -backend-config=../backend.hcl`. See docs/setup.md.
   #
   # This module's state is deliberately NOT encrypted by OpenTofu (no `encryption` block): it
   # holds no secrets, only admins can read it, and S3 encrypts it at rest (SSE-S3). Encrypting it

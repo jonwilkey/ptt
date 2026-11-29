@@ -39,7 +39,7 @@ env:
 jobs:
   plan:
     name: tofu plan (prod)
-    # Only after the bootstrap runbook (docs/runbooks/infra-bootstrap.md), and only for main
+    # Only after the bootstrap runbook (docs/setup.md), and only for main
     # (a manual run from another branch would roll out unmerged changes).
     if: vars.TOFU_ENABLED == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -153,7 +153,7 @@ jobs:
           TF_VAR_zone_name: ${{ secrets.TOFU_ZONE_NAME }}
           TF_VAR_record_name: ${{ secrets.TOFU_RECORD_NAME }}
           TF_VAR_admin_users: ${{ secrets.TOFU_ADMIN_USERS }}
-          # Only set when the instance is created or replaced (infra-bootstrap.md, step 6).
+          # Only set when the instance is created or replaced (docs/setup.md, section 5.1).
           TF_VAR_tailscale_auth_key: ${{ secrets.TS_SERVER_AUTH_KEY }}
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/tofu-plan.sh" "$RUNNER_TEMP/prod.tfplan" -lock=true
@@ -204,7 +204,7 @@ jobs:
     name: ansible (site.yml)
     needs: [plan, apply]
     # After apply, or without it when there was nothing to apply. ANSIBLE_ENABLED is set once the
-    # host exists and the secrets below are in place (docs/runbooks/github-setup.md).
+    # host exists and the secrets below are in place (docs/setup.md).
     if: >-
       !cancelled() &&
       vars.ANSIBLE_ENABLED == 'true' &&

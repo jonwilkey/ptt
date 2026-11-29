@@ -1,6 +1,5 @@
 # Desired GitHub repository settings, applied by scripts/github-configure.sh (report by default,
-# --apply to change). It replaces the click-through in docs/runbooks/github-setup.md sections 1,
-# 2, 2a and 10. Only the keys named here are managed; anything else is left as GitHub has it.
+# --apply to change). It replaces the click-through; see docs/setup.md section 4.1. Only the keys named here are managed; anything else is left as GitHub has it.
 # No logins live here: the admins come from GITHUB_ADMIN_LOGINS in infra/secrets/github.sops.yaml
 # (empty = the repo owner only).
 

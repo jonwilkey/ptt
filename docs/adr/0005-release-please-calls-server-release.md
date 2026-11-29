@@ -38,7 +38,7 @@ The same limitation means release PRs, which release-please opens and updates wi
   (OIDC issuer `https://token.actions.githubusercontent.com`).
 - Release PRs: before merging one, an admin closes and reopens it (an event by a person), which
   starts `ci` so the required checks report. This is documented in
-  `docs/runbooks/github-setup.md`.
+  `docs/setup.md`.
 
 ## Consequences
 

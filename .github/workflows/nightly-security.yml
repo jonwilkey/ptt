@@ -63,7 +63,7 @@ jobs:
             echo "image=${repo}@${digest}" >> "$GITHUB_OUTPUT"
             echo "Deployed image: ${repo}@${digest}"
           else
-            echo "::error::No deployed tag (${repo}:deployed): scanning the lockfiles only. Deploy a release through deploy-prod.yml first (or seed the tag; docs/runbooks/github-setup.md)."
+            echo "::error::No deployed tag (${repo}:deployed): scanning the lockfiles only. Deploy a release through deploy-prod.yml first (or seed the tag; docs/setup.md)."
           fi
 
       # All severities are collected; only HIGH and CRITICAL count as findings (normalize step).

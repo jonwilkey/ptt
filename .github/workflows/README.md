@@ -30,4 +30,4 @@ When one changes (a Trivy flag, the smoke steps, the signing commands), change t
 same pull request; only what is built (the tag's tree with refreshed base digests, version
 `<T>+maint.<YYYYMMDD>`) and the signing identity differ.
 
-Repository settings, environments, secrets, and variables: [docs/runbooks/github-setup.md](../../docs/runbooks/github-setup.md).
+Repository settings, environments, secrets, and variables: [docs/setup.md](../../docs/setup.md#4-github).

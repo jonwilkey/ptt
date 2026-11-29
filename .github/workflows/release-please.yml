@@ -5,7 +5,7 @@ name: release-please
 # release; the server-release and android-release jobs below then build and ship it (ADR 0005).
 #
 # Release PRs are opened with GITHUB_TOKEN, so ci does not start on them by itself: before
-# merging one, close and reopen it (docs/runbooks/github-setup.md).
+# merging one, close and reopen it (docs/setup.md).
 
 on:
   push:

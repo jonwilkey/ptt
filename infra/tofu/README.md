@@ -7,7 +7,7 @@ OpenTofu configuration for the project's cloud resources. Two root modules:
 | [`bootstrap/`](bootstrap/) | S3 state bucket, KMS key for state encryption, GitHub Actions OIDC provider, IAM roles `ptt-tofu-plan` and `ptt-tofu-apply` | An admin, from a laptop, once (and for rare changes) | `s3://<bucket>/bootstrap/terraform.tfstate`, SSE-S3, not OpenTofu-encrypted ([ADR 0002](../../docs/adr/0002-kms-for-opentofu-state-encryption.md)) |
 | [`prod/`](prod/) | Vultr instance (Seattle, Debian stable, IPv4 + IPv6, daily backups), firewall group (TCP 80/443 only), reserved IPv4, first-boot cloud-init (admin users, SSH lockdown, Tailscale), Route 53 A/AAAA records for the server | CI: plan on PRs, apply after approval | `s3://<bucket>/prod/terraform.tfstate`, encrypted by OpenTofu with the KMS key |
 
-First-time setup is in [docs/runbooks/infra-bootstrap.md](../../docs/runbooks/infra-bootstrap.md).
+First-time setup is in [docs/setup.md](../../docs/setup.md#3-bootstrap-tofu-and-local-config).
 
 ## Deployment-specific values
 
@@ -27,7 +27,7 @@ These are **secrets, not variables**, even where the value is not secret (bucket
 user names, account ID inside the role ARNs): the repository and its Actions logs are public, and
 GitHub masks secret values in logs. `TOFU_ENABLED` is the only Actions variable OpenTofu uses.
 The full list of secrets and variables for all workflows is in
-[docs/runbooks/github-setup.md](../../docs/runbooks/github-setup.md).
+[docs/setup.md](../../docs/setup.md#4-github).
 
 `*.tfvars`, `backend.hcl`, `*.tfplan`, `*_override.tf` and all state files are git-ignored.
 Commit only the `.example` files and the `.terraform.lock.hcl` lock files.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generate the Android release signing key and store it in infra/secrets/github.sops.yaml
-# (ADR 0015; docs/runbooks/github-setup.md section 2a): ANDROID_KEYSTORE_BASE64,
+# (ADR 0015; docs/setup.md section 7): ANDROID_KEYSTORE_BASE64,
 # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS (ptt) and ANDROID_SIGNING_CERT_SHA256 (colon
 # format, as the android-release workflow normalizes it). ANDROID_KEY_PASSWORD stays empty: a
 # PKCS12 keystore has one password and the build falls back to the store password.

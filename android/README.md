@@ -74,7 +74,7 @@ With none set, `assembleRelease` produces an unsigned APK (as CI's release check
 build fails.
 
 The `release` environment, its secrets (keystore, passwords, the four `PTT_FIREBASE_*` values) and the
-repository variable `ANDROID_SIGNING_CERT_SHA256` are set up in `docs/runbooks/github-setup.md` (section 2a);
+repository variable `ANDROID_SIGNING_CERT_SHA256` are set up in `docs/setup.md` (section 7);
 what the workflow does is in `docs/operations.md`, "Publishing an APK".
 
 ## Local setup
@@ -235,7 +235,7 @@ ptt.firebase.sender-id=000000000000
 ```
 
 Without them the build still works and the app logs that FCM is unavailable. Where the values
-come from: `docs/runbooks/firebase-setup.md`, step 7.
+come from: `docs/setup.md`, section 7.
 
 The network security config trusts only ISRG Root X1/X2, with one exception (ADR 0009): Firebase
 Installations runs in the app's process and talks to `firebaseinstallations.googleapis.com`, which is
