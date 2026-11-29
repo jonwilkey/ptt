@@ -8,6 +8,8 @@ Step-by-step operational runbooks, expanding the runbook table in `docs/spec.md`
 | [operations.md](operations.md) | When something breaks, for key rotation, and the maintenance calendar |
 | [rollback-drill.md](rollback-drill.md) | Milestone 6 exit check, then yearly: break production on purpose and watch it roll back |
 | [restore-drill.md](restore-drill.md) | Milestone 6 exit check, then yearly: restore a Vultr backup onto an isolated scratch VPS |
+| [family-rollout.md](family-rollout.md) | Milestone 7: reset, enroll every phone from the release APK, run the acceptance tests |
+| [../how-to-use.md](../how-to-use.md) | One printed page for the family: how to page, answer and talk |
 
 ## Scripts
 
