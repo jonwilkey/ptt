@@ -797,8 +797,9 @@ def cmd_check(a, st):
         row("OK", "identity", "remote Tailscale node is %s and Online" % DRILL_NAME)
         # The Vultr metadata service names the instance this box really is: a leftover ptt-drill
         # from an earlier drill would carry the right Tailscale name but another instance id.
-        rc, out, _ = run("curl", "-fsS", "-m", "5", "http://169.254.169.254/v1/instanceid")
-        ssh_down(rc, "metadata instanceid")
+        # /v1/instanceid is the legacy numeric id; the API's UUID is /v1/instance-v2-id.
+        rc, out, _ = run("curl", "-fsS", "-m", "5", "http://169.254.169.254/v1/instance-v2-id")
+        ssh_down(rc, "metadata instance-v2-id")
         want_id = st.get("scratch", "id")
         if rc != 0 or not out.strip():
             row("WARN", "identity", "Vultr metadata instance id unreachable (curl rc %d); cannot confirm this box is the drill instance" % rc)

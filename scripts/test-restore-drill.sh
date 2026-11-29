@@ -76,7 +76,7 @@ case "$*" in
     fi
     [ -z "${FAKE_CK_FCMOFF:-}" ] || echo "level=WARN msg=\"roster push failed\" err=\"FCM not configured\""
     [ -z "${FAKE_CK_LOGS:-}" ] || echo "$FAKE_CK_LOGS" ;;
-  *"curl -fsS -m 5 http://169.254.169.254/v1/instanceid"*)
+  *"curl -fsS -m 5 http://169.254.169.254/v1/instance-v2-id"*)
     [ -z "${FAKE_CK_NOMETA:-}" ] || exit 7
     printf '%s' "${FAKE_CK_INSTID:-scratch-1}" ;;
   *"curl -fsS -m 10 127.0.0.1:9090/internal/status"*) [ -z "${FAKE_CK_NOSTATUS:-}" ] || exit 22 ;;
@@ -892,7 +892,7 @@ has "check: timing row" '^OK +timing .*minutes since prepare' "$out"
 has "check: drill-log row" '\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| [0-9.]+ h \| [0-9]+ min \| pass \|' "$out"
 hasnt "check: no FAIL rows" '^FAIL' "$out"
 # only fixed remote commands: every ssh call matches the allowlist and none names production
-nbad=$(grep -vE '^ssh .*(tailscale status --self --json|ls -1 /etc/ssh/sshd_config\.d|ls -1A /opt/ptt/secrets|grep -E .*/opt/ptt/\.env|systemctl is-enabled ptt-snapshot\.timer|docker ps --format|compose -f /opt/ptt/compose\.yaml (run --rm --no-deps -T pttd (migrate status|admin devices --json)|up -d --no-deps pttd|exec -T pttd /pttd admin status --json|logs --tail 50 pttd)|curl -fsS -m 10 127\.0\.0\.1:9090/internal/status|curl -fsS -m 5 http://169\.254\.169\.254/v1/instanceid|ls -1 /data/snapshots)' "$FAKE_LOG" | grep -cE '^ssh ')
+nbad=$(grep -vE '^ssh .*(tailscale status --self --json|ls -1 /etc/ssh/sshd_config\.d|ls -1A /opt/ptt/secrets|grep -E .*/opt/ptt/\.env|systemctl is-enabled ptt-snapshot\.timer|docker ps --format|compose -f /opt/ptt/compose\.yaml (run --rm --no-deps -T pttd (migrate status|admin devices --json)|up -d --no-deps pttd|exec -T pttd /pttd admin status --json|logs --tail 50 pttd)|curl -fsS -m 10 127\.0\.0\.1:9090/internal/status|curl -fsS -m 5 http://169\.254\.169\.254/v1/instance-v2-id|ls -1 /data/snapshots)' "$FAKE_LOG" | grep -cE '^ssh ')
 eq "check: only fixed remote commands sent" "$nbad" "0"
 n=$(grep -c '^ssh ' "$FAKE_LOG")
 if [ "$n" -ge 10 ]; then ok "check: ssh was used ($n calls)"; else bad "check: too few ssh calls ($n)"; fi
