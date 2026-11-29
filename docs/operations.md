@@ -647,8 +647,9 @@ name. Before its first normal boot it must lose all of that.
    `/opt/ptt/.env`; disable the snapshot timer; set a temporary root password; make Docker not
    start the compose project at boot (move `/var/lib/docker/containers` aside, otherwise
    `restart: unless-stopped` would bring back Caddy and `pttd`).
-3. Boot the disk. After the first boot, join from the Vultr web console with a one-time,
-   non-reusable `tag:ptt-server` key as `ptt-drill`, then connect with `ssh` over Tailscale.
+3. Boot the disk. After the first boot the node joins as `ptt-drill` with a one-time,
+   non-reusable `tag:ptt-server` key (`scripts/restore-drill.sh rescue` installs a unit that does it;
+   by hand, from the Vultr web console), then connect with `ssh` over Tailscale.
 4. Check the data with the image already on the disk (no `sqlite3` needed):
    `docker compose -f /opt/ptt/compose.yaml run --rm --no-deps pttd migrate status` and
    `... pttd admin devices`

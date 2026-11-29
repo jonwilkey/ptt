@@ -61,6 +61,7 @@ tfvars_file = os.environ.get("PTT_PROD_TFVARS") or os.path.join(local_root, "inf
 POLL = float(os.environ.get("PTT_DRILL_POLL", "5"))
 TIMEOUT = float(os.environ.get("PTT_DRILL_TIMEOUT", "300"))  # instance active, ISO mounted
 RESTORE_TIMEOUT = float(os.environ.get("PTT_DRILL_RESTORE_TIMEOUT", "1800"))  # restore to finish
+CHECK_TIMEOUT = float(os.environ.get("PTT_DRILL_CHECK_TIMEOUT", "60"))  # check: pttd healthy after up -d
 FW_TRIES = int(os.environ.get("PTT_DRILL_FW_TRIES", "5"))
 SETTLE = float(os.environ.get("PTT_DRILL_SETTLE", "60"))  # restore: let Vultr leave "active" first
 VULTR_URL = os.environ.get("PTT_VULTR_API_URL", "https://api.vultr.com")
@@ -79,9 +80,22 @@ def sops_get(name):
     return _secrets[name]
 
 
-def ssh_run(host, *cmd):
+def ssh_run_err(host, *cmd):
     p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, *cmd], capture_output=True, text=True)
-    return p.returncode, p.stdout
+    return p.returncode, p.stdout, p.stderr
+
+
+def ssh_run(host, *cmd):
+    rc, out, _ = ssh_run_err(host, *cmd)
+    return rc, out
+
+
+def device_lines(out):
+    return sorted(x for x in out.splitlines() if x.strip())
+
+
+def device_hash(lines):
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
 def cfg_quote(s):
@@ -415,9 +429,9 @@ def cmd_prepare(a, st):
     rc, out = ssh_run(host, "sudo", "docker", "compose", "-f", "/opt/ptt/compose.yaml", "exec", "-T", "pttd", "/pttd", "admin", "devices")
     if rc != 0:
         fail("ssh", "admin devices failed on %s" % host)
-    lines = sorted(x for x in out.splitlines() if x.strip())
+    lines = device_lines(out)
     ref["device_count"] = len(lines)
-    ref["device_hash"] = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    ref["device_hash"] = device_hash(lines)
     rc, out = ssh_run(host, "sudo", "docker", "compose", "-f", "/opt/ptt/compose.yaml", "exec", "-T", "pttd", "/pttd", "admin", "status", "--json")
     try:
         ref["schema_version"] = json.loads(out)["schema_version"]
@@ -561,6 +575,8 @@ def cmd_up(a, st):
     row("OK", "restore", "backup %s onto %s started" % (bid, sid))
     wait_restore(st, v, sid)
     row("OK", "restore", "finished (server_status ok)")
+    st.d["restore_done"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    st.save()
     row("OK", "iso", "still attached after the restore")
     row("TODO", "next", "open the Vultr web console for %s, then run `scripts/restore-drill.sh rescue` and paste its command" % LABEL)
 
@@ -695,6 +711,244 @@ def cmd_status(a, st):
             row("WARN", "prod-endpoints", "production endpoints changed since prepare (%d -> %d); may be benign roaming" % (len(rec), len(eps)))
 
 
+DRILL_NAME = "ptt-drill"
+DC = ("sudo", "docker", "compose", "-f", "/opt/ptt/compose.yaml")
+# Server log lines that would mean the scratch box tried to push or ping. Successful sends and pings
+# are not logged by the server, so only failed attempts can be seen. Benign startup lines such as
+# "FCM is not configured" and "healthchecks ping key not set" are deliberately not matched.
+#   server/internal/monitor/pinger.go:81      "healthchecks ping failed"
+#   server/internal/push/roster.go:103,147    "roster push" + " failed" (and ": list devices failed", ": clear token failed")
+#   server/internal/push/checkin.go:16        "check_in push" + " failed"
+#   server/internal/pages/push.go:157-184     "page push: ..." and "page push failed[ permanently]"
+HC_LOG_RE = re.compile(r"healthchecks ping failed", re.I)
+FCM_LOG_RE = re.compile(r"\b(roster|check_in|page) push\b", re.I)
+
+
+def parse_iso(s):
+    t = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)
+
+
+def bare_host(h):
+    return h.rsplit("@", 1)[-1].strip().lower()
+
+
+def cmd_check(a, st):
+    host = a.drill_host
+    if not re.match(r"^[A-Za-z0-9._@-]+$", host):
+        fail("guard", "bad drill host name")
+    if bare_host(host) == bare_host(a.ssh_host) or bare_host(host).startswith("ptt-prod"):
+        fail("guard", "drill host %s is (or looks like) the production host %s; check only runs on the scratch box"
+             % (host, a.ssh_host))
+    need_ready(st)
+    require_tools("ssh")
+    first = len(rows)
+    ident = []
+
+    def run(*cmd):
+        return ssh_run_err(host, *cmd)
+
+    def ssh_down(rc, what):
+        if rc == 255:
+            fail("ssh", "cannot reach %s for: %s" % (host, what))
+
+    try:
+        # 1. Identity. Nothing else runs before this passes.
+        rc, out, _ = run("sudo", "tailscale", "status", "--self", "--json")
+        ssh_down(rc, "tailscale status")
+        try:
+            me = json.loads(out)["Self"]
+            name, online = me["HostName"], bool(me.get("Online"))
+        except (ValueError, KeyError, TypeError):
+            fail("identity", "tailscale status --self --json on %s gave no Self.HostName" % host)
+        if name != DRILL_NAME:
+            fail("identity", "remote node is named %r, not %s; refusing to run anything else" % (name, DRILL_NAME))
+        if not online:
+            fail("identity", "node %s is not Online in Tailscale" % DRILL_NAME)
+        ident.append(1)
+        row("OK", "identity", "remote Tailscale node is %s and Online" % DRILL_NAME)
+
+        # 2. Isolation, proved on the disk.
+        bad = []
+        rc, out, _ = run("sudo", "ls", "-1", "/etc/ssh/sshd_config.d")
+        ssh_down(rc, "ls sshd_config.d")
+        if "20-ptt-listen.conf" in out.split():
+            bad.append("sshd_config.d/20-ptt-listen.conf exists")
+        rc, out, _ = run("sudo", "ls", "-1A", "/opt/ptt/secrets")
+        ssh_down(rc, "ls secrets")
+        if rc == 0 and out.strip():
+            bad.append("/opt/ptt/secrets is not empty (%d entries)" % len(out.split()))
+        rc, out, _ = run("sudo", "grep", "-E", "^PTTD_(FCM_CREDENTIALS_FILE|HEALTHCHECKS_PING_KEY_FILE)=", "/opt/ptt/.env")
+        ssh_down(rc, "grep .env")
+        for line in out.splitlines():
+            k, _, val = line.partition("=")
+            if val.strip().strip("'\"").strip():
+                bad.append(".env %s is set" % k.strip())
+        rc, out, _ = run("systemctl", "is-enabled", "ptt-snapshot.timer")
+        ssh_down(rc, "is-enabled")
+        if out.strip() in ("enabled", "enabled-runtime", "linked", "alias"):
+            bad.append("ptt-snapshot.timer is %s" % out.strip())
+        rc, out, _ = run("sudo", "docker", "ps", "--format", "{{.Names}}")
+        ssh_down(rc, "docker ps")
+        if rc != 0:
+            fail("docker", "docker ps failed")
+        if any("caddy" in n.lower() for n in out.split()):
+            bad.append("a caddy container is running")
+        if bad:
+            fail("isolation", "identity not stripped: " + "; ".join(bad))
+        row("OK", "isolation", "no sshd listen file, secrets empty, .env key paths blank, snapshot timer off, no caddy")
+
+        # 3. Data.
+        ref_ver = st.get("ref", "schema_version")
+        rc, out, _ = run(*DC, "run", "--rm", "--no-deps", "-T", "pttd", "migrate", "status")
+        ssh_down(rc, "migrate status")
+        vers = []
+        pend = []
+        for line in out.splitlines():
+            tok = line.split()
+            if len(tok) >= 2 and tok[0].isdigit():
+                vers.append(int(tok[0]))
+                if tok[1] != "applied":
+                    pend.append(tok[0])
+        if rc != 0 or not vers:
+            fail("schema", "migrate status failed or listed no migrations")
+        if pend:
+            fail("schema", "migrations not applied: " + ", ".join(pend))
+        if str(max(vers)) != str(ref_ver):
+            fail("schema", "top migration %d, production's schema version was %s" % (max(vers), ref_ver))
+        row("OK", "schema", "%d migrations applied, top version %d equals production's" % (len(vers), max(vers)))
+
+        rc, out, _ = run(*DC, "run", "--rm", "--no-deps", "-T", "pttd", "admin", "devices")
+        ssh_down(rc, "admin devices")
+        if rc != 0:
+            fail("devices", "admin devices failed")
+        lines = device_lines(out)
+        if len(lines) != st.get("ref", "device_count"):
+            fail("devices", "%d devices, production had %s" % (len(lines), st.get("ref", "device_count")))
+        if device_hash(lines) != st.get("ref", "device_hash"):
+            fail("devices", "same count (%d) but the device list differs from production's (hash mismatch)" % len(lines))
+        row("OK", "devices", "%d devices, identical to production's list (hash)" % len(lines))
+
+        bk = None
+        try:
+            bk = parse_iso(st.get("backup", "date_created"))
+        except (AttributeError, TypeError, ValueError):
+            pass
+        rc, out, _ = run("sudo", "ls", "-1", "/data/snapshots")
+        ssh_down(rc, "ls snapshots")
+        nights = []
+        for n in out.split():
+            m = re.match(r"^nightly-(\d{8}T\d{6})\.\d+Z-v\d+\.db$", n)
+            if m:
+                nights.append((m.group(1), n))
+        if not nights:
+            fail("snapshot", "no nightly-*.db in /data/snapshots")
+        newest = max(nights)
+        if bk is None:
+            row("WARN", "snapshot", "newest %s; backup date unknown, age not checked" % newest[1])
+        else:
+            t = datetime.datetime.strptime(newest[0], "%Y%m%dT%H%M%S").replace(tzinfo=datetime.timezone.utc)
+            gap = (bk - t).total_seconds() / 3600
+            if gap > 24:
+                fail("snapshot", "newest nightly %s is %.1f h older than the backup (limit 24 h)" % (newest[1], gap))
+            row("OK", "snapshot", "newest nightly %s is %.1f h before the backup (limit 24 h)" % (newest[1], gap))
+
+        # 4. Backup age at restore time.
+        age_h = None
+        rd = st.d.get("restore_done")
+        if bk is not None and rd:
+            try:
+                age_h = (parse_iso(rd) - bk).total_seconds() / 3600
+            except ValueError:
+                pass
+        if age_h is None:
+            row("WARN", "backup-age", "no restore time recorded by `up`; backup age at restore unknown")
+        elif age_h > 25:
+            row("WARN", "backup-age", "the backup was %.1f h old when restored (over 25 h)" % age_h)
+        else:
+            row("OK", "backup-age", "the backup was %.1f h old when restored" % age_h)
+
+        # 5. Serve: pttd alone.
+        up = DC + ("up", "-d", "--no-deps", "pttd")
+        rc, out, err = run(*up)
+        ssh_down(rc, "compose up")
+        if rc != 0 and re.search(r"endpoint|network", out + err, re.I):
+            row("WARN", "serve", "compose reported an existing endpoint/network; removing ptt_default (scratch box) and retrying once")
+            run("sudo", "docker", "network", "rm", "ptt_default")
+            rc, out, err = run(*up)
+            ssh_down(rc, "compose up (retry)")
+        if rc != 0:
+            fail("serve", "docker compose up -d --no-deps pttd failed")
+        got = {}
+
+        def healthy():
+            r, o, _ = run(*DC, "exec", "-T", "pttd", "/pttd", "admin", "status", "--json")
+            try:
+                j = json.loads(o)
+            except ValueError:
+                return False
+            if r == 0 and j.get("db_ok") is True:
+                got.update(j)
+                return True
+            return False
+
+        if not wait_for(healthy, CHECK_TIMEOUT):
+            fail("serve", "pttd not healthy (admin status --json db_ok) within %.0f s" % CHECK_TIMEOUT)
+        if str(got.get("schema_version")) != str(ref_ver):
+            fail("serve", "running pttd reports schema_version %s, production's was %s" % (got.get("schema_version"), ref_ver))
+        row("OK", "serve", "pttd healthy: db_ok, schema_version %s" % got.get("schema_version"))
+        rc, _, _ = run("curl", "-fsS", "127.0.0.1:9090/internal/status")
+        if rc != 0:
+            fail("serve", "127.0.0.1:9090/internal/status did not answer 200 (curl rc %d)" % rc)
+        row("OK", "status", "/internal/status answered 200")
+        rc, out, _ = run("sudo", "docker", "ps", "--format", "{{.Names}}")
+        names = out.split()
+        if rc != 0 or not names or any("pttd" not in n for n in names):
+            fail("containers", "docker ps shows %s; only the pttd container may run" % (", ".join(names) or "nothing"))
+        row("OK", "containers", "only %s is running" % ", ".join(names))
+        rc, out, _ = run(*DC, "logs", "--tail", "50", "pttd")
+        ssh_down(rc, "compose logs")
+        hits = [x.strip() for x in out.splitlines() if HC_LOG_RE.search(x) or FCM_LOG_RE.search(x)]
+        if hits:
+            fail("logs", "%d line(s) show a push or ping attempt, e.g. %s" % (len(hits), hits[0][:160]))
+        row("OK", "logs", "last 50 pttd log lines have no push or Healthchecks ping attempts "
+            "(matched: %s; %s; successes are not logged)" % (HC_LOG_RE.pattern, FCM_LOG_RE.pattern))
+    except Stop:
+        pass
+    finally:
+        # 6 and 7: timing, record, drill-log row (only once the node identity was proven).
+        now = datetime.datetime.now(datetime.timezone.utc)
+        mins = None
+        try:
+            mins = (now - parse_iso(st.get("start"))).total_seconds() / 60
+        except (AttributeError, TypeError, ValueError):
+            pass
+        if ident:
+            if mins is None:
+                row("WARN", "timing", "no start time in the state file")
+            elif mins > 60:
+                row("WARN", "timing", "%.0f minutes since prepare (target under 60)" % mins)
+            else:
+                row("OK", "timing", "%.0f minutes since prepare (target under 60)" % mins)
+        mine = rows[first:]
+        nfail = sum(1 for r in mine if r[0] == "FAIL")
+        nwarn = sum(1 for r in mine if r[0] == "WARN")
+        result = "pass" if not nfail and not nwarn else ("FAIL" if nfail else "pass with %d warning(s)" % nwarn)
+        if ident:
+            try:
+                bk2 = parse_iso(st.get("backup", "date_created"))
+                rd2 = st.d.get("restore_done")
+                ref_t = parse_iso(rd2) if rd2 else now
+                bage = "%.0f" % ((ref_t - bk2).total_seconds() / 3600)
+            except (AttributeError, TypeError, ValueError):
+                bage = "?"
+            drill = "| %s | %s h | %s min | %s |" % (now.strftime("%Y-%m-%d"), bage, "%.0f" % mins if mins is not None else "?", result)
+            row("OK", "drill-log", drill)
+            st.d["check"] = {"at": now.isoformat(), "result": result, "drill_row": drill,
+                             "rows": [list(r) for r in mine if r[0] != "OK" or r[1] != "drill-log"]}
+            st.save()
+
+
 def cmd_down(a, st):
     need_ready(st)
     v = Vultr(st)
@@ -802,6 +1056,13 @@ def cmd_down(a, st):
     else:
         row("SKIP", "prod", "HEALTHCHECKS_API_KEY not in sops")
 
+    chk = st.d.get("check")
+    if chk:
+        row("OK" if chk.get("result") == "pass" else "WARN", "check",
+            "last `check` at %s: %s" % (chk.get("at"), chk.get("result")))
+        row("OK", "drill-log", chk.get("drill_row", ""))
+    else:
+        row("WARN", "check", "`check` was not run on this drill")
     try:
         t0 = datetime.datetime.fromisoformat(st.get("start"))
         mins = (datetime.datetime.now(datetime.timezone.utc) - t0).total_seconds() / 60
@@ -818,7 +1079,8 @@ def cmd_down(a, st):
 
 def main():
     ap = argparse.ArgumentParser(add_help=False)
-    ap.add_argument("cmd", choices=["prepare", "up", "rescue", "boot", "down", "status"])
+    ap.add_argument("cmd", choices=["prepare", "up", "rescue", "boot", "check", "down", "status"])
+    ap.add_argument("--drill-host", default=os.environ.get("PTT_DRILL_HOST", DRILL_NAME))
     ap.add_argument("--state", default=os.path.join(root, ".drill/restore-state.json"))
     ap.add_argument("--ssh-host", default=os.environ.get("PTT_SSH_HOST", "ptt-prod"))
     ap.add_argument("--iso-id", default=None)
@@ -829,7 +1091,7 @@ def main():
     st = State(a.state)
     try:
         {"prepare": cmd_prepare, "up": cmd_up, "rescue": cmd_rescue, "boot": cmd_boot,
-         "down": cmd_down, "status": cmd_status}[a.cmd](a, st)
+         "check": cmd_check, "down": cmd_down, "status": cmd_status}[a.cmd](a, st)
     except Stop:
         pass
     except RuntimeError as e:

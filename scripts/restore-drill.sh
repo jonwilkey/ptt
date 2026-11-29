@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Automate the Vultr backup restore drill (docs/runbooks/restore-drill.md steps 1-4 and 7).
-# Usage: scripts/restore-drill.sh <prepare|up|rescue|boot|down|status> [--state FILE] [--ssh-host HOST]
-#                                 [--iso-id ID] [--full] [--root-password] [--yes]
+# Automate the Vultr backup restore drill (docs/runbooks/restore-drill.md: the whole procedure).
+# Usage: scripts/restore-drill.sh <prepare|up|rescue|boot|status|check|down> [--state FILE] [--ssh-host HOST]
+#                                 [--drill-host HOST] [--iso-id ID] [--full] [--root-password] [--yes]
 #
 #   prepare  READ-ONLY except the state file and a new Tailscale auth key. Checks tools and sops fields,
 #            finds the production instance and its newest backup (WARN over 25 h old, FAIL if none),
@@ -15,6 +15,10 @@
 #   boot     Type "boot ptt-drill": detaches the ISO and reboots the scratch instance.
 #   status   READ-ONLY. Scratch instance, ISO, firewall group, ptt-drill device; FAIL on a second
 #            ptt-prod device (the restored disk booted with production's identity).
+#   check    Over ssh to the SCRATCH host only (--drill-host / PTT_DRILL_HOST, default ptt-drill; refuses
+#            ptt-prod or the --ssh-host). First proves the node is Tailscale HostName ptt-drill, then
+#            that the identity is stripped, the data matches prepare's reference values, and pttd alone
+#            starts healthy with no FCM/Healthchecks attempts. Prints the drill-log row. Never starts Caddy.
 #   down     Type "destroy ptt-drill" (or --yes): deletes the scratch instance, firewall group, the
 #            ptt-drill device and the auth key, then checks production is untouched.
 #
@@ -26,14 +30,15 @@
 # Output: one row per check (OK, WARN, FAIL, SKIP, TODO). Exit codes: 0 no FAIL, 1 any FAIL, 2 usage.
 # Env overrides, for tests: PTT_REPO_ROOT, PTT_SOPS_FILE, PTT_PROD_TFVARS, PTT_SSH_HOST, PTT_DRILL_POLL
 # (5), PTT_DRILL_TIMEOUT (300), PTT_DRILL_RESTORE_TIMEOUT (1800), PTT_DRILL_SETTLE (60),
+# PTT_DRILL_HOST (ptt-drill), PTT_DRILL_CHECK_TIMEOUT (60),
 # PTT_VULTR_API_URL, PTT_TS_API_URL, PTT_HC_API_URL.
 
 set -uo pipefail
 
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 case "${1:-}" in
-  -h | --help) sed -n 2,31p "$0"; exit 0 ;;
-  prepare | up | rescue | boot | down | status) ;;
-  *) echo "usage: $0 <prepare|up|rescue|boot|down|status> [options] (see --help)" >&2; exit 2 ;;
+  -h | --help) sed -n 2,35p "$0"; exit 0 ;;
+  prepare | up | rescue | boot | check | down | status) ;;
+  *) echo "usage: $0 <prepare|up|rescue|boot|status|check|down> [options] (see --help)" >&2; exit 2 ;;
 esac
 exec python3 -I "$here/restore-drill.py" "$@"
