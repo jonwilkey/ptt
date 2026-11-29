@@ -5,7 +5,9 @@ deploy rollback, APK publishing, the scheduled workflows, the security gates, an
 restore drill. [`spec.md`](spec.md) ("CI/CD and updates", "Operations") stays authoritative; this
 document fills in what the spec leaves open, and the implementation PRs of milestone 6 build
 against it. The wire format of `check_in` and the app-update endpoints is in
-[`protocol.md`](protocol.md) §9 and §14.
+[`protocol.md`](protocol.md) §9 and §14. For procedures (what to run when an alert fires, the
+maintenance calendar, key rotation) use [`runbooks/operations.md`](runbooks/operations.md); this document
+is the design reference.
 
 The rule for every alert: it reaches **both admins**, and only when a person has to act.
 
@@ -80,7 +82,7 @@ The `app` role writes `PTTD_HEALTHCHECKS_PING_KEY_FILE=/run/secrets/ptt/healthch
 `/opt/ptt/.env` when `app_secrets` lists the key, as it does for the FCM key, and `compose.yaml`
 passes it through with an empty default. CI (`compose.ci.yaml`, the `server-image` job) and local
 runs leave it unset and run without monitoring. The scheduled workflows read the same key from a
-repository secret `HC_PING_KEY` *(new)*; the setup runbook keeps both copies in step.
+repository secret `HC_PING_KEY` *(new)*; [`setup.md`](setup.md) and `scripts/gh-secrets-sync.sh` keep both copies in step.
 
 ### Uptime
 
@@ -147,7 +149,7 @@ still-failing check speak up again:
   if any check is down in any of your projects" (Account Settings, Email Reports;
   <https://healthchecks.io/docs/configuring_notifications/>). Reminders go to each team member's
   own account email, not to the integrations, which is why both admins are team members. Each
-  admin turns on **daily** reminders in the setup runbook. A reminder lists the checks that are
+  admin turns on **daily** reminders ([`setup.md`](setup.md), Healthchecks.io section). A reminder lists the checks that are
   down (`templates/emails/nag-summary-html.html`) but not their ping bodies; the check's page has
   the current body. This is the quiet choice: one email a day while anything is down, no fake
   "up" emails, and no code.
@@ -276,7 +278,7 @@ migrations make safe ("rollback mode", `server/README.md`).
 Trigger: the Ansible step or the health-and-smoke step (`check-prod.sh`, `/healthz` within 2
 minutes, then `smoke.sh`) failed, **and** there is a previous image. A first deploy has nothing to
 roll back to and only fails. A cancelled or timed-out deploy job gets no rollback (intended: a
-person stopped it, or something is stuck); the runbook "Server down, VPS reachable" covers it.
+person stopped it, or something is stuck); [Server down, VPS reachable](runbooks/operations.md#server-down-vps-reachable) covers it.
 
 `.github/scripts/rollback-prod.sh` *(new)* then:
 
@@ -319,7 +321,7 @@ person stopped it, or something is stuck); the runbook "Server down, VPS reachab
 5. Writes the job summary (what failed, the image and snapshot it restored, where the failed
    database is kept) and fails the job: `::error::Deploy of <image> failed; rolled back to
    <previous>`. If step 4 failed too, the error says the rollback failed and a person is needed
-   (runbook: "Server down, VPS reachable").
+   ([runbook](runbooks/operations.md#a-bad-release-or-a-bad-migration)).
 
 ### The `deployed` tag
 
@@ -334,7 +336,7 @@ without SSH.
 
 The tag first appears on the first successful deploy through `deploy-prod.yml`. The milestone 6
 rollout deploys a release right after that PR merges, before the scheduled workflows are
-enabled; if that has not happened, the setup runbook seeds the tag by hand from the digest
+enabled; if that has not happened, [`setup.md`](setup.md#notes) seeds the tag by hand from the digest
 `deployed-image.sh` prints. Until it exists, `weekly-maintenance` and the drill fail in their first
 step (`weekly-maintenance` pings `ptt-weekly/fail`), and `nightly-security` scans the lockfiles
 only and pings `ptt-security/fail` with `no deployed tag`, so a missing tag is noticed.
@@ -342,7 +344,8 @@ only and pings `ptt-security/fail` with `no deployed tag`, so a missing tag is n
 ### Proving it: the rollback drill
 
 The exit check "a deliberately broken release rolls back automatically" runs a dedicated
-workflow, `rollback-drill.yml` *(new)*:
+workflow, `rollback-drill.yml` *(new)*. The procedure is [`runbooks/rollback-drill.md`](runbooks/rollback-drill.md)
+(`scripts/rollback-drill.sh pre`, `start`, `verify`); this is what the workflow does:
 
 - `workflow_dispatch` only, from `main`, with a required input `confirm` that must equal
   `break production`; anything else fails the first step. No schedule, no tag trigger, no
@@ -623,7 +626,7 @@ which fails a waiver that has no statement or reason or whose date is past the 3
 ## Restore drill: a Vultr backup onto a scratch VPS
 
 The exit check and the yearly calendar item. The step-by-step runbook is
-[`runbooks/restore-drill.md`](runbooks/restore-drill.md); this is what it proves and its rough steps.
+[`runbooks/restore-drill.md`](runbooks/restore-drill.md), driven by `scripts/restore-drill.sh`; this is what it proves and its rough steps.
 
 **What it proves.** The newest Vultr backup boots, holds a consistent database with every device
 and the current roster, has a recent nightly snapshot next to it, and `pttd` from that disk starts
@@ -658,7 +661,7 @@ name. Before its first normal boot it must lose all of that.
 5. Start `pttd` alone (`docker compose up -d --no-deps pttd`, FCM unset so pushes are disabled,
    no ping key) and check `curl 127.0.0.1:9090/internal/status`: healthy, schema at the
    expected version, roster present. Caddy is never started.
-6. Record the result and timings in the runbook log, destroy the instance, remove `ptt-drill`
+6. Record the result and timings (`scripts/restore-drill.sh down` destroys the instance and the auth key), destroy the instance, remove `ptt-drill`
    from the tailnet, and delete the temporary root password if you set one.
 
-The spec's target for a real restore is under 60 minutes; the drill times the runbook from `prepare` (step 1) through `check` (step 6) against it.
+The spec's target for a real restore is under 60 minutes; the drill times the runbook from `scripts/restore-drill.sh prepare` through `check` against it.

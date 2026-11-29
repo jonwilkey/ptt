@@ -95,4 +95,25 @@ if "$here/test-secrets-fill-local.sh"; then ok "test-secrets-fill-local.sh"; els
 if "$here/test-sops-prompt.sh"; then ok "test-sops-prompt.sh"; else bad "test-sops-prompt.sh"; fi
 if "$here/test-rotate-deploy-key.sh"; then ok "test-rotate-deploy-key.sh"; else bad "test-rotate-deploy-key.sh"; fi
 
+# check-doc-links.py: a fixture dir with one good and several broken links, then the real repo.
+fx="$tmp/doclinks"
+mkdir -p "$fx/docs"
+cat >"$fx/README.md" <<'EOF'
+# Title
+[good](docs/a.md#section-one) [dup](docs/a.md#dup-1) [self](#title)
+[web](https://example.com/x.md) `[code](nope.md)`
+[bad file](docs/missing.md) [bad anchor](docs/a.md#nope)
+```
+[fenced](gone.md)
+```
+EOF
+printf '# A\n\n## Section one\n\n## Dup\n\n## Dup\n' >"$fx/docs/a.md"
+fxout=$(python3 -I "$here/check-doc-links.py" --root "$fx"); fxrc=$?
+if [ "$fxrc" = 1 ] && [ "$(printf '%s\n' "$fxout" | wc -l)" = 2 ] \
+  && printf '%s\n' "$fxout" | grep -q 'README.md:4: docs/missing.md -> missing file' \
+  && printf '%s\n' "$fxout" | grep -q 'README.md:4: docs/a.md#nope -> missing anchor'; then
+  ok "check-doc-links.py fixture"
+else bad "check-doc-links.py fixture: rc=$fxrc out=$fxout"; fi
+if python3 -I "$here/check-doc-links.py"; then ok "check-doc-links.py repo"; else bad "check-doc-links.py repo"; fi
+
 exit "$fail"
