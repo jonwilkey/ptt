@@ -81,7 +81,8 @@ def sops_get(name):
 
 
 def ssh_run_err(host, *cmd):
-    p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, *cmd], capture_output=True, text=True)
+    p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
+                        "-o", "ServerAliveCountMax=4", host, *cmd], capture_output=True, text=True)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -90,12 +91,33 @@ def ssh_run(host, *cmd):
     return rc, out
 
 
-def device_lines(out):
-    return sorted(x for x in out.splitlines() if x.strip())
+HOST_RE = re.compile(r"^[A-Za-z0-9._@][A-Za-z0-9._@-]*$")  # no leading "-": it would be read as an ssh option
 
 
-def device_hash(lines):
-    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+def device_proj(out):
+    """Stable projection of `admin devices --json` (volatile last_seen_at and version dropped), sorted by id."""
+    j = json.loads(out)
+    if j is None:
+        j = []
+    if not isinstance(j, list):
+        raise ValueError("not a list")
+    devs = [{"id": str(d["id"]), "person": d.get("person"), "admin": bool(d.get("admin")), "name": d.get("name"),
+             "is_test": bool(d.get("is_test")), "revoked_at": d.get("revoked_at") or None} for d in j]
+    return sorted(devs, key=lambda d: d["id"])
+
+
+def _h(o):
+    return hashlib.sha256(json.dumps(o, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def device_hash(devs):
+    return _h(devs)
+
+
+def device_ref(devs):
+    """Per-id hashes (no names) so a later mismatch can be explained id by id."""
+    return {d["id"]: {"all": _h(d), "base": _h({k: v for k, v in d.items() if k != "revoked_at"}),
+                      "revoked_at": d["revoked_at"]} for d in devs}
 
 
 def cfg_quote(s):
@@ -390,7 +412,7 @@ def cmd_prepare(a, st):
         fail("prepare", "state already holds scratch resources (instance %s, firewall %s); run `restore-drill.sh "
              "status` or `down` first" % (st.get("scratch", "id"), st.get("scratch", "fw_id")))
     host = a.ssh_host
-    if not re.match(r"^[A-Za-z0-9._@-]+$", host):
+    if not HOST_RE.match(host):
         fail("ssh", "bad host name")
     if not sops_get("VULTR_API_KEY"):
         fail("sops", "VULTR_API_KEY missing")
@@ -426,12 +448,17 @@ def cmd_prepare(a, st):
         row("OK", "backup", "newest %s, %.1f h old" % (b["id"], age))
 
     ref = {}
-    rc, out = ssh_run(host, "sudo", "docker", "compose", "-f", "/opt/ptt/compose.yaml", "exec", "-T", "pttd", "/pttd", "admin", "devices")
+    rc, out = ssh_run(host, "sudo", "docker", "compose", "-f", "/opt/ptt/compose.yaml", "exec", "-T", "pttd", "/pttd", "admin", "devices", "--json")
     if rc != 0:
-        fail("ssh", "admin devices failed on %s" % host)
-    lines = device_lines(out)
-    ref["device_count"] = len(lines)
-    ref["device_hash"] = device_hash(lines)
+        fail("ssh", "admin devices --json failed on %s" % host)
+    try:
+        devs = device_proj(out)
+    except (ValueError, KeyError, TypeError):
+        fail("ssh", "admin devices --json gave no parsable device list")
+    ref["device_count"] = len(devs)
+    ref["device_hash"] = device_hash(devs)
+    ref["device_ids"] = [d["id"] for d in devs]
+    ref["devices"] = device_ref(devs)
     rc, out = ssh_run(host, "sudo", "docker", "compose", "-f", "/opt/ptt/compose.yaml", "exec", "-T", "pttd", "/pttd", "admin", "status", "--json")
     try:
         ref["schema_version"] = json.loads(out)["schema_version"]
@@ -722,6 +749,7 @@ DC = ("sudo", "docker", "compose", "-f", "/opt/ptt/compose.yaml")
 #   server/internal/pages/push.go:157-184     "page push: ..." and "page push failed[ permanently]"
 HC_LOG_RE = re.compile(r"healthchecks ping failed", re.I)
 FCM_LOG_RE = re.compile(r"\b(roster|check_in|page) push\b", re.I)
+FCM_OFF_RE = re.compile(r"FCM not configured", re.I)  # push/config.go: the refusal that proves FCM is stripped
 
 
 def parse_iso(s):
@@ -735,8 +763,8 @@ def bare_host(h):
 
 def cmd_check(a, st):
     host = a.drill_host
-    if not re.match(r"^[A-Za-z0-9._@-]+$", host):
-        fail("guard", "bad drill host name")
+    if not HOST_RE.match(host) or not HOST_RE.match(a.ssh_host):
+        fail("guard", "bad drill host or ssh host name")
     if bare_host(host) == bare_host(a.ssh_host) or bare_host(host).startswith("ptt-prod"):
         fail("guard", "drill host %s is (or looks like) the production host %s; check only runs on the scratch box"
              % (host, a.ssh_host))
@@ -767,6 +795,18 @@ def cmd_check(a, st):
             fail("identity", "node %s is not Online in Tailscale" % DRILL_NAME)
         ident.append(1)
         row("OK", "identity", "remote Tailscale node is %s and Online" % DRILL_NAME)
+        # The Vultr metadata service names the instance this box really is: a leftover ptt-drill
+        # from an earlier drill would carry the right Tailscale name but another instance id.
+        rc, out, _ = run("curl", "-fsS", "-m", "5", "http://169.254.169.254/v1/instanceid")
+        ssh_down(rc, "metadata instanceid")
+        want_id = st.get("scratch", "id")
+        if rc != 0 or not out.strip():
+            row("WARN", "identity", "Vultr metadata instance id unreachable (curl rc %d); cannot confirm this box is the drill instance" % rc)
+        elif out.strip() != want_id:
+            fail("identity", "this box's Vultr instance id is not the drill instance in the state file: a leftover "
+                 "ptt-drill from an earlier drill? Run `down` for it and `up` again")
+        else:
+            row("OK", "identity", "Vultr metadata instance id matches the drill instance in the state file")
 
         # 2. Isolation, proved on the disk.
         bad = []
@@ -800,6 +840,19 @@ def cmd_check(a, st):
 
         # 3. Data.
         ref_ver = st.get("ref", "schema_version")
+        exp_ver = ref_ver  # the schema version the serving pttd must report
+        bk = None
+        try:
+            bk = parse_iso(st.get("backup", "date_created"))
+        except (AttributeError, TypeError, ValueError):
+            pass
+        rc, snap_out, _ = run("sudo", "ls", "-1", "/data/snapshots")
+        ssh_down(rc, "ls snapshots")
+        nights = []
+        for n in snap_out.split():
+            m = re.match(r"^nightly-(\d{8}T\d{6})\.\d+Z-v(\d+)\.db$", n)
+            if m:
+                nights.append((m.group(1), n, int(m.group(2))))
         rc, out, _ = run(*DC, "run", "--rm", "--no-deps", "-T", "pttd", "migrate", "status")
         ssh_down(rc, "migrate status")
         vers = []
@@ -814,33 +867,67 @@ def cmd_check(a, st):
             fail("schema", "migrate status failed or listed no migrations")
         if pend:
             fail("schema", "migrations not applied: " + ", ".join(pend))
-        if str(max(vers)) != str(ref_ver):
-            fail("schema", "top migration %d, production's schema version was %s" % (max(vers), ref_ver))
-        row("OK", "schema", "%d migrations applied, top version %d equals production's" % (len(vers), max(vers)))
+        if str(max(vers)) == str(ref_ver):
+            row("OK", "schema", "%d migrations applied, top version %d equals production's" % (len(vers), max(vers)))
+        else:
+            newest_v = max(nights)[2] if nights else None
+            prep_t = None
+            try:
+                prep_t = parse_iso(st.get("start"))
+            except (AttributeError, TypeError, ValueError):
+                pass
+            try:
+                ref_int = int(ref_ver)
+            except (TypeError, ValueError):
+                ref_int = None
+            if (ref_int is not None and max(vers) < ref_int and newest_v == max(vers)
+                    and bk is not None and prep_t is not None and prep_t > bk):
+                exp_ver = max(vers)
+                row("WARN", "schema", "top migration %d, production's schema was %s at prepare; the newest nightly is also v%d "
+                    "and production was prepared after the backup, so production's schema most likely advanced after the "
+                    "backup (a deploy in between). Confirm with the release history" % (max(vers), ref_ver, newest_v))
+            else:
+                fail("schema", "top migration %d, production's schema version was %s (and not explained by the newest "
+                     "nightly's version or by a deploy after the backup)" % (max(vers), ref_ver))
 
-        rc, out, _ = run(*DC, "run", "--rm", "--no-deps", "-T", "pttd", "admin", "devices")
-        ssh_down(rc, "admin devices")
+        rc, out, _ = run(*DC, "run", "--rm", "--no-deps", "-T", "pttd", "admin", "devices", "--json")
+        ssh_down(rc, "admin devices --json")
         if rc != 0:
-            fail("devices", "admin devices failed")
-        lines = device_lines(out)
-        if len(lines) != st.get("ref", "device_count"):
-            fail("devices", "%d devices, production had %s" % (len(lines), st.get("ref", "device_count")))
-        if device_hash(lines) != st.get("ref", "device_hash"):
-            fail("devices", "same count (%d) but the device list differs from production's (hash mismatch)" % len(lines))
-        row("OK", "devices", "%d devices, identical to production's list (hash)" % len(lines))
-
-        bk = None
+            fail("devices", "admin devices --json failed")
         try:
-            bk = parse_iso(st.get("backup", "date_created"))
-        except (AttributeError, TypeError, ValueError):
-            pass
-        rc, out, _ = run("sudo", "ls", "-1", "/data/snapshots")
-        ssh_down(rc, "ls snapshots")
-        nights = []
-        for n in out.split():
-            m = re.match(r"^nightly-(\d{8}T\d{6})\.\d+Z-v\d+\.db$", n)
-            if m:
-                nights.append((m.group(1), n))
+            devs = device_proj(out)
+        except (ValueError, KeyError, TypeError):
+            fail("devices", "admin devices --json gave no parsable device list")
+        if device_hash(devs) == st.get("ref", "device_hash") and len(devs) == st.get("ref", "device_count"):
+            row("OK", "devices", "%d devices, identical to production's list (stable columns, hash)" % len(devs))
+        else:
+            refd = st.get("ref", "devices")
+            if not isinstance(refd, dict):
+                fail("devices", "%d devices, production had %s, and the state file has no per-id reference to diff"
+                     % (len(devs), st.get("ref", "device_count")))
+            mine = device_ref(devs)
+            missing = sorted(set(refd) - set(mine))  # on production, not in the backup (or enrolled later)
+            extra = sorted(set(mine) - set(refd))
+            changed, revoked_later = [], []
+            for i in sorted(set(refd) & set(mine)):
+                if refd[i].get("all") == mine[i]["all"]:
+                    continue
+                r_rev = refd[i].get("revoked_at")
+                late = False
+                if refd[i].get("base") == mine[i]["base"] and r_rev and not mine[i]["revoked_at"] and bk is not None:
+                    try:
+                        late = parse_iso(r_rev) > bk
+                    except ValueError:
+                        pass
+                (revoked_later if late else changed).append(i)
+            if missing or extra or changed:
+                fail("devices", "device list differs from production's (ids only): in production but not restored: %s; "
+                     "restored but not in production: %s; changed: %s%s" % (
+                         ", ".join(missing) or "none", ", ".join(extra) or "none", ", ".join(changed) or "none",
+                         "; revoked after the backup (benign): " + ", ".join(revoked_later) if revoked_later else ""))
+            row("WARN", "devices", "%d device(s) were revoked on production after the backup was taken (ids: %s); "
+                "expected, the restored copy still has them active" % (len(revoked_later), ", ".join(revoked_later)))
+
         if not nights:
             fail("snapshot", "no nightly-*.db in /data/snapshots")
         newest = max(nights)
@@ -872,7 +959,7 @@ def cmd_check(a, st):
         up = DC + ("up", "-d", "--no-deps", "pttd")
         rc, out, err = run(*up)
         ssh_down(rc, "compose up")
-        if rc != 0 and re.search(r"endpoint|network", out + err, re.I):
+        if rc != 0 and re.search(r"endpoint with name .* already exists|network .* not found", out + err, re.I):
             row("WARN", "serve", "compose reported an existing endpoint/network; removing ptt_default (scratch box) and retrying once")
             run("sudo", "docker", "network", "rm", "ptt_default")
             rc, out, err = run(*up)
@@ -894,10 +981,10 @@ def cmd_check(a, st):
 
         if not wait_for(healthy, CHECK_TIMEOUT):
             fail("serve", "pttd not healthy (admin status --json db_ok) within %.0f s" % CHECK_TIMEOUT)
-        if str(got.get("schema_version")) != str(ref_ver):
-            fail("serve", "running pttd reports schema_version %s, production's was %s" % (got.get("schema_version"), ref_ver))
+        if str(got.get("schema_version")) != str(exp_ver):
+            fail("serve", "running pttd reports schema_version %s, expected %s" % (got.get("schema_version"), exp_ver))
         row("OK", "serve", "pttd healthy: db_ok, schema_version %s" % got.get("schema_version"))
-        rc, _, _ = run("curl", "-fsS", "127.0.0.1:9090/internal/status")
+        rc, _, _ = run("curl", "-fsS", "-m", "10", "127.0.0.1:9090/internal/status")
         if rc != 0:
             fail("serve", "127.0.0.1:9090/internal/status did not answer 200 (curl rc %d)" % rc)
         row("OK", "status", "/internal/status answered 200")
@@ -908,13 +995,24 @@ def cmd_check(a, st):
         row("OK", "containers", "only %s is running" % ", ".join(names))
         rc, out, _ = run(*DC, "logs", "--tail", "50", "pttd")
         ssh_down(rc, "compose logs")
-        hits = [x.strip() for x in out.splitlines() if HC_LOG_RE.search(x) or FCM_LOG_RE.search(x)]
+        loglines = out.splitlines()
+        # "FCM not configured" errors are the push code refusing to send: proof the stripping worked.
+        stripped = [x for x in loglines if FCM_OFF_RE.search(x)]
+        hits = [x.strip() for x in loglines if not FCM_OFF_RE.search(x) and (HC_LOG_RE.search(x) or FCM_LOG_RE.search(x))]
         if hits:
             fail("logs", "%d line(s) show a push or ping attempt, e.g. %s" % (len(hits), hits[0][:160]))
-        row("OK", "logs", "last 50 pttd log lines have no push or Healthchecks ping attempts "
-            "(matched: %s; %s; successes are not logged)" % (HC_LOG_RE.pattern, FCM_LOG_RE.pattern))
+        missing_on = [pat for pat in ("FCM is not configured", "healthchecks ping key not set") if pat not in out]
+        if missing_on:
+            fail("logs", "startup line(s) not seen in the last 50 pttd log lines: %s; the FCM or Healthchecks keys may be "
+                 "present" % ", ".join(repr(m) for m in missing_on))
+        row("OK", "logs", "startup lines show FCM and Healthchecks off; no push or ping attempts in the last 50 pttd log lines"
+            "%s (matched: %s; %s; successes are not logged)" % (
+                "; %d push(es) refused with 'FCM not configured' (stripping worked)" % len(stripped) if stripped else "",
+                HC_LOG_RE.pattern, FCM_LOG_RE.pattern))
     except Stop:
         pass
+    except Exception as e:  # an unexpected error must never leave a "pass"
+        row("FAIL", "internal", "%s: %s" % (type(e).__name__, str(e)[:200]))
     finally:
         # 6 and 7: timing, record, drill-log row (only once the node identity was proven).
         now = datetime.datetime.now(datetime.timezone.utc)

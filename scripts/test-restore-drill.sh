@@ -4,6 +4,7 @@
 # Exit codes: 0 all passed, 1 a check failed.
 
 set -u
+export PYTHONDONTWRITEBYTECODE=1
 
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 tmp=$(mktemp -d)
@@ -69,13 +70,29 @@ case "$*" in
     [ -z "${FAKE_CK_UPFAIL:-}" ] || exit 1
     : >"$FAKE_LOG.up" ;;
   *"logs --tail 50 pttd"*)
-    echo "level=INFO msg=\"FCM is not configured; pushes disabled\""
-    echo "level=INFO msg=\"healthchecks ping key not set; no monitoring pings\""
+    if [ -z "${FAKE_CK_NOSTARTUP:-}" ]; then
+      echo "level=INFO msg=\"FCM is not configured; pushes disabled\""
+      echo "level=INFO msg=\"healthchecks ping key not set; no monitoring pings\""
+    fi
+    [ -z "${FAKE_CK_FCMOFF:-}" ] || echo "level=WARN msg=\"roster push failed\" err=\"FCM not configured\""
     [ -z "${FAKE_CK_LOGS:-}" ] || echo "$FAKE_CK_LOGS" ;;
-  *"curl -fsS 127.0.0.1:9090/internal/status"*) [ -z "${FAKE_CK_NOSTATUS:-}" ] || exit 22 ;;
-  *"admin devices"*)
-    printf '%s\n' "secret-phone-1 id1 active" "secret-phone-2 id2 active" "secret-tablet-3 id3 revoked"
-    [ -z "${FAKE_CK_DEVDIFF:-}" ] || echo "secret-extra-4 id4 active" ;;
+  *"curl -fsS -m 5 http://169.254.169.254/v1/instanceid"*)
+    [ -z "${FAKE_CK_NOMETA:-}" ] || exit 7
+    printf '%s' "${FAKE_CK_INSTID:-scratch-1}" ;;
+  *"curl -fsS -m 10 127.0.0.1:9090/internal/status"*) [ -z "${FAKE_CK_NOSTATUS:-}" ] || exit 22 ;;
+  *"admin devices --json"*)
+    # last_seen_at changes on every call (a counter), as on a live server
+    nseen=$(cat "$FAKE_LOG.seen" 2>/dev/null || echo 0); nseen=$((nseen + 1)); echo "$nseen" >"$FAKE_LOG.seen"
+    # three devices; FAKE_CK_DEVDIFF adds one, FAKE_CK_DEVMISS drops id2,
+    # FAKE_CK_DEVREV revokes id2 (set it for prepare only: production revoked it after the backup)
+    r2=null; [ -z "${FAKE_CK_DEVREV:-}" ] || r2='"2099-01-01T00:00:00Z"'
+    printf '[{"id":"id1","person":"p1","admin":true,"name":"secret-phone-1","is_test":false,"revoked_at":null,"last_seen_at":"2026-01-0%dT00:00:00Z","version":"v%d"}' "$((nseen % 9))" "$nseen"
+    if [ -z "${FAKE_CK_DEVMISS:-}" ]; then
+      printf ',{"id":"id2","person":"p2","admin":false,"name":"secret-phone-2","is_test":false,"revoked_at":%s,"last_seen_at":null,"version":"v%d"}' "$r2" "$nseen"
+    fi
+    printf ',{"id":"id3","person":"p2","admin":false,"name":"secret-tablet-3","is_test":false,"revoked_at":"2020-01-01T00:00:00Z","last_seen_at":null,"version":"v1"}'
+    [ -z "${FAKE_CK_DEVDIFF:-}" ] || printf ',{"id":"id4","person":"p3","admin":false,"name":"secret-extra-4","is_test":false,"revoked_at":null,"last_seen_at":null,"version":"v1"}'
+    printf ']\n' ;;
   *"admin status"*)
     [ -z "${FAKE_CK_UNHEALTHY:-}" ] || exit 1
     printf '{"db_ok":true,"schema_version":%s}' "${FAKE_CK_SCHEMA:-42}" ;;
@@ -289,7 +306,7 @@ rc=0
 
 # newcase: fresh fake world and logs, no state file, no scenario env.
 newcase() {
-  rm -f "$FAKE_LOG" "$FAKE_ARGV" "$FAKE_STDIN" "$FAKE_STATE" "$st"
+  rm -f "$FAKE_LOG" "$FAKE_ARGV" "$FAKE_STDIN" "$FAKE_STATE" "$st" "$FAKE_LOG.seen"
   : >"$FAKE_LOG"; : >"$FAKE_ARGV"; : >"$FAKE_STDIN"
   unset FAKE_NO_TS FAKE_PROD_COUNT FAKE_NO_BACKUP FAKE_BACKUP_AGE FAKE_TS_403 FAKE_ISO_NEVER FAKE_DETACH_ON_RESTORE
   unset FAKE_SECOND_PROD FAKE_DRILL_DEVICE FAKE_SEED_SCRATCH FAKE_SCRATCH_LABEL FAKE_HC_STATUS FAKE_HEALTHZ
@@ -855,7 +872,8 @@ json.dump(d, open(p, "w"))' "$st" "$1" "$2"
 ckcase() { newcase; unset FAKE_CK_HOST FAKE_CK_ONLINE FAKE_CK_SSHD FAKE_CK_SECRETS FAKE_CK_ENV_FCM FAKE_CK_ENV_HC FAKE_CK_TIMER
   unset FAKE_CK_CADDY FAKE_CK_LATE_EXTRA FAKE_CK_TOPVER FAKE_CK_TOPSTATE FAKE_CK_NETERR FAKE_CK_UPFAIL FAKE_CK_LOGS
   unset FAKE_CK_NOSTATUS FAKE_CK_DEVDIFF FAKE_CK_UNHEALTHY FAKE_CK_SCHEMA FAKE_CK_GAP
-  rm -f "$FAKE_LOG.up" "$FAKE_LOG.net"; cp "$base" "$st"; setck 4 30; }
+  unset FAKE_CK_NOSTARTUP FAKE_CK_FCMOFF FAKE_CK_NOMETA FAKE_CK_INSTID FAKE_CK_DEVMISS FAKE_CK_DEVREV
+  rm -f "$FAKE_LOG.up" "$FAKE_LOG.net"; cp "$base" "$st"; setck 4 30; setscratch scratch-1; }
 
 ckcase
 drill check
@@ -874,7 +892,7 @@ has "check: timing row" '^OK +timing .*minutes since prepare' "$out"
 has "check: drill-log row" '\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| [0-9.]+ h \| [0-9]+ min \| pass \|' "$out"
 hasnt "check: no FAIL rows" '^FAIL' "$out"
 # only fixed remote commands: every ssh call matches the allowlist and none names production
-nbad=$(grep -vE '^ssh .*(tailscale status --self --json|ls -1 /etc/ssh/sshd_config\.d|ls -1A /opt/ptt/secrets|grep -E .*/opt/ptt/\.env|systemctl is-enabled ptt-snapshot\.timer|docker ps --format|compose -f /opt/ptt/compose\.yaml (run --rm --no-deps -T pttd (migrate status|admin devices)|up -d --no-deps pttd|exec -T pttd /pttd admin status --json|logs --tail 50 pttd)|curl -fsS 127\.0\.0\.1:9090/internal/status|ls -1 /data/snapshots)' "$FAKE_LOG" | grep -cE '^ssh ')
+nbad=$(grep -vE '^ssh .*(tailscale status --self --json|ls -1 /etc/ssh/sshd_config\.d|ls -1A /opt/ptt/secrets|grep -E .*/opt/ptt/\.env|systemctl is-enabled ptt-snapshot\.timer|docker ps --format|compose -f /opt/ptt/compose\.yaml (run --rm --no-deps -T pttd (migrate status|admin devices --json)|up -d --no-deps pttd|exec -T pttd /pttd admin status --json|logs --tail 50 pttd)|curl -fsS -m 10 127\.0\.0\.1:9090/internal/status|curl -fsS -m 5 http://169\.254\.169\.254/v1/instanceid|ls -1 /data/snapshots)' "$FAKE_LOG" | grep -cE '^ssh ')
 eq "check: only fixed remote commands sent" "$nbad" "0"
 n=$(grep -c '^ssh ' "$FAKE_LOG")
 if [ "$n" -ge 10 ]; then ok "check: ssh was used ($n calls)"; else bad "check: too few ssh calls ($n)"; fi
@@ -952,10 +970,82 @@ ckcase
 export FAKE_CK_TOPSTATE=pending
 drill check
 has "check pending migration: FAIL" '^FAIL +schema .*not applied' "$out"
+# setref VER: pretend production's schema was VER at prepare
+setref() {
+  python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["ref"]["schema_version"] = int(sys.argv[2])
+json.dump(d, open(sys.argv[1], "w"))' "$st" "$1"
+}
+ckcase
+setref 43
+drill check
+eq "check schema advanced after the backup: exit 0" "$rc" "0"
+has "check schema advanced after the backup: WARN with the reason" '^WARN +schema .*newest nightly is also v42' "$out"
+hasnt "check schema advanced after the backup: no FAIL" '^FAIL' "$out"
+ckcase
+setref 43
+export FAKE_CK_TOPVER=41
+drill check
+has "check schema below the newest nightly: FAIL" '^FAIL +schema .*not explained' "$out"
 ckcase
 export FAKE_CK_DEVDIFF=1
 drill check
-has "check device mismatch: FAIL" '^FAIL +devices' "$out"
+has "check device enrolled after: FAIL naming the id" '^FAIL +devices .*restored but not in production: id4' "$out"
+hasnt "check device mismatch: no names printed" 'secret-' "$out"
+ckcase
+export FAKE_CK_DEVMISS=1
+drill check
+has "check device missing: FAIL naming the id" '^FAIL +devices .*not restored: id2' "$out"
+# a device production revoked after the backup is a WARN (prepare saw id2 revoked, the restored copy has it active)
+newcase
+unset FAKE_CK_DEVMISS
+export FAKE_CK_DEVREV=1
+drill prepare
+unset FAKE_CK_DEVREV
+setck 4 30
+setscratch scratch-1
+drill check
+eq "check device revoked after the backup: exit 0" "$rc" "0"
+has "check device revoked after the backup: WARN with the id" '^WARN +devices .*id2' "$out"
+hasnt "check device revoked after the backup: no names" 'secret-' "$out"
+hasnt "check device revoked after the backup: state holds no names" 'secret-' "$st"
+# last_seen_at and version differ between prepare and check (the fake counts calls) and still pass
+ckcase
+echo 1 >"$FAKE_LOG.seen"   # as if prepare had already called the fake once
+drill check
+eq "check: devices fake counter moved on" "$(cat "$FAKE_LOG.seen")" "2"
+has "check: devices ok after last_seen and version changed" '^OK +devices' "$out"
+# identity: Vultr metadata instance id
+ckcase
+export FAKE_CK_INSTID=other-box
+drill check
+eq "check leftover drill instance: exit 1" "$rc" "1"
+has "check leftover drill instance: FAIL identity" '^FAIL +identity .*not the drill instance' "$out"
+ckcase
+export FAKE_CK_NOMETA=1
+drill check
+eq "check metadata unreachable: exit 0" "$rc" "0"
+has "check metadata unreachable: WARN identity" '^WARN +identity .*metadata' "$out"
+ckcase
+drill check
+has "check metadata match: OK row" '^OK +identity .*Vultr metadata instance id matches' "$out"
+# host names starting with a dash
+ckcase
+drill check --drill-host=-oProxyCommand=x
+eq "check refuses a dash host: exit 1" "$rc" "1"
+has "check refuses a dash host: guard row" '^FAIL +guard' "$out"
+n=$(grep -c '^ssh ' "$FAKE_LOG")
+eq "check refuses a dash host: no ssh" "$n" "0"
+ckcase
+drill check --ssh-host=-oProxyCommand=x
+has "check refuses a dash ssh host: guard row" '^FAIL +guard' "$out"
+newcase
+drill prepare --ssh-host=-oProxyCommand=x
+eq "prepare refuses a dash ssh host: exit 1" "$rc" "1"
+n=$(grep -c '^ssh ' "$FAKE_LOG")
+eq "prepare refuses a dash ssh host: no ssh" "$n" "0"
 ckcase
 export FAKE_CK_GAP=30
 drill check
@@ -1001,6 +1091,20 @@ ckcase
 export FAKE_CK_LOGS='level=WARN msg="healthchecks ping failed" err=x'
 drill check
 has "check HC line in logs: FAIL" '^FAIL +logs' "$out"
+ckcase
+export FAKE_CK_FCMOFF=1
+drill check
+eq "check 'FCM not configured' lines: exit 0" "$rc" "0"
+has "check 'FCM not configured' lines: logs OK with a count" "^OK +logs .*1 push\\(es\\) refused with 'FCM not configured'" "$out"
+ckcase
+export FAKE_CK_FCMOFF=1
+export FAKE_CK_LOGS='level=WARN msg="roster push failed" err=x'
+drill check
+has "check FCM refusals plus a real push failure: FAIL" '^FAIL +logs' "$out"
+ckcase
+export FAKE_CK_NOSTARTUP=1
+drill check
+has "check startup lines missing: FAIL keys may be present" '^FAIL +logs .*keys may be present' "$out"
 ckcase
 export FAKE_CK_NETERR=1
 drill check

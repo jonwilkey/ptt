@@ -39,8 +39,8 @@ scripts/restore-drill.sh prepare
 ```
 
 Checks the tools and sops fields, finds the production instance and its newest automatic backup,
-records production's reference values over read-only `ssh` (device count and a hash of the sorted
-device lines, schema version, snapshot names), creates the one-shot auth key and starts the clock.
+records production's reference values over read-only `ssh` (device count, a hash of the stable
+`admin devices --json` columns and the device ids, no names; schema version, snapshot names), creates the one-shot auth key and starts the clock.
 Rows: `tools`, `sops`, `instance`, `backup`, `reference`, `authkey`, `tsprod`.
 
 On `FAIL`: no backup or an unreachable production is the thing to fix first (a backup older than
@@ -91,9 +91,10 @@ the FCM and ping key files and their `.env` lines, the snapshot timer, and the o
 containers (parked, so `restart: unless-stopped` cannot bring back Caddy), and installs a one-shot
 unit that joins the tailnet as `ptt-drill` on first boot with the auth key.
 
-On a failure in the console: the script stops at the first error and says which. A "wrong
-partition" message means the root filesystem is not the first partition; mount the right one
-(`lsblk`) and run it again. Do not boot the disk until it finishes. Fall back to the manual
+On a failure in the console: the script stops at the first error and says which. `ABORT: expected
+exactly one partition of <disk> holding opt/ptt/.env, found N` means it could not pick the root
+filesystem on its own (N is 0 or more than one): follow appendix step 3 by hand (`lsblk`, mount
+the right partition). Do not boot the disk until it finishes. Fall back to the manual
 commands in the appendix if the download or the checksum fails.
 
 ## 4. `boot`
@@ -103,7 +104,7 @@ scripts/restore-drill.sh boot
 ```
 
 Type `boot ptt-drill` when asked. Detaches the ISO and reboots the scratch instance from its disk.
-Rows: `iso`, `boot`. The host firewall allows port 22 from `tailscale0` only and the Vultr group
+Row: `boot`. The host firewall allows port 22 from `tailscale0` only and the Vultr group
 has nothing open, so sshd listening everywhere on the scratch box is not reachable from outside
 ([infra/ansible/README.md](../../infra/ansible/README.md), "Lock-out recovery").
 
@@ -138,21 +139,23 @@ scripts/restore-drill.sh check
 
 Runs over `ssh` to the **scratch host only**: `ptt-drill` by default (`--drill-host` or
 `PTT_DRILL_HOST`). It refuses a drill host equal to the production ssh host or starting with
-`ptt-prod`, and first proves the node's Tailscale HostName is `ptt-drill`, stopping with a `FAIL`
-otherwise. Every remote command is fixed, and Caddy is never started. Admin logins are the
+`ptt-prod`, or starting with `-`, and first proves the node's Tailscale HostName is `ptt-drill` and
+that the Vultr metadata instance id matches the scratch instance `prepare`/`up` recorded (a
+leftover `ptt-drill` from an earlier drill fails; unreachable metadata is a `WARN`), stopping with
+a `FAIL` otherwise. Every remote command is fixed, and Caddy is never started. Admin logins are the
 production ones (the disk is a copy). Rows, in order:
 
 | Row | What it proves |
 | --- | --- |
 | `guard`, `identity` | The host is the scratch node, `ptt-drill`, online |
 | `isolation` | No `20-ptt-listen.conf`, empty `/opt/ptt/secrets`, empty FCM and ping `.env` values, snapshot timer not enabled, no Caddy container |
-| `schema` | `migrate status`: every migration applied, top version equals `prepare`'s |
-| `devices` | `admin devices`: count and hash equal `prepare`'s |
+| `schema` | `migrate status`: every migration applied, top version equals `prepare`'s (`WARN` if it differs only because production deployed a newer schema after the backup) |
+| `devices` | `admin devices --json`: count and a hash of the stable columns (id, person, admin, name, test flag, revoked time; not last seen or version) equal `prepare`'s. Devices revoked on production after the backup are a `WARN`, any other difference a `FAIL` naming ids only |
 | `snapshot` | Newest `nightly-*.db` is at most 24 h older than the backup; its age is shown |
 | `backup-age` | Backup age at restore time (`WARN` over 25 h) |
-| `serve` | Starts `pttd` alone, polls `admin status --json` (database ok, same schema version) for up to 60 s (`PTT_DRILL_CHECK_TIMEOUT`), `/internal/status` answers |
+| `serve`, `status` | Starts `pttd` alone, polls `admin status --json` (database ok, same schema version) for up to 60 s (`PTT_DRILL_CHECK_TIMEOUT`), then `/internal/status` answers |
 | `containers` | `docker ps` shows only `pttd` |
-| `logs` | The last 50 `pttd` log lines hold no FCM or Healthchecks failure line |
+| `logs` | The startup lines "FCM is not configured" and "healthchecks ping key not set" are present; "FCM not configured" push failures are counted as proof the stripping worked; any other push or ping failure line is a `FAIL` |
 | `timing` | Minutes since `prepare` against the 60-minute target (`WARN` over) |
 | `drill-log` | A ready-to-paste drill-log row |
 
@@ -167,15 +170,19 @@ On `FAIL`:
 - `guard` or `identity`: nothing ran on the host; fix the name or the node (see `status`).
 - `isolation` ("identity not stripped"): the named item is still on the disk. Do not leave `pttd`
   running; reboot into the rescue ISO (portal), rerun `rescue` and `boot`.
-- `schema` or `devices`: the restored data differs from what `prepare` recorded. Production may have
-  moved on since (a new device or migration); if so run `prepare` again and a new drill, otherwise
-  it is a real finding to investigate.
+- `schema` or `devices`: the restored data differs from what `prepare` recorded, and the row names
+  the ids or versions. A device enrolled or changed on production after the backup, or a schema
+  newer than the nightly's, is expected drift: run `prepare` again and a new drill if you want a
+  clean pass. A restored device missing from production, or a schema older than the backup's, is a
+  real finding to investigate.
 - `snapshot`: the nightly snapshots had stopped; check the `ptt-snapshot` Healthchecks.io check.
 - `serve`: read `docker compose logs pttd` on the scratch box, and note the cause in the drill log.
-- `logs`: only failed attempts are logged, so this finds an FCM push or Healthchecks ping that
-  failed (`roster push`, `check_in push`, `page push`, `healthchecks ping failed`), never a
-  successful one. A match means the keys were not stripped: stop and treat it like the recovery
-  block above. The `isolation` row is the proof that nothing could succeed.
+- `logs`: only failed attempts are logged. Pushes that fail with "FCM not configured" are
+  expected and count as proof the stripping worked. A `FAIL` means either a push or ping failed
+  for another reason (`roster push`, `check_in push`, `page push`, `healthchecks ping failed`), or
+  a startup line ("FCM is not configured", "healthchecks ping key not set") is missing; both mean
+  the keys may be present: stop and treat it like the recovery block above. The `isolation` row
+  is the proof that nothing could succeed.
 
 Because `PTTD_FCM_CREDENTIALS_FILE` is empty, `admin test-push` on the scratch box reports FCM is
 not configured; do not try to make it work.
@@ -190,7 +197,8 @@ Type `destroy ptt-drill` (or pass `--yes`). Prints `check`'s summary and the dri
 `WARN` if `check` never ran), deletes the scratch instance, firewall group, the `ptt-drill` device
 and the auth key (each only after a re-GET proves it is the one the script created), then checks
 production is untouched: `ptt-prod` connected, and the Healthchecks.io checks unchanged. Rows:
-`instance`, `firewall`, `tailscale`, `authkey`, `prod`, `prod-endpoints`, `elapsed`, `drill-log`.
+`instance`, `firewall`, `tailscale`, `authkey`, `prod`, `check` (a `WARN` if `check` never ran),
+`drill-log`, `elapsed`, `password`.
 
 On `FAIL` or `TODO`: finish the named deletion by hand in the Vultr or Tailscale console, and
 confirm production in Tailscale and Healthchecks.io. Finally, paste the drill-log row below,
@@ -278,6 +286,11 @@ to `infra/tofu/`), the Tailscale console and the consoles of the scratch instanc
    sudo ls -l /data/snapshots
    ```
 
+   Pass: every migration is applied (a schema newer on production than here is fine if the newest
+   nightly matches this one); the same device count and names as step 1 (ignore last seen and
+   version; a device revoked since the backup is fine); the newest nightly is at most 24 h older
+   than the backup. Otherwise compare against the summary table.
+
 6. **Start `pttd` alone** (if compose reports an existing endpoint or network, run
    `sudo docker network rm ptt_default` on the scratch box and rerun). **Never start Caddy.**
 
@@ -287,6 +300,10 @@ to `infra/tofu/`), the Tailscale console and the consoles of the scratch instanc
    curl -fsS 127.0.0.1:9090/internal/status
    sudo docker compose -f /opt/ptt/compose.yaml logs --tail 30 pttd
    ```
+
+   Pass: `admin status` shows database ok and the same schema version, `/internal/status`
+   answers, and the logs show "FCM is not configured" and "healthchecks ping key not set" with no
+   other push or ping failure. Otherwise compare against the summary table.
 
 7. **Tear down.** Destroy the instance (**Settings > Destroy**), then its firewall group; remove the
    machine `ptt-drill` and revoke the auth key in Tailscale; confirm `ptt-prod` is connected and
