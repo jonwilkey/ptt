@@ -14,7 +14,7 @@ fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
-scripts=(stop-daemons.sh check.sh refresh-locks.sh pr-status.sh test-scripts.sh gh-secrets-sync.sh test-gh-secrets-sync.sh secrets-fill-local.sh new-release-keystore.sh test-secrets-fill-local.sh sops-prompt.sh test-sops-prompt.sh rotate-deploy-key.sh test-rotate-deploy-key.sh github-configure.sh test-github-configure.sh doctor.sh test-doctor.sh healthchecks-sync.sh test-healthchecks-sync.sh tailscale-policy-sync.sh test-tailscale-policy-sync.sh rollback-drill.sh test-rollback-drill.sh)
+scripts=(stop-daemons.sh check.sh refresh-locks.sh pr-status.sh test-scripts.sh gh-secrets-sync.sh test-gh-secrets-sync.sh secrets-fill-local.sh new-release-keystore.sh test-secrets-fill-local.sh sops-prompt.sh test-sops-prompt.sh rotate-deploy-key.sh test-rotate-deploy-key.sh github-configure.sh test-github-configure.sh doctor.sh test-doctor.sh healthchecks-sync.sh test-healthchecks-sync.sh tailscale-policy-sync.sh test-tailscale-policy-sync.sh rollback-drill.sh test-rollback-drill.sh restore-drill.sh test-restore-drill.sh)
 for s in "${scripts[@]}"; do
   if bash -n "$here/$s"; then ok "bash -n $s"; else bad "bash -n $s"; fi
 done
@@ -22,6 +22,10 @@ if command -v shellcheck >/dev/null 2>&1; then
   if shellcheck "${scripts[@]/#/$here/}"; then ok "shellcheck"; else bad "shellcheck"; fi
 else
   echo "skip shellcheck (not installed)"
+fi
+if sh -n "$here/restore-drill-rescue.sh"; then ok "sh -n restore-drill-rescue.sh"; else bad "sh -n restore-drill-rescue.sh"; fi
+if command -v shellcheck >/dev/null 2>&1; then
+  if shellcheck -s sh "$here/restore-drill-rescue.sh"; then ok "shellcheck -s sh restore-drill-rescue.sh"; else bad "shellcheck -s sh restore-drill-rescue.sh"; fi
 fi
 
 "$here/check.sh" bogus >/dev/null 2>&1
@@ -86,6 +90,7 @@ if "$here/test-doctor.sh"; then ok "test-doctor.sh"; else bad "test-doctor.sh"; 
 if "$here/test-healthchecks-sync.sh"; then ok "test-healthchecks-sync.sh"; else bad "test-healthchecks-sync.sh"; fi
 if "$here/test-tailscale-policy-sync.sh"; then ok "test-tailscale-policy-sync.sh"; else bad "test-tailscale-policy-sync.sh"; fi
 if "$here/test-rollback-drill.sh"; then ok "test-rollback-drill.sh"; else bad "test-rollback-drill.sh"; fi
+if "$here/test-restore-drill.sh"; then ok "test-restore-drill.sh"; else bad "test-restore-drill.sh"; fi
 if "$here/test-secrets-fill-local.sh"; then ok "test-secrets-fill-local.sh"; else bad "test-secrets-fill-local.sh"; fi
 if "$here/test-sops-prompt.sh"; then ok "test-sops-prompt.sh"; else bad "test-sops-prompt.sh"; fi
 if "$here/test-rotate-deploy-key.sh"; then ok "test-rotate-deploy-key.sh"; else bad "test-rotate-deploy-key.sh"; fi
