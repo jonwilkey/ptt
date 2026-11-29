@@ -336,9 +336,13 @@ check_deploy() {
     elif ddeployed=$(ghcr_digest "$path" deployed) && dver=$(ghcr_digest "$path" "$ver"); then
       if [ "$ddeployed" = "$dver" ]; then
         row OK deploy "latest release $latest is deployed"
-      elif maint=$(ghcr_latest_maint "$path" "$ver") && [ "$(ghcr_digest "$path" "$maint")" = "$ddeployed" ]; then
-        # weekly-maintenance rebuilt this release and deployed the rebuild.
-        row OK deploy "latest release $latest is deployed (weekly rebuild $maint)"
+      elif maint=$(ghcr_latest_maint "$path" "$ver"); then
+        # weekly-maintenance rebuilt this release; it tags the image before deploying it.
+        if [ "$(ghcr_digest "$path" "$maint")" = "$ddeployed" ]; then
+          row OK deploy "latest release $latest is deployed (weekly rebuild $maint)"
+        else
+          row WARN deploy "$latest weekly rebuild $maint not deployed yet"
+        fi
       else
         row WARN deploy "$latest not deployed yet"
       fi
