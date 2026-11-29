@@ -264,7 +264,7 @@ check_local() {
     file=${spec%%|*}
     field=${spec#*|}
     if [ ! -f "$file" ]; then
-      row WARN local "${file#"$local_root"/} missing; values are in sops: $field (scripts/secrets-fill-local.sh)"
+      row WARN local "${file#"$local_root"/} missing; its values are in sops field(s): $field; recreate it from them with sops --decrypt --extract '[\"FIELD\"]' infra/secrets/github.sops.yaml (docs/runbooks/operations.md, VPS lost; secrets-fill-local.sh copies the other way)"
       missing=1
     fi
   done
@@ -279,7 +279,7 @@ check_local() {
       fi
     done
     if [ -n "$miss" ]; then
-      row WARN local "gradle.properties lacks ptt.firebase.* keys; values are in sops:$miss (scripts/secrets-fill-local.sh)"
+      row WARN local "gradle.properties lacks ptt.firebase.* keys; values are in sops:$miss (add them with sops --decrypt --extract '[\"FIELD\"]' infra/secrets/github.sops.yaml)"
       missing=1
     fi
   fi

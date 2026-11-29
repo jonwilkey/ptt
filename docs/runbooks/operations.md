@@ -3,7 +3,7 @@
 What to do when something goes wrong, and the routine upkeep, as concrete commands. It expands
 the Runbook and Maintenance-calendar tables of [docs/spec.md](../spec.md#operations); the design
 of the checks, the rollback and the scheduled workflows is in [docs/operations.md](../operations.md)
-and is not repeated here.
+and is not repeated here. The scripts used below are listed in the [runbooks README](README.md#scripts).
 
 Conventions. `<admin>` is your login on the server. Commands that start with `ssh` run from a
 machine on the tailnet; the rest run on the server after `ssh <admin>@ptt-prod`. `dc` stands for
@@ -22,6 +22,19 @@ Alerts are emails from Healthchecks.io naming a check. Both admins get them; agr
 The email shows the last ping's body, which says what is wrong. Daily reminders repeat while a
 check stays down.
 
+**First, from your workstation, run `scripts/doctor.sh`.** It is read-only and prints one row per
+check (OK, WARN, FAIL, SKIP). The rows that matter in an incident:
+
+| Row | What it tells you |
+| --- | --- |
+| `public` | Whether production `/healthz` answers 200 from outside |
+| `healthchecks` | Which of the six Healthchecks.io checks are down |
+| `deploy` | Whether the latest `server-v*` release is the deployed image, and the latest result of each scheduled workflow |
+| `secrets`, `sops`, `github` | Drift between sops, GitHub secrets and repository settings (usually not the cause of an outage) |
+
+`scripts/doctor.sh --only public,healthchecks,deploy` is the short form. Then find the check in this
+table:
+
 | Check | Means | Go to |
 | --- | --- | --- |
 | `ptt-uptime` | `pttd` is down, unhealthy, or the host or network is down | [Server down, VPS reachable](#server-down-vps-reachable); if the host does not answer, [VPS lost or corrupted](#vps-lost-or-corrupted) |
@@ -31,10 +44,14 @@ check stays down.
 | `ptt-weekly` | The Monday maintenance run failed, rolled back, or did not run | [The weekly maintenance run failed](#the-weekly-maintenance-run-failed) |
 | `ptt-security` | The nightly scan failed or the `deployed` tag is missing (findings are GitHub issues, not this check) | [The nightly security scan failed](#the-nightly-security-scan-failed) |
 
-A quick look at everything: `dc exec pttd /pttd admin status` (version, uptime, database, schema
-version, active sessions and pages, published app version) and the Healthchecks.io dashboard.
+A quick look at the server itself: `ssh <admin>@ptt-prod 'sudo docker compose -f /opt/ptt/compose.yaml exec -T pttd /pttd admin status'`
+(version, uptime, database, schema version, active sessions and pages, published app version).
 
 ## Server down, VPS reachable
+
+First `scripts/doctor.sh --only public,healthchecks,deploy`: `public` FAIL with `healthchecks` showing
+`ptt-uptime` down confirms an outage; a `deploy` row showing a failed or cancelled `server-release` points
+at a bad deploy. Then on the server:
 
 ```sh
 ssh <admin>@ptt-prod
@@ -48,7 +65,7 @@ curl -fsS 127.0.0.1:9090/internal/status
    newer than the binary, a bad secret file). Restart it: `dc restart pttd`, or
    `dc up -d pttd` if the container is gone.
 2. `database: ok` false or `schema version ... BEHIND`: the database or a migration is the
-   problem; see [A bad release or a bad migration](#a-bad-release-or-a-bad-migration).
+   problem; use [A bad release or a bad migration](#a-bad-release-or-a-bad-migration).
 3. `pttd` is healthy but the app cannot connect: check Caddy (`dc logs --tail 50 caddy`),
    `curl -fsS https://<server-name>/healthz` from outside, and the certificate. `dc restart caddy`.
 4. The host is up but Docker is not: `sudo systemctl status docker`, `sudo systemctl restart docker`,
@@ -57,15 +74,29 @@ curl -fsS 127.0.0.1:9090/internal/status
    images; snapshots are in `/data/snapshots`.
 6. If the last deploy is the suspect and was not rolled back automatically (a cancelled or
    timed-out deploy gets no rollback), rerun the **previous** release's deploy: **Actions >
-   server-release > Run workflow** with the previous `server-v<version>` tag, and approve it.
+   server-release > Run workflow** with the previous `server-v<version>` tag, and approve it
+   (or `gh workflow run server-release.yml -f tag=server-v<previous>`).
 7. If the host does not answer over Tailscale at all, use the Vultr web console
    ([infra/ansible/README.md](../../infra/ansible/README.md), "Lock-out recovery"), or go to
    [VPS lost or corrupted](#vps-lost-or-corrupted).
 
 ## A bad release or a bad migration
 
-A failed deploy normally rolls itself back and its job summary says what it restored. Check
-that production is healthy on the previous image: `dc exec pttd /pttd admin status`.
+First `scripts/doctor.sh --only deploy,public`: it shows whether the deployed image is the latest
+`server-v*` release and how the last `server-release` run ended.
+
+**How the rollback works.** A failed `deploy-prod` rolls itself back and its job summary says what it
+restored. It re-points the host to the previous image, and, if the deploy migrated the database,
+restores the `pre-migrate-*-v<schema>.db` snapshot that was taken at the start of that deploy
+(renamed to `restored-*`; the failed database is kept in `/data/rolled-back-*`). Design details:
+[Server deploys and automatic rollback](../operations.md#server-deploys-and-automatic-rollback).
+Check that production is healthy on the previous image:
+
+```sh
+gh run list --workflow server-release.yml --limit 5     # the failed run; gh run view <id> --log-failed
+gh run list --workflow weekly-maintenance.yml --limit 5 # a bad deploy can come from the weekly run too
+ssh <admin>@ptt-prod 'sudo docker compose -f /opt/ptt/compose.yaml exec -T pttd /pttd admin status'
+```
 
 If the summary warns in capitals that a migrated deploy had **no qualifying snapshot** (or could
 not tell whether it migrated), the image was restored but the database was not; the old binary runs
@@ -90,28 +121,51 @@ dc exec pttd /pttd admin status
 ```
 
 Pick the newest `pre-migrate-*` snapshot of the schema version before the bad deploy, or the
-newest `nightly-*` one. Keep `/data/rolled-back-manual` until you are sure.
+newest `nightly-*` one. Keep `/data/rolled-back-manual` until you are sure. Then fix the release and
+publish a new one; do not redeploy the bad tag.
 
 ## VPS lost or corrupted
 
-Target: under 60 minutes. Choose one:
+Target: under 60 minutes. First `scripts/doctor.sh --only public,healthchecks,deploy`, and try
+`ssh <admin>@ptt-prod` and the Vultr console: a dead host means `public` FAIL and `ptt-uptime`
+down. If the host answers, use [Server down, VPS reachable](#server-down-vps-reachable) instead.
 
-**A. Restore the latest Vultr backup** (preferred; keeps data). The procedure is the one of the
-[restore drill](restore-drill.md), minus the isolation: restore the newest automatic backup onto
-the replacement instance, then boot normally. Do **not** remove `ptt-prod` from the tailnet: the
-restored disk is the same node (it carries production's `/var/lib/tailscale`, the same `100.x`
-addresses that `20-ptt-listen.conf` and node-exporter rely on), and removing it first locks admins
-and CI out. Make sure the old instance is destroyed or powered off first, because two copies of
-one node key conflict. Prefer restoring onto the existing instance (its **Backups > Restore**):
-this keeps the reserved IP, the firewall group and the OpenTofu state. Only if the instance is
-gone, restore onto a new one, move the reserved IP to it, and expect `tofu plan` drift. Then run
-`site.yml` (below) and deploy the current digest.
+Choose one:
+
+**A. Restore the latest Vultr backup** (preferred; keeps data). This is exactly the procedure the
+[restore drill](restore-drill.md) rehearses, without the rescue-ISO isolation steps (the rescue ISO is
+drill-only). Restore the newest automatic backup onto the instance (Vultr console > ptt-prod >
+Backups > Restore), then boot normally. Do not use `scripts/restore-drill.sh` here: it only targets a
+scratch instance. Do **not**
+remove `ptt-prod` from the tailnet: the restored disk is the same node (it carries production's
+`/var/lib/tailscale`, the same `100.x` addresses that `20-ptt-listen.conf` and node-exporter rely
+on), and removing it first locks admins and CI out. Make sure the old instance is destroyed or
+powered off first, because two copies of one node key conflict. Prefer restoring onto the existing
+instance (its **Backups > Restore**): this keeps the reserved IP, the firewall group and the OpenTofu
+state. Only if the instance is gone, restore onto a new one, move the reserved IP to it, and expect
+`tofu plan` drift. Then run the Ansible play and deploy (steps 1 and 2 below).
 
 **B. A fresh VPS from OpenTofu.** `tofu apply` in `infra/tofu/prod` recreates the instance and
-reuses the reserved IP ([setup guide](../setup.md#5-production-apply-ansible-and-the-first-deploy), section 5; this needs a
-fresh one-time Tailscale auth key and the Vultr apply key, and the lost node removed from the
-tailnet first). The database is empty: restore it from a snapshot copied off the old disk if you
-still have one, or use C.
+reuses the reserved IP ([setup guide](../setup.md#5-production-apply-ansible-and-the-first-deploy), section 5).
+It needs a fresh one-time Tailscale auth key and the Vultr apply key, and the lost node removed from
+the tailnet first. If your local config files are gone, `scripts/doctor.sh --only local` names the sops
+field for each missing file; recreate each from its field in `infra/secrets/github.sops.yaml`:
+
+- `infra/ansible/inventory/group_vars/prod/site.yml` is the whole of field `ANSIBLE_SITE_VARS` (a
+  multi-line string):
+  `sops --decrypt --extract '["ANSIBLE_SITE_VARS"]' infra/secrets/github.sops.yaml > infra/ansible/inventory/group_vars/prod/site.yml`
+- `infra/tofu/backend.hcl` is one line, `bucket = "<TOFU_STATE_BUCKET>"` (see `infra/tofu/backend.hcl.example`).
+- `infra/tofu/prod/terraform.tfvars` is assembled from several fields: `zone_name` = `TOFU_ZONE_NAME`,
+  `record_name` = `TOFU_RECORD_NAME`, `admin_users` = `TOFU_ADMIN_USERS` (stored as a JSON list; HCL
+  accepts it as written). The other variables in `terraform.tfvars.example` are not in sops.
+- `infra/tofu/bootstrap/terraform.tfvars` takes `state_bucket_name` = `TOFU_STATE_BUCKET`, plus
+  `zone_name` and `record_name` as above; `github_repository` and `github_oidc_subject_prefix` are
+  not in sops ([setup guide](../setup.md), section 2).
+
+Extract a single value with `sops --decrypt --extract '["TOFU_ZONE_NAME"]' infra/secrets/github.sops.yaml`.
+Note that `scripts/secrets-fill-local.sh` copies the other way (local files into sops); it does not
+restore files. Check with `scripts/doctor.sh --only local`. The
+database is empty: restore it from a snapshot copied off the old disk if you still have one, or use C.
 
 Then, for A and B:
 
@@ -119,11 +173,11 @@ Then, for A and B:
    **Actions > infra > Run workflow**, approve the plan and the Ansible job. It writes `/opt/ptt`,
    the secrets (including the Healthchecks.io ping key) and the snapshot timer.
 2. Deploy the digest production should run: **Actions > server-release > Run workflow** with the
-   current `server-v<version>` tag and approve it, or the `deployed` image
-   (`.github/scripts/deployed-image.sh` prints the digest the host runs).
-3. Check `dc exec pttd /pttd admin status` and `dc exec pttd /pttd admin devices`.
-4. After a fresh disk the `deployed` tag may name an image the host no longer has; the deploy
-   above moves it.
+   current `server-v<version>` tag and approve it. `.github/scripts/deployed-image.sh` prints the image
+   the host runs (`PTTD_IMAGE` in `/opt/ptt/.env`, over ssh); it is empty on a fresh disk. The GHCR
+   `deployed` tag may name an image the host no longer has; the deploy moves the tag.
+3. Check `dc exec pttd /pttd admin status` and `dc exec pttd /pttd admin devices`, then
+   `scripts/doctor.sh` (all rows OK, and `healthchecks` up within about 10 minutes).
 
 **C. No backup is usable.** Start over with a fresh server and re-enroll every phone (about
 5 minutes each):
@@ -138,6 +192,9 @@ avoids re-enrolling everyone.
 
 ## Phone not receiving pages
 
+Check `scripts/doctor.sh --only healthchecks`: `ptt-fcm` down means the cause is the key, not the phone
+(use [FCM key leaked or expiring](#fcm-key-leaked-or-expiring)). Otherwise:
+
 1. On the phone, open the app's setup checklist; fix every red item. Run **Test alert**.
 2. Check the phone's OEM battery settings (restricted background use, "optimized" battery for the
    app, Do Not Disturb exceptions).
@@ -148,25 +205,24 @@ avoids re-enrolling everyone.
    dc exec pttd /pttd admin test-push <device-id>
    ```
 
-   Errors are listed in [the setup guide](../setup.md#54-first-deploy). `no FCM token` means
-   the phone has not registered: open the app once. Silent phones show an old `LAST SEEN`.
-4. If no phone receives pushes, check `ptt-fcm` and
-   [FCM key leaked or expiring](#fcm-key-leaked-or-expiring).
+   The errors `test-push` can print are listed in [the setup guide](../setup.md#54-first-deploy).
+   `no FCM token` means the phone has not registered: open the app once. Silent phones show an old
+   `LAST SEEN`.
 
 ## A phone is reported by ptt-phones
 
 The alert body has one line per phone: person, device name, device id, the reason (silent, red
-checklist item, no push token) and the app version.
+checklist item, no push token) and the app version. The state of every device:
+`dc exec pttd /pttd admin devices`.
 
 | Reason | Action |
 | --- | --- |
-| silent for 48 h | Ask the person to open the app and check the setup checklist. If the phone is lost, [revoke it](#lost-or-stolen-phone). A phone that is switched off or abroad is not an error: it clears when seen |
+| silent for 48 h | Ask the person to open the app and check the setup checklist. If the phone is lost, use [Lost or stolen phone](#lost-or-stolen-phone). A phone that is switched off or abroad is not an error: it clears when seen |
 | red checklist item | The line names the item (for example `battery`, `full_screen`); the person fixes it in the app's setup checklist |
-| no push token | Open the app once so it registers with FCM; if it does not, `admin test-push` as above |
+| no push token | Open the app once so it registers with FCM; if it does not, `dc exec pttd /pttd admin test-push <device-id>` |
 
 The check clears when no phone needs attention. A retired device that will never come back:
-`dc exec pttd /pttd admin revoke <device-id>`. The state of every device:
-`dc exec pttd /pttd admin devices`.
+`dc exec pttd /pttd admin revoke <device-id>`.
 
 ## Lost or stolen phone
 
@@ -183,20 +239,21 @@ and enrolls the replacement as an admin**. If **both admin phones are lost**, st
 
 ## FCM key leaked or expiring
 
-Follow [Key rotation: Firebase key](#firebase-key):
-a new key, `sops` it into `infra/secrets/fcm-service-account.sops.json`, merge so `infra`
-deploys it, check with `admin test-push`, **delete the old key** in Google Cloud. `ptt-fcm` goes
-green again within 6 hours of the redeploy (restart `pttd`, and it pings about a minute later).
+First `scripts/doctor.sh --only healthchecks` (`ptt-fcm` down confirms a rejected key). The
+procedure, with every command, is [Key rotation: Firebase key](#firebase-key). In short: a new
+key, merged so `infra` deploys it, `admin test-push`, then **delete the old key** in Google Cloud.
+`ptt-fcm` goes green again within 6 hours of the redeploy (restart `pttd`, and it pings about a
+minute later).
 
 ## Signing keystore lost
 
-There is no recovery. Release with a new key: generate a new keystore, update the `release`
-environment secrets and `ANDROID_SIGNING_CERT_SHA256`
-([setup guide](../setup.md#7-android), `scripts/new-release-keystore.sh`), publish a release, then
-**reinstall the app on every phone and enroll it again**: Android refuses an update signed with a
-different key, and the self-update check requires the old certificate.
+There is no recovery: release with a new key, and **reinstall the app on every phone and enroll it
+again**, because Android refuses an update signed with a different key and the self-update check
+requires the old certificate. The steps are [Key rotation: Keystore](#keystore).
 
 ## The nightly snapshot failed
+
+First `scripts/doctor.sh --only healthchecks` (`ptt-snapshot` down), then on the server:
 
 ```sh
 systemctl status ptt-snapshot.timer ptt-snapshot.service
@@ -212,20 +269,34 @@ sends a good ping and clears the alert.
 
 ## The weekly maintenance run failed
 
-Open the failed run (**Actions > weekly-maintenance**); its first lines say where it stopped.
+First `scripts/doctor.sh --only deploy,healthchecks` (the `deploy` row shows the latest
+`weekly-maintenance` result), then read why:
+
+```sh
+gh run list --workflow weekly-maintenance.yml --limit 5
+gh run view <run-id> --log-failed          # its first lines say where it stopped
+```
 
 | Message | Meaning and action |
 | --- | --- |
 | `deployed` tag does not exist | Deploy a release through `server-release` first, or seed the tag ([setup guide](../setup.md#notes)) |
 | production changed since this run resolved it | An approved release deployed meanwhile; nothing was changed. Next Monday rebuilds the new release. Nothing to do |
-| build, Trivy, smoke or signing failed | Read the step. A new base-image CVE with no fix needs a waiver PR or a wait; rerun with **Run workflow** on `main` when fixed |
-| deploy failed and rolled back | The job summary says what was restored. Production runs the previous image; see [A bad release or a bad migration](#a-bad-release-or-a-bad-migration) |
-| no run at all (the check went down by itself) | GitHub disabled the schedule after 60 days without activity, or the workflow was disabled: **Actions > weekly-maintenance** and run it once by hand to re-enable it |
+| build, Trivy, smoke or signing failed | Read the step. A new base-image CVE with no fix needs a waiver PR or a wait; rerun with `gh workflow run weekly-maintenance.yml --ref main` when fixed |
+| deploy failed and rolled back | The job summary says what was restored. Production runs the previous image; use [A bad release or a bad migration](#a-bad-release-or-a-bad-migration) to check it |
+| no run at all (the check went down by itself) | GitHub disabled the schedule after 60 days without activity, or the workflow was disabled: run it once by hand (`gh workflow run weekly-maintenance.yml --ref main`) to re-enable it |
 
 ## The nightly security scan failed
 
-- `no deployed tag`: same as above, deploy a release.
-- A failed scan job: read the run, rerun it with **Actions > nightly-security > Run workflow**.
+First `scripts/doctor.sh --only deploy,healthchecks`, then:
+
+```sh
+gh run list --workflow nightly-security.yml --limit 5
+gh run view <run-id> --log-failed
+gh issue list --label security             # findings are issues, not alerts on this check
+```
+
+- `no deployed tag`: deploy a release through `server-release`.
+- A failed scan job: read the run, then rerun it with `gh workflow run nightly-security.yml --ref main`.
 - A **finding** is a GitHub issue labelled `security`, not an alert on this check. Fix it, or
   waive it with an expiring entry in `.trivyignore.yaml` or `osv-scanner.toml`
   ([operations.md](../operations.md#security-scans-as-hard-gates)).
@@ -234,11 +305,13 @@ Open the failed run (**Actions > weekly-maintenance**); its first lines say wher
 
 1. Merge the android release PR (release-please). `android-release` starts: approve the `release`
    environment (signs), then the `production` environment (publishes); two approvals.
+   `scripts/pr-status.sh <pr>` shows the PR's checks.
 2. Check: `dc exec pttd /pttd admin status` shows `app latest: <version>`, and a phone's
    self-update installs it within a day (or on the next app start).
 3. A bad release: do not re-point `latest` older unless you have to; publish a fixed patch
    release instead. To re-point after removing a bad release from the server by hand, run
-   `android-release` manually with the tag and `allow_older` true.
+   `android-release` manually with the tag and `allow_older` true
+   (`gh workflow run android-release.yml -f tag=android-v<version> -f allow_older=true`).
 4. To force old apps to update: raise `android/min-supported-version.txt` in a deliberate PR.
 
 ## Key rotation
@@ -261,7 +334,7 @@ Yearly, and immediately if the key file may have been copied.
    has the `sops --encrypt --filename-override infra/secrets/fcm-service-account.sops.json ...` command;
    `grep -c 'PRIVATE KEY'` on the result must print 0) and merge the change, so `infra` redeploys and
    `pttd` restarts with the new file.
-3. Check with `pttd admin test-push`.
+3. Check with `dc exec pttd /pttd admin test-push <device-id>`.
 4. **Delete the old key** in the console. After a suspected leak, look in Logs Explorer for unexpected
    `google.firebase.fcm` calls and review the account's activity.
 5. Shred every plaintext copy. If the service account itself may be compromised, delete it, create a new
@@ -325,17 +398,30 @@ so rotate every secret those files contain too: the FCM key, the ping key and ea
 ### Keystore
 
 Not rotated: a different signing key breaks updates on every installed phone. Only if it is lost or
-compromised, follow [Signing keystore lost](#signing-keystore-lost); `scripts/new-release-keystore.sh`
-refuses to replace an existing keystore, so clear the `ANDROID_KEYSTORE_*` fields in sops first.
+compromised there is no recovery, and you release with a new key:
+
+1. Clear the `ANDROID_KEYSTORE_*` fields in sops (`scripts/new-release-keystore.sh` refuses to replace an
+   existing keystore), then run `scripts/new-release-keystore.sh`. It writes only sops
+   (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+   `ANDROID_SIGNING_CERT_SHA256`; see the [setup guide](../setup.md#7-android)); push them with
+   `scripts/gh-secrets-sync.sh --apply`. Put the new release SHA-1 (the script prints it) into the
+   Firebase Android API key restriction (setup guide, section 7 step 3), or the newly signed app
+   cannot register with FCM.
+2. Publish a release (see [Android release](#android-release)).
+3. **Reinstall the app on every phone and enroll it again**: Android refuses an update signed with a
+   different key, and the self-update check requires the old certificate.
 
 ## Maintenance calendar
 
-| When | Task | How |
+Each row is a command or a dated action. `scripts/doctor.sh` is read-only.
+
+| When | Task | Command |
 | --- | --- | --- |
 | Weekly | Nothing manual | `weekly-maintenance` ships the maintenance release; `ptt-weekly` alerts if it fails |
-| Monthly | Merge the grouped Android dependency PR (Renovate); glance at the server | Review and merge; `dc exec pttd /pttd admin status` and the Healthchecks.io dashboard; the monthly 30 minutes |
+| Monthly | Health report and the grouped Android dependency PR | `scripts/doctor.sh`; review and merge the Renovate PR (`scripts/pr-status.sh <pr>`); `dc exec pttd /pttd admin status`; the monthly 30 minutes |
 | Quarterly | Run Test alert on every phone; confirm every checklist is green | The app's setup checklist and **Test alert** on each phone; `dc exec pttd /pttd admin devices` for last-seen times |
 | Yearly | Raise `targetSdk` | Do the reminder issue Renovate raises; review new background, notification and lock-screen restrictions |
-| Yearly | Rotate the FCM key and API tokens | [Key rotation](#key-rotation): Firebase, Vultr, Tailscale OAuth and deploy keys; the Healthchecks.io keys if in doubt |
-| Yearly | Restore a Vultr backup onto a scratch VPS | [restore-drill.md](restore-drill.md); run the [rollback drill](rollback-drill.md) the same week |
+| Yearly | Rotate the FCM key, Vultr keys, Tailscale OAuth clients, deploy key | [Key rotation](#key-rotation): `scripts/rotate-deploy-key.sh start`, `scripts/sops-prompt.sh <NAME>`, `scripts/gh-secrets-sync.sh --apply --only <NAME>`; the Healthchecks.io keys if in doubt |
+| Yearly | Restore a Vultr backup onto a scratch VPS | `scripts/restore-drill.sh prepare`, then `up`, `rescue`, `boot`, `check`, `down` ([restore-drill.md](restore-drill.md)) |
+| Yearly | Rollback drill (same week as the restore drill) | `scripts/rollback-drill.sh pre`, `start`, `verify` ([rollback-drill.md](rollback-drill.md)) |
 | Yearly | Review costs | Vultr, Route 53, Healthchecks.io plan limits; the estimate is in [spec.md](../spec.md#operations) |

@@ -39,6 +39,12 @@ pipeline, in one ordered procedure: [docs/setup.md](docs/setup.md).
 - Any deviation from the spec's "Decisions already made" table needs an ADR in
   [docs/adr/](docs/adr/) before the change is made.
 
+## Operating
+
+Set up once with [docs/setup.md](docs/setup.md). Day to day, the runbooks and the scripts that
+drive them are indexed in [docs/runbooks/README.md](docs/runbooks/README.md). Run
+`scripts/doctor.sh` (read-only) before and after infra or secrets work, and monthly.
+
 ## Contributing / local setup
 
 Run `scripts/setup-hooks.sh` once per clone. It installs git hooks that block secrets
