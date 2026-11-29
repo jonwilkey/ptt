@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! docker pull --quiet "${REPO}:deployed" > /dev/null; then
-            echo "::error::${REPO}:deployed does not exist. Deploy a release through deploy-prod.yml first (or seed the tag; docs/runbooks/github-setup.md)."
+            echo "::error::${REPO}:deployed does not exist. Deploy a release through deploy-prod.yml first (or seed the tag; docs/setup.md)."
             exit 1
           fi
           label="$(docker image inspect "${REPO}:deployed" \

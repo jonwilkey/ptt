@@ -1,5 +1,5 @@
 # Desired state of the Healthchecks.io checks, applied by scripts/healthchecks-sync.sh
-# (runbook docs/runbooks/healthchecks-setup.md). The table in docs/operations.md ("Healthchecks.io")
+# (docs/setup.md section 6). The table in docs/operations.md ("Healthchecks.io")
 # is authoritative; scripts/test-healthchecks-sync.sh fails when this file and that table differ.
 #
 # The checks are created here, never by `?create=1` auto-provisioning on the first ping, because

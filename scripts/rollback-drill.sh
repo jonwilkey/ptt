@@ -151,7 +151,7 @@ check_release() {
   fi
   m=$(ghcr_get manifests/deployed) || m=""
   if [ -z "$m" ]; then
-    row FAIL release "pttd:deployed does not exist. Deploy a release through deploy-prod.yml first (or seed the tag; docs/runbooks/github-setup.md)."
+    row FAIL release "pttd:deployed does not exist. Deploy a release through deploy-prod.yml first (or seed the tag; docs/setup.md)."
     return
   fi
   d=$(py manifest <<<"$m") || d=""

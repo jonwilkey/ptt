@@ -5,7 +5,7 @@ ever committed here — **never commit plaintext**. Decrypted working copies (`*
 `*.plain.*`) are git-ignored.
 
 Contents: the FCM service-account key, `fcm-service-account.sops.json`, created by
-[docs/runbooks/firebase-setup.md](../../docs/runbooks/firebase-setup.md), and the Healthchecks.io
+[docs/setup.md](../../docs/setup.md#24-firebase-and-the-fcm-service-account), and the Healthchecks.io
 project ping key, `healthchecks-ping-key.sops.txt` (a bare value, listed with
 `dest: healthchecks-ping-key`; see docs/operations.md, "Configuration"). `github.sops.yaml` holds every GitHub secret and variable value;
 `github-inventory.yaml` (plaintext, no values) says what each field is, and
@@ -27,7 +27,7 @@ the whole file as one encrypted blob and decrypts it byte for byte). Encrypt wit
 the root `.sops.yaml` picks the recipients by path, and sops matches that path against the input
 file, not `--output`, so the override is required. `github.sops.yaml` goes to the admin age key only (CI never needs it, and a
 leaked CI key must not expose every credential; [ADR 0015](../../docs/adr/0015-github-secrets-in-sops.md));
-every other `infra/secrets/*.sops.*` file goes to the admin key plus the CI key (docs/runbooks/github-setup.md,
+every other `infra/secrets/*.sops.*` file goes to the admin key plus the CI key (docs/setup.md section 4.4,
 "The CI age key"), because CI decrypts those during deploys (only one admin key for now:
 [ADR 0008](../../docs/adr/0008-sops-secrets-one-admin-recipient.md)). Each encrypted file records its
 recipients' age public keys in its `sops` metadata; public keys are safe to publish. After

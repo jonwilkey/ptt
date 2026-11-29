@@ -1,6 +1,6 @@
 // The WHOLE Tailscale policy for the ptt tailnet (HuJSON: comments and trailing commas ok).
 // Edit it here, not in the console: scripts/tailscale-policy-sync.sh reports drift and --apply
-// replaces the live policy with this file. Setup: docs/runbooks/infra-bootstrap.md section 5.
+// replaces the live policy with this file. Setup: docs/setup.md section 2.3.
 {
   "groups": {
     // The admins. The element below expands to the comma-separated logins in the local sops

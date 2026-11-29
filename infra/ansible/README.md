@@ -32,7 +32,7 @@ cloud-init joins it to the tailnet; Ansible does everything else.
 - For `app_secrets`: `sops` on the controller and an age key that can decrypt
   `infra/secrets/` (`SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY`, or sops' default key location). CI
   installs a pinned sops and passes the `SOPS_AGE_KEY` environment secret
-  (docs/runbooks/github-setup.md).
+  (docs/setup.md).
 
 Run every command from `infra/ansible/` so `ansible.cfg` is picked up.
 
@@ -43,7 +43,7 @@ values go in `inventory/group_vars/prod/site.yml`, which is git-ignored: copy
 `inventory/group_vars/prod/site.yml.example` and fill it in. CI passes the same
 variables as an extra-vars file: the `infra` workflow from the `production` secret
 `ANSIBLE_SITE_VARS` (this file's content), `server-release` only `ptt_domain` from
-`PTT_DOMAIN` (see `docs/runbooks/github-setup.md`).
+`PTT_DOMAIN` (see `docs/setup.md`).
 
 | Variable | Required by | Notes |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ variables as an extra-vars file: the `infra` workflow from the `production` secr
 | `pttd_image` | `deploy.yml`; optional for `site.yml` | `<registry>/<name>@sha256:<64 hex>`; anything not pinned by digest is rejected. `deploy.yml` requires it. `site.yml` without it keeps the `PTTD_IMAGE` already in `/opt/ptt/.env`; on a host with no release yet it writes the files and starts nothing. |
 | `GHCR_TOKEN` (environment variable) | `app`, optional | Token with `read:packages` used to log in to ghcr.io for the pull and log out afterwards (CI: the job's `GITHUB_TOKEN`). Read from the controller's environment, never `-e`, so it stays off command lines. Not needed when the image is already on the host. |
 | `tailscale_auth_key` | `tailscale`, optional | Pre-authorized key tagged `tag:ptt-server`; only used if the node is logged out. |
-| `app_secrets` | `app` | List of `{src, dest}`: sops files in `infra/secrets/` decrypted to `/opt/ptt/secrets/<dest>`. Prod lists the Firebase key (`fcm-service-account.sops.json`); an entry with `dest: fcm-service-account.json` also sets `PTTD_FCM_CREDENTIALS_FILE` in `/opt/ptt/.env`; an entry with `dest: healthchecks-ping-key` likewise sets `PTTD_HEALTHCHECKS_PING_KEY_FILE` ([firebase-setup.md](../../docs/runbooks/firebase-setup.md)). |
+| `app_secrets` | `app` | List of `{src, dest}`: sops files in `infra/secrets/` decrypted to `/opt/ptt/secrets/<dest>`. Prod lists the Firebase key (`fcm-service-account.sops.json`); an entry with `dest: fcm-service-account.json` also sets `PTTD_FCM_CREDENTIALS_FILE` in `/opt/ptt/.env`; an entry with `dest: healthchecks-ping-key` likewise sets `PTTD_HEALTHCHECKS_PING_KEY_FILE` ([setup guide](../../docs/setup.md#24-firebase-and-the-fcm-service-account)). |
 
 Each role asserts its required variables before changing anything.
 

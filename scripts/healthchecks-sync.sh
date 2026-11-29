@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Make the Healthchecks.io checks match infra/healthchecks/checks.yaml (runbook healthchecks-setup.md).
+# Make the Healthchecks.io checks match infra/healthchecks/checks.yaml (docs/setup.md section 6).
 # Default is a report (one row per check and field: OK, CREATE, UPDATE field: actual -> desired,
 # EXTRA for a project check not in the file) that changes nothing; it exits non-zero when anything
 # differs, so a doctor check can use it. --apply creates missing checks and updates differing ones

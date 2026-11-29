@@ -8,7 +8,7 @@ back. Design and rules: [docs/operations.md](../operations.md#proving-it-the-rol
 
 Production is **down for a few minutes**, so pick a quiet time and tell the family first. Both
 admins get a `ptt-uptime` "down" email and then an "up" email: that is expected, and it proves the
-alert path ([healthchecks-setup.md](healthchecks-setup.md)). Do not pause the check.
+alert path ([setup guide, monitoring](../setup.md#6-monitoring)). Do not pause the check.
 
 ## Before you start
 
