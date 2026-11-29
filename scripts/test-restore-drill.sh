@@ -4,6 +4,7 @@
 # Exit codes: 0 all passed, 1 a check failed.
 
 set -u
+export PYTHONDONTWRITEBYTECODE=1
 
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 tmp=$(mktemp -d)
@@ -47,9 +48,57 @@ cat >"$tmp/bin/ssh" <<'SH'
 #!/bin/sh
 echo "ssh $*" >>"$FAKE_LOG"
 case "$*" in
-  *"admin devices"*) printf '%s\n' "secret-phone-1 id1 active" "secret-phone-2 id2 active" "secret-tablet-3 id3 revoked" ;;
-  *"admin status"*) printf '%s' '{"db_ok":true,"schema_version":42}' ;;
-  *"ls -1"*) printf '%s\n' "snap-a" "snap-b" ;;
+  *"tailscale status --self --json"*)
+    printf '{"Self":{"HostName":"%s","Online":%s}}' "${FAKE_CK_HOST:-ptt-drill}" "${FAKE_CK_ONLINE:-true}" ;;
+  *"ls -1 /etc/ssh/sshd_config.d"*) printf '%s\n' "10-other.conf" ${FAKE_CK_SSHD:+20-ptt-listen.conf} ;;
+  *"ls -1A /opt/ptt/secrets"*) [ -z "${FAKE_CK_SECRETS:-}" ] || printf '%s\n' "fcm.json" ;;
+  *"grep -E"*"/opt/ptt/.env"*)
+    printf '%s\n' "PTTD_FCM_CREDENTIALS_FILE=${FAKE_CK_ENV_FCM:-}" "PTTD_HEALTHCHECKS_PING_KEY_FILE=${FAKE_CK_ENV_HC:-}" ;;
+  *"systemctl is-enabled"*) if [ -n "${FAKE_CK_TIMER:-}" ]; then echo enabled; else echo disabled; exit 1; fi ;;
+  *"docker ps"*)
+    echo ptt-pttd-1
+    [ -z "${FAKE_CK_CADDY:-}" ] || echo ptt-caddy-1
+    if [ -f "$FAKE_LOG.up" ] && [ -n "${FAKE_CK_LATE_EXTRA:-}" ]; then echo ptt-other-1; fi ;;
+  *"migrate status"*)
+    printf '%s\n' "VERSION  STATE  APPLIED AT (UTC)  FILE" "40  applied  2026-01-01  0040_a.sql" "41  applied  2026-01-02  0041_b.sql"
+    printf '%s\n' "${FAKE_CK_TOPVER:-42}  ${FAKE_CK_TOPSTATE:-applied}  2026-01-03  0042_c.sql" ;;
+  *"docker network rm"*) : >"$FAKE_LOG.net" ;;
+  *"up -d --no-deps pttd"*)
+    if [ -n "${FAKE_CK_NETERR:-}" ] && [ ! -f "$FAKE_LOG.net" ]; then
+      echo "Error response from daemon: endpoint with name ptt-pttd-1 already exists in network ptt_default" >&2; exit 1
+    fi
+    [ -z "${FAKE_CK_UPFAIL:-}" ] || exit 1
+    : >"$FAKE_LOG.up" ;;
+  *"logs --tail 50 pttd"*)
+    if [ -z "${FAKE_CK_NOSTARTUP:-}" ]; then
+      echo "level=INFO msg=\"FCM is not configured; pushes disabled\""
+      echo "level=INFO msg=\"healthchecks ping key not set; no monitoring pings\""
+    fi
+    [ -z "${FAKE_CK_FCMOFF:-}" ] || echo "level=WARN msg=\"roster push failed\" err=\"FCM not configured\""
+    [ -z "${FAKE_CK_LOGS:-}" ] || echo "$FAKE_CK_LOGS" ;;
+  *"curl -fsS -m 5 http://169.254.169.254/v1/instanceid"*)
+    [ -z "${FAKE_CK_NOMETA:-}" ] || exit 7
+    printf '%s' "${FAKE_CK_INSTID:-scratch-1}" ;;
+  *"curl -fsS -m 10 127.0.0.1:9090/internal/status"*) [ -z "${FAKE_CK_NOSTATUS:-}" ] || exit 22 ;;
+  *"admin devices --json"*)
+    # last_seen_at changes on every call (a counter), as on a live server
+    nseen=$(cat "$FAKE_LOG.seen" 2>/dev/null || echo 0); nseen=$((nseen + 1)); echo "$nseen" >"$FAKE_LOG.seen"
+    # three devices; FAKE_CK_DEVDIFF adds one, FAKE_CK_DEVMISS drops id2,
+    # FAKE_CK_DEVREV revokes id2 (set it for prepare only: production revoked it after the backup)
+    r2=null; [ -z "${FAKE_CK_DEVREV:-}" ] || r2='"2099-01-01T00:00:00Z"'
+    printf '[{"id":"id1","person":"p1","admin":true,"name":"secret-phone-1","is_test":false,"revoked_at":null,"last_seen_at":"2026-01-0%dT00:00:00Z","version":"v%d"}' "$((nseen % 9))" "$nseen"
+    if [ -z "${FAKE_CK_DEVMISS:-}" ]; then
+      printf ',{"id":"id2","person":"p2","admin":false,"name":"secret-phone-2","is_test":false,"revoked_at":%s,"last_seen_at":null,"version":"v%d"}' "$r2" "$nseen"
+    fi
+    printf ',{"id":"id3","person":"p2","admin":false,"name":"secret-tablet-3","is_test":false,"revoked_at":"2020-01-01T00:00:00Z","last_seen_at":null,"version":"v1"}'
+    [ -z "${FAKE_CK_DEVDIFF:-}" ] || printf ',{"id":"id4","person":"p3","admin":false,"name":"secret-extra-4","is_test":false,"revoked_at":null,"last_seen_at":null,"version":"v1"}'
+    printf ']\n' ;;
+  *"admin status"*)
+    [ -z "${FAKE_CK_UNHEALTHY:-}" ] || exit 1
+    printf '{"db_ok":true,"schema_version":%s}' "${FAKE_CK_SCHEMA:-42}" ;;
+  *"ls -1 /data/snapshots"*)
+    nt=$(date -u -d "now - $((3 + ${FAKE_CK_GAP:-2})) hours" +%Y%m%dT%H%M%S)
+    printf '%s\n' "snap-a" "snap-b" "nightly-20200101T000000.000Z-v41.db" "nightly-${nt}.123Z-v42.db" ;;
 esac
 SH
 cat >"$tmp/bin/gh" <<'SH'
@@ -257,7 +306,7 @@ rc=0
 
 # newcase: fresh fake world and logs, no state file, no scenario env.
 newcase() {
-  rm -f "$FAKE_LOG" "$FAKE_ARGV" "$FAKE_STDIN" "$FAKE_STATE" "$st"
+  rm -f "$FAKE_LOG" "$FAKE_ARGV" "$FAKE_STDIN" "$FAKE_STATE" "$st" "$FAKE_LOG.seen"
   : >"$FAKE_LOG"; : >"$FAKE_ARGV"; : >"$FAKE_STDIN"
   unset FAKE_NO_TS FAKE_PROD_COUNT FAKE_NO_BACKUP FAKE_BACKUP_AGE FAKE_TS_403 FAKE_ISO_NEVER FAKE_DETACH_ON_RESTORE
   unset FAKE_SECOND_PROD FAKE_DRILL_DEVICE FAKE_SEED_SCRATCH FAKE_SCRATCH_LABEL FAKE_HC_STATUS FAKE_HEALTHZ
@@ -804,5 +853,270 @@ has "prepare without Tailscale: WARN about the dropped key" '^WARN +authkey .*ea
 
 # N6: the rescue one-shot unit has a start timeout
 has "rescue unit: TimeoutStartSec" '^TimeoutStartSec=5min' "$here/restore-drill-rescue.sh"
+
+# ---------------------------------------------------------------- check
+
+export PTT_DRILL_CHECK_TIMEOUT=0
+# setck AGE_H START_MIN: ready state for check; `up` restored AGE_H hours after the backup, prepare began START_MIN ago.
+setck() {
+  python3 -I -c '
+import json, sys, datetime
+p, h, m = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+d = json.load(open(p))
+bk = datetime.datetime.fromisoformat(d["backup"]["date_created"])
+d["restore_done"] = (bk + datetime.timedelta(hours=h)).isoformat()
+d["start"] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=m)).isoformat()
+d["ready"] = True
+json.dump(d, open(p, "w"))' "$st" "$1" "$2"
+}
+ckcase() { newcase; unset FAKE_CK_HOST FAKE_CK_ONLINE FAKE_CK_SSHD FAKE_CK_SECRETS FAKE_CK_ENV_FCM FAKE_CK_ENV_HC FAKE_CK_TIMER
+  unset FAKE_CK_CADDY FAKE_CK_LATE_EXTRA FAKE_CK_TOPVER FAKE_CK_TOPSTATE FAKE_CK_NETERR FAKE_CK_UPFAIL FAKE_CK_LOGS
+  unset FAKE_CK_NOSTATUS FAKE_CK_DEVDIFF FAKE_CK_UNHEALTHY FAKE_CK_SCHEMA FAKE_CK_GAP
+  unset FAKE_CK_NOSTARTUP FAKE_CK_FCMOFF FAKE_CK_NOMETA FAKE_CK_INSTID FAKE_CK_DEVMISS FAKE_CK_DEVREV
+  rm -f "$FAKE_LOG.up" "$FAKE_LOG.net"; cp "$base" "$st"; setck 4 30; setscratch scratch-1; }
+
+ckcase
+drill check
+eq "check happy path: exit 0" "$rc" "0"
+has "check: identity row" '^OK +identity .*ptt-drill' "$out"
+has "check: isolation row" '^OK +isolation' "$out"
+has "check: schema row" '^OK +schema' "$out"
+has "check: devices row" '^OK +devices' "$out"
+has "check: snapshot row" '^OK +snapshot .*h before the backup' "$out"
+has "check: backup-age row" '^OK +backup-age' "$out"
+has "check: serve row" '^OK +serve' "$out"
+has "check: status row" '^OK +status' "$out"
+has "check: containers row" '^OK +containers' "$out"
+has "check: logs row" '^OK +logs' "$out"
+has "check: timing row" '^OK +timing .*minutes since prepare' "$out"
+has "check: drill-log row" '\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| [0-9.]+ h \| [0-9]+ min \| pass \|' "$out"
+hasnt "check: no FAIL rows" '^FAIL' "$out"
+# only fixed remote commands: every ssh call matches the allowlist and none names production
+nbad=$(grep -vE '^ssh .*(tailscale status --self --json|ls -1 /etc/ssh/sshd_config\.d|ls -1A /opt/ptt/secrets|grep -E .*/opt/ptt/\.env|systemctl is-enabled ptt-snapshot\.timer|docker ps --format|compose -f /opt/ptt/compose\.yaml (run --rm --no-deps -T pttd (migrate status|admin devices --json)|up -d --no-deps pttd|exec -T pttd /pttd admin status --json|logs --tail 50 pttd)|curl -fsS -m 10 127\.0\.0\.1:9090/internal/status|curl -fsS -m 5 http://169\.254\.169\.254/v1/instanceid|ls -1 /data/snapshots)' "$FAKE_LOG" | grep -cE '^ssh ')
+eq "check: only fixed remote commands sent" "$nbad" "0"
+n=$(grep -c '^ssh ' "$FAKE_LOG")
+if [ "$n" -ge 10 ]; then ok "check: ssh was used ($n calls)"; else bad "check: too few ssh calls ($n)"; fi
+hasnt "check: never names production or starts caddy" 'ptt-prod|up -d .*caddy|compose.* caddy' "$FAKE_LOG"
+has "check: ssh targets the drill host" '^ssh .*ptt-drill' "$FAKE_LOG"
+ckcase
+drill check
+drill down --yes
+has "down prints the check result" '^OK +check .*pass' "$out"
+has "down prints the drill-log row" '^OK +drill-log .*\| pass \|' "$out"
+
+# guards
+ckcase
+drill check --drill-host ptt-prod
+eq "check refuses ptt-prod: exit 1" "$rc" "1"
+has "check refuses ptt-prod: guard row" '^FAIL +guard' "$out"
+n=$(grep -c '^ssh ' "$FAKE_LOG")
+eq "check refuses ptt-prod: no ssh" "$n" "0"
+ckcase
+drill check --drill-host my-box --ssh-host my-box
+eq "check refuses the ssh host: exit 1" "$rc" "1"
+has "check refuses the ssh host: guard row" '^FAIL +guard' "$out"
+ckcase
+drill check --drill-host ptt-prod-2
+has "check refuses names starting ptt-prod" '^FAIL +guard' "$out"
+n=$(grep -c '^ssh ' "$FAKE_LOG")
+eq "check refuses names starting ptt-prod: no ssh" "$n" "0"
+
+ckcase
+export FAKE_CK_HOST=ptt-prod
+drill check
+eq "check wrong remote hostname: exit 1" "$rc" "1"
+has "check wrong remote hostname: FAIL identity" '^FAIL +identity' "$out"
+n=$(grep -c '^ssh ' "$FAKE_LOG")
+eq "check wrong remote hostname: only the tailscale call ran" "$n" "1"
+ckcase
+export FAKE_CK_ONLINE=false
+drill check
+has "check offline node: FAIL identity" '^FAIL +identity .*not Online' "$out"
+
+# identity not stripped, one item at a time
+ckcase
+export FAKE_CK_SSHD=1
+drill check
+eq "check sshd listen file: exit 1" "$rc" "1"
+has "check sshd listen file: identity not stripped" '^FAIL +isolation .*identity not stripped' "$out"
+ckcase
+export FAKE_CK_SECRETS=1
+drill check
+has "check secrets present: identity not stripped" '^FAIL +isolation .*identity not stripped' "$out"
+ckcase
+export FAKE_CK_ENV_FCM=/run/secrets/fcm.json
+drill check
+has "check .env FCM path set: identity not stripped" '^FAIL +isolation .*identity not stripped' "$out"
+ckcase
+export FAKE_CK_ENV_HC=/run/secrets/hc
+drill check
+has "check .env HC path set: identity not stripped" '^FAIL +isolation .*identity not stripped' "$out"
+ckcase
+export FAKE_CK_TIMER=1
+drill check
+has "check snapshot timer enabled: identity not stripped" '^FAIL +isolation .*identity not stripped' "$out"
+ckcase
+export FAKE_CK_CADDY=1
+drill check
+has "check caddy running: identity not stripped" '^FAIL +isolation .*identity not stripped' "$out"
+hasnt "check caddy running: stopped before serving" 'up -d --no-deps pttd' "$FAKE_LOG"
+
+# data
+ckcase
+export FAKE_CK_TOPVER=41
+drill check
+has "check schema mismatch: FAIL" '^FAIL +schema .*top migration 41' "$out"
+ckcase
+export FAKE_CK_TOPSTATE=pending
+drill check
+has "check pending migration: FAIL" '^FAIL +schema .*not applied' "$out"
+# setref VER: pretend production's schema was VER at prepare
+setref() {
+  python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["ref"]["schema_version"] = int(sys.argv[2])
+json.dump(d, open(sys.argv[1], "w"))' "$st" "$1"
+}
+ckcase
+setref 43
+drill check
+eq "check schema advanced after the backup: exit 0" "$rc" "0"
+has "check schema advanced after the backup: WARN with the reason" '^WARN +schema .*newest nightly is also v42' "$out"
+hasnt "check schema advanced after the backup: no FAIL" '^FAIL' "$out"
+ckcase
+setref 43
+export FAKE_CK_TOPVER=41
+drill check
+has "check schema below the newest nightly: FAIL" '^FAIL +schema .*not explained' "$out"
+ckcase
+export FAKE_CK_DEVDIFF=1
+drill check
+has "check device enrolled after: FAIL naming the id" '^FAIL +devices .*restored but not in production: id4' "$out"
+hasnt "check device mismatch: no names printed" 'secret-' "$out"
+ckcase
+export FAKE_CK_DEVMISS=1
+drill check
+has "check device missing: FAIL naming the id" '^FAIL +devices .*not restored: id2' "$out"
+# a device production revoked after the backup is a WARN (prepare saw id2 revoked, the restored copy has it active)
+newcase
+unset FAKE_CK_DEVMISS
+export FAKE_CK_DEVREV=1
+drill prepare
+unset FAKE_CK_DEVREV
+setck 4 30
+setscratch scratch-1
+drill check
+eq "check device revoked after the backup: exit 0" "$rc" "0"
+has "check device revoked after the backup: WARN with the id" '^WARN +devices .*id2' "$out"
+hasnt "check device revoked after the backup: no names" 'secret-' "$out"
+hasnt "check device revoked after the backup: state holds no names" 'secret-' "$st"
+# last_seen_at and version differ between prepare and check (the fake counts calls) and still pass
+ckcase
+echo 1 >"$FAKE_LOG.seen"   # as if prepare had already called the fake once
+drill check
+eq "check: devices fake counter moved on" "$(cat "$FAKE_LOG.seen")" "2"
+has "check: devices ok after last_seen and version changed" '^OK +devices' "$out"
+# identity: Vultr metadata instance id
+ckcase
+export FAKE_CK_INSTID=other-box
+drill check
+eq "check leftover drill instance: exit 1" "$rc" "1"
+has "check leftover drill instance: FAIL identity" '^FAIL +identity .*not the drill instance' "$out"
+ckcase
+export FAKE_CK_NOMETA=1
+drill check
+eq "check metadata unreachable: exit 0" "$rc" "0"
+has "check metadata unreachable: WARN identity" '^WARN +identity .*metadata' "$out"
+ckcase
+drill check
+has "check metadata match: OK row" '^OK +identity .*Vultr metadata instance id matches' "$out"
+# host names starting with a dash
+ckcase
+drill check --drill-host=-oProxyCommand=x
+eq "check refuses a dash host: exit 1" "$rc" "1"
+has "check refuses a dash host: guard row" '^FAIL +guard' "$out"
+n=$(grep -c '^ssh ' "$FAKE_LOG")
+eq "check refuses a dash host: no ssh" "$n" "0"
+ckcase
+drill check --ssh-host=-oProxyCommand=x
+has "check refuses a dash ssh host: guard row" '^FAIL +guard' "$out"
+newcase
+drill prepare --ssh-host=-oProxyCommand=x
+eq "prepare refuses a dash ssh host: exit 1" "$rc" "1"
+n=$(grep -c '^ssh ' "$FAKE_LOG")
+eq "prepare refuses a dash ssh host: no ssh" "$n" "0"
+ckcase
+export FAKE_CK_GAP=30
+drill check
+has "check nightly too old: FAIL" '^FAIL +snapshot .*older than the backup' "$out"
+eq "check nightly too old: exit 1" "$rc" "1"
+has "check nightly too old: FAIL row in the log row" '\| FAIL \|' "$out"
+
+# backup age and timing
+ckcase
+setck 30 30
+drill check
+eq "check old backup: still exit 0" "$rc" "0"
+has "check old backup: WARN" '^WARN +backup-age .*over 25 h' "$out"
+has "check old backup: result mentions warning" '\| pass with 1 warning' "$out"
+ckcase
+setck 4 90
+drill check
+has "check slow drill: WARN timing" '^WARN +timing' "$out"
+
+# serve
+ckcase
+export FAKE_CK_UNHEALTHY=1
+drill check
+eq "check pttd never healthy: exit 1 (bounded)" "$rc" "1"
+has "check pttd never healthy: FAIL serve" '^FAIL +serve .*not healthy' "$out"
+ckcase
+export FAKE_CK_SCHEMA=41
+drill check
+has "check served schema mismatch: FAIL" '^FAIL +serve .*schema_version 41' "$out"
+ckcase
+export FAKE_CK_NOSTATUS=1
+drill check
+has "check /internal/status down: FAIL" '^FAIL +serve .*internal/status' "$out"
+ckcase
+export FAKE_CK_LATE_EXTRA=1
+drill check
+has "check extra container after up: FAIL" '^FAIL +containers' "$out"
+ckcase
+export FAKE_CK_LOGS='level=WARN msg="roster push failed" err=x'
+drill check
+has "check FCM line in logs: FAIL" '^FAIL +logs' "$out"
+ckcase
+export FAKE_CK_LOGS='level=WARN msg="healthchecks ping failed" err=x'
+drill check
+has "check HC line in logs: FAIL" '^FAIL +logs' "$out"
+ckcase
+export FAKE_CK_FCMOFF=1
+drill check
+eq "check 'FCM not configured' lines: exit 0" "$rc" "0"
+has "check 'FCM not configured' lines: logs OK with a count" "^OK +logs .*1 push\\(es\\) refused with 'FCM not configured'" "$out"
+ckcase
+export FAKE_CK_FCMOFF=1
+export FAKE_CK_LOGS='level=WARN msg="roster push failed" err=x'
+drill check
+has "check FCM refusals plus a real push failure: FAIL" '^FAIL +logs' "$out"
+ckcase
+export FAKE_CK_NOSTARTUP=1
+drill check
+has "check startup lines missing: FAIL keys may be present" '^FAIL +logs .*keys may be present' "$out"
+ckcase
+export FAKE_CK_NETERR=1
+drill check
+eq "check network retry: exit 0" "$rc" "0"
+has "check network retry: WARN says so" '^WARN +serve .*retrying once' "$out"
+has "check network retry: network removed" 'docker network rm ptt_default' "$FAKE_LOG"
+n=$(grep -c 'up -d --no-deps pttd' "$FAKE_LOG")
+eq "check network retry: up -d ran twice" "$n" "2"
+ckcase
+export FAKE_CK_UPFAIL=1
+drill check
+has "check up -d failure: FAIL serve" '^FAIL +serve' "$out"
+hasnt "check up -d failure: no retry without a network error" 'docker network rm' "$FAKE_LOG"
 
 exit "$fail"

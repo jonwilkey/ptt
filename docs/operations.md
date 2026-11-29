@@ -644,11 +644,12 @@ name. Before its first normal boot it must lose all of that.
    delete `/var/lib/tailscale/` (the production node identity) and
    `/etc/ssh/sshd_config.d/20-ptt-listen.conf`; delete `/opt/ptt/secrets/*` (FCM and ping keys)
    and blank `PTTD_FCM_CREDENTIALS_FILE` and `PTTD_HEALTHCHECKS_PING_KEY_FILE` in
-   `/opt/ptt/.env`; disable the snapshot timer; set a temporary root password; make Docker not
+   `/opt/ptt/.env`; disable the snapshot timer; optionally set a temporary root password (`rescue --root-password`); make Docker not
    start the compose project at boot (move `/var/lib/docker/containers` aside, otherwise
    `restart: unless-stopped` would bring back Caddy and `pttd`).
-3. Boot the disk. After the first boot, join from the Vultr web console with a one-time,
-   non-reusable `tag:ptt-server` key as `ptt-drill`, then connect with `ssh` over Tailscale.
+3. Boot the disk. After the first boot the node joins as `ptt-drill` with a one-time,
+   non-reusable `tag:ptt-server` key (`scripts/restore-drill.sh rescue` installs a unit that does it;
+   by hand, from the Vultr web console), then connect with `ssh` over Tailscale.
 4. Check the data with the image already on the disk (no `sqlite3` needed):
    `docker compose -f /opt/ptt/compose.yaml run --rm --no-deps pttd migrate status` and
    `... pttd admin devices`
@@ -658,6 +659,6 @@ name. Before its first normal boot it must lose all of that.
    no ping key) and check `curl 127.0.0.1:9090/internal/status`: healthy, schema at the
    expected version, roster present. Caddy is never started.
 6. Record the result and timings in the runbook log, destroy the instance, remove `ptt-drill`
-   from the tailnet, and delete the temporary root password.
+   from the tailnet, and delete the temporary root password if you set one.
 
-The spec's target for a real restore is under 60 minutes; the drill times steps 2-6 of the runbook against it.
+The spec's target for a real restore is under 60 minutes; the drill times the runbook from `prepare` (step 1) through `check` (step 6) against it.
