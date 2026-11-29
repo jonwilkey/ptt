@@ -15,5 +15,6 @@ app_secrets:
   - {src: fcm-service-account.sops.json, dest: fcm-service-account.json}
 # Healthchecks.io project ping key (docs/setup.md section 4.4). The file
 # infra/secrets/healthchecks-ping-key.sops.txt must exist before the first site.yml run
-# (infra/secrets/README.md); its dest name makes the app role set PTTD_HEALTHCHECKS_PING_KEY_FILE and the snapshot role ping with it.
+# (infra/secrets/README.md); its dest name makes the app role set
+# PTTD_HEALTHCHECKS_PING_KEY_FILE and the snapshot role ping with it.
   - {src: healthchecks-ping-key.sops.txt, dest: healthchecks-ping-key}
