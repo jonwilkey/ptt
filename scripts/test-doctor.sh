@@ -126,9 +126,14 @@ case "$last" in
     cat >"$FAKE_CURL_STDIN.ghcr"
     case "$last" in
       */manifests/deployed) d=${FAKE_DIG_DEPLOYED:-sha256:aaa} ;;
+      */manifests/*-maint.*) d=${FAKE_DIG_MAINT:-sha256:mmm} ;;
       *) d=${FAKE_DIG_VER:-sha256:aaa} ;;
     esac
     printf 'HTTP/2 200\r\nContent-Type: x\r\nDocker-Content-Digest: %s\r\n\r\n' "$d" ;;
+  *ghcr.io/v2/*/tags/list*)
+    cat >"$FAKE_CURL_STDIN.tags"
+    [ -n "${FAKE_TAGS_FAIL:-}" ] && exit 22
+    printf '{"name":"x","tags":%s}' "${FAKE_TAGS:-[\"1.2.3\",\"deployed\"]}" ;;
   *healthchecks.io*)
     cat >"$FAKE_CURL_STDIN"
     code=${FAKE_HC_CODE:-200}
@@ -208,6 +213,14 @@ if [ "$rc" -eq 0 ] && has 'server-release: cannot list runs' && grep -q '^WARN  
 if grep -q '^gh run list -R owner/repo' "$FAKE_LOG"; then ok "run list uses -R"; else bad "run list lacks -R"; fi
 FAKE_DIG_VER=sha256:bbb run --only deploy
 if [ "$rc" -eq 0 ] && has 'server-v1.2.3 not deployed yet'; then ok "digest differs: WARN"; else bad "digest differs"; fi
+maint_tags='["1.2.3","1.2.3-maint.20261116","1.2.3-maint.20261123","1.2.30-maint.20261130","1.2.3-maint.202612319","1.2.3-maint.2026123x","deployed"]'
+FAKE_DIG_VER=sha256:bbb FAKE_DIG_MAINT=sha256:aaa FAKE_TAGS=$maint_tags run --only deploy
+if [ "$rc" -eq 0 ] && has 'server-v1.2.3 is deployed (weekly rebuild 1.2.3-maint.20261123)'; then ok "weekly rebuild deployed: OK, newest maint tag of this version"; else bad "weekly rebuild deployed"; fi
+if grep -q 'Bearer fake-ghcr-token' "$FAKE_CURL_STDIN.tags" && ! grep -q 'fake-ghcr-token' "$FAKE_LOG"; then ok "tags/list token via stdin, not argv"; else bad "tags/list token handling"; fi
+FAKE_DIG_VER=sha256:bbb FAKE_DIG_MAINT=sha256:ccc FAKE_TAGS=$maint_tags run --only deploy
+if [ "$rc" -eq 0 ] && has 'server-v1.2.3 weekly rebuild 1.2.3-maint.20261123 not deployed yet'; then ok "maint digest differs: WARN names the rebuild"; else bad "maint digest differs"; fi
+FAKE_DIG_VER=sha256:bbb FAKE_DIG_MAINT=sha256:aaa FAKE_TAGS_FAIL=1 run --only deploy
+if [ "$rc" -eq 0 ] && has 'server-v1.2.3 not deployed yet'; then ok "tags/list failure: WARN"; else bad "tags/list failure"; fi
 FAKE_TOKEN_FAIL=1 run --only deploy
 if [ "$rc" -eq 0 ] && grep -q '^WARN  *deploy.*ghcr.io token' "$tmp/out"; then ok "ghcr token failure: WARN"; else bad "ghcr token failure"; fi
 run --only deploy
