@@ -8,8 +8,8 @@ kept.
 
 The full design is in [docs/spec.md](docs/spec.md); the wire formats shared by the server and
 the app are in [docs/protocol.md](docs/protocol.md). Setting up the infrastructure and the CI/CD
-pipeline: [docs/runbooks/infra-bootstrap.md](docs/runbooks/infra-bootstrap.md), then
-[docs/runbooks/github-setup.md](docs/runbooks/github-setup.md).
+pipeline, in one ordered procedure: [docs/setup.md](docs/setup.md). Family guide:
+[docs/how-to-use.md](docs/how-to-use.md).
 
 ## Layout
 
@@ -21,7 +21,7 @@ pipeline: [docs/runbooks/infra-bootstrap.md](docs/runbooks/infra-bootstrap.md), 
 | `infra/tofu/` | OpenTofu: VPS, firewall, DNS |
 | `infra/ansible/` | Host configuration |
 | `infra/secrets/` | sops-encrypted secrets (age) — never commit plaintext |
-| `docs/` | Spec, wire protocol (`protocol.md`), runbooks (`docs/runbooks/`), ADRs (`docs/adr/`) |
+| `docs/` | Spec, wire protocol (`protocol.md`), family guide (`how-to-use.md`), runbooks (`docs/runbooks/`), ADRs (`docs/adr/`) |
 | `.github/workflows/` | CI/CD |
 | `renovate.json` | Renovate dependency-update policy |
 | `.githooks/`, `scripts/` | Local git hooks (secrets, personal data) and their setup/test scripts |
@@ -39,6 +39,13 @@ pipeline: [docs/runbooks/infra-bootstrap.md](docs/runbooks/infra-bootstrap.md), 
   in gitignored local files; docs use `example.com` placeholders.
 - Any deviation from the spec's "Decisions already made" table needs an ADR in
   [docs/adr/](docs/adr/) before the change is made.
+
+## Operating
+
+Set up once with [docs/setup.md](docs/setup.md). Day to day, the runbooks and the scripts that
+drive them are indexed in [docs/runbooks/README.md](docs/runbooks/README.md). Run
+`scripts/doctor.sh` (read-only) before and after infra or secrets work, and monthly. Putting the
+app on the family's phones: [docs/runbooks/family-rollout.md](docs/runbooks/family-rollout.md).
 
 ## Contributing / local setup
 

@@ -6,9 +6,10 @@ production already runs, plus one extra migration and a `/healthz` that answers 
 deploy must migrate, fail health, restore the pre-migration snapshot, and put the previous image
 back. Design and rules: [docs/operations.md](../operations.md#proving-it-the-rollback-drill).
 
-Production is **down for a few minutes**, so pick a quiet time and tell the family first. Both
-admins get a `ptt-uptime` "down" email and then an "up" email: that is expected, and it proves the
-alert path ([healthchecks-setup.md](healthchecks-setup.md)). Do not pause the check.
+Production is **down for a few minutes**, so pick a quiet time and tell the family first. Every
+admin gets a `ptt-uptime` "down" email (and an "up" email if their integration notifies on up):
+that is expected, and it proves the alert path ([setup guide, monitoring](../setup.md#6-monitoring)).
+Do not pause the check.
 
 ## Before you start
 
@@ -78,8 +79,9 @@ It records the `version` and `schema version` to compare afterwards. Fix every `
 
 Two things the script cannot see are printed as `TODO` rows. Check them yourself:
 
-- Both admins received the `ptt-uptime` "down" and then "up" emails. If only one did, fix that
-  admin's Healthchecks.io integration before calling the drill done.
+- Every admin received the `ptt-uptime` "down" email (and the "up" email, for integrations set to
+  notify on up). If one did not, fix that admin's Healthchecks.io integration before calling the
+  drill done. `verify`'s `hc` row proves the check itself went down and back up.
 - An enrolled phone still works afterwards (send a page; or Test alert in its setup checklist).
 
 On success `verify` prints a ready-to-paste [drill log](#drill-log) row. It does not edit this file.
@@ -122,4 +124,4 @@ Add a row after each drill (dates and durations only; no names or addresses).
 
 | Date | Run id | Result and notes |
 | --- | --- | --- |
-| (none yet) | | |
+| 2026-11-29 | 46234565539 | success; 3 min deploy and rollback (about 16 min with the approval wait); rolled back to 0.5.2, schema 5. `ptt-uptime` down 06:54Z, up 06:56Z; down email received (integration notifies on down only). Phone check not done. First run: `verify` needed #101 (live Healthchecks flips shape) |

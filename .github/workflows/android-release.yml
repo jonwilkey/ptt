@@ -50,7 +50,7 @@ jobs:
     name: build and sign
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # Required reviewers on release, and the keystore secrets (docs/runbooks/github-setup.md).
+    # Required reviewers on release, and the keystore secrets (docs/setup.md).
     environment: release
     permissions:
       contents: read

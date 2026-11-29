@@ -151,7 +151,7 @@ check_release() {
   fi
   m=$(ghcr_get manifests/deployed) || m=""
   if [ -z "$m" ]; then
-    row FAIL release "pttd:deployed does not exist. Deploy a release through deploy-prod.yml first (or seed the tag; docs/runbooks/github-setup.md)."
+    row FAIL release "pttd:deployed does not exist. Deploy a release through deploy-prod.yml first (or seed the tag; docs/setup.md)."
     return
   fi
   d=$(py manifest <<<"$m") || d=""
@@ -427,7 +427,7 @@ do_verify() {
 
   check_marks "$run_created"
   check_hc
-  row TODO emails "both admins received the ptt-uptime down and then up emails"
+  row TODO emails "every admin received the ptt-uptime down email (and up, if their integration notifies on up)"
   row TODO phone "an enrolled phone still works (send a page, or Test alert)"
   finish
   # shellcheck disable=SC2181

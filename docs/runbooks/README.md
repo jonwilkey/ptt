@@ -1,22 +1,36 @@
 # docs/runbooks/
 
-Step-by-step operational runbooks (server down, VPS rebuild, lost phone, key rotation, and so
-on), expanding the runbook table in `docs/spec.md`.
-
-Written alongside the features they cover, mostly in milestone 6 (hardening and operations).
+Step-by-step operational runbooks, expanding the runbook table in `docs/spec.md`.
 
 | Runbook | When |
 | --- | --- |
-| [infra-bootstrap.md](infra-bootstrap.md) | Once: from nothing to a running server with DNS |
-| [firebase-setup.md](firebase-setup.md) | Once, then yearly: Firebase project, FCM service-account key, and its rotation |
-| [github-setup.md](github-setup.md) | Once: repository settings, `production` environment, secrets, and the first deploy |
-| [healthchecks-setup.md](healthchecks-setup.md) | Once: the Healthchecks.io project, six checks, both admins' email, the ping key, and an alert test |
+| [../setup.md](../setup.md) | Once: the one ordered setup guide (lives in `docs/` because it is the entry point rather than an incident procedure) |
+| [operations.md](operations.md) | When something breaks, for key rotation, and the maintenance calendar |
 | [rollback-drill.md](rollback-drill.md) | Milestone 6 exit check, then yearly: break production on purpose and watch it roll back |
 | [restore-drill.md](restore-drill.md) | Milestone 6 exit check, then yearly: restore a Vultr backup onto an isolated scratch VPS |
-| [operations.md](operations.md) | When something breaks, and the maintenance calendar: concrete commands for each situation |
+| [family-rollout.md](family-rollout.md) | Milestone 7: reset, enroll every phone from the release APK, run the acceptance tests |
+| [../how-to-use.md](../how-to-use.md) | One printed page for the family: how to page, answer and talk |
 
-Run `scripts/doctor.sh` (read-only; `--quick` skips the checks that reach hosts other than GitHub) before and after any infra or secrets work, and monthly. It prints one OK/WARN/FAIL/SKIP row per check: tools, sops, GitHub secrets and settings, pending key rotation, local config files, deployed version, production health, and Healthchecks.io.
+## Scripts
 
-Run `scripts/rollback-drill.sh pre`, then `start`, then `verify` for the [rollback drill](rollback-drill.md): it checks that production is idle and on a release with the drill build, dispatches the drill after you type `break production`, and afterwards checks the run, the restored snapshot, the schema version and the Healthchecks flips. `pre` and `verify` are read-only.
+All scripts are in `scripts/`; each prints its usage with `--help`. "Read-only" means it changes nothing
+unless the flag in the third column is given.
 
-Run `scripts/restore-drill.sh prepare`, then `up`, `rescue`, `boot` and finally `down` for steps 1-4 and 7 of the [restore drill](restore-drill.md): it creates and removes the scratch VPS and Tailscale auth key, only ever writing to resources it created itself. `prepare` changes nothing but the local state file and the auth key, and `status` changes nothing at all.
+| Script | What it does | Read-only or writes | When to run |
+| --- | --- | --- | --- |
+| `doctor.sh` | One OK/WARN/FAIL/SKIP row per check: tools, sops, secrets, github, rotation, local, deploy, public, healthchecks (`--quick`, `--only`) | Read-only | Before and after infra or secrets work, and monthly |
+| `gh-secrets-sync.sh` | Compares `infra/secrets/github.sops.yaml` with GitHub secrets and variables | Report; `--apply` writes to GitHub | After any change to the encrypted secrets |
+| `secrets-fill-local.sh` | Fills empty fields of the encrypted secrets from values already on the admin's machine | Writes the encrypted file (empty fields only) | During setup |
+| `sops-prompt.sh` | Types console-issued secrets into the encrypted file without clipboard or shell history | Writes the encrypted file | Setup and key rotation |
+| `new-release-keystore.sh` | Generates the Android release signing key and stores it in the encrypted secrets | Writes the encrypted file | Once, at setup |
+| `rotate-deploy-key.sh` | Two-phase rotation of the CI deploy SSH key | Writes local config, GitHub and the VPS | Yearly, or when the key leaks |
+| `github-configure.sh` | Makes repository settings match `infra/github/settings.yaml` | Report; `--apply` writes to GitHub | Setup, and after a settings change |
+| `healthchecks-sync.sh` | Makes the Healthchecks.io checks match `infra/healthchecks/checks.yaml` | Report; `--apply` writes to Healthchecks.io | Setup, and after a check change |
+| `tailscale-policy-sync.sh` | Keeps the tailnet policy equal to `infra/tailscale/policy.hujson` | Report; `--apply` writes to Tailscale; `--pull PATH` writes a local file | Setup, and after a policy change |
+| `rollback-drill.sh` | `pre`, `start`, `verify` for the [rollback drill](rollback-drill.md) | `pre` and `verify` read-only; `start` dispatches the drill | Yearly drill |
+| `restore-drill.sh` | `prepare`, `up`, `rescue`, `boot`, `status`, `check`, `down` for the [restore drill](restore-drill.md) | Creates and removes only what it made: `prepare` writes local state and a Tailscale auth key, `up` creates the firewall group and the scratch instance, `down` removes them; `status` is read-only; `check` is not read-only (it starts `pttd` on the scratch host) | Yearly drill |
+| `restore-drill-rescue.sh` | Runs inside the rescue ISO on the scratch instance only: strips production's identity from the restored disk (`restore-drill.sh rescue` prints the command) | Writes the scratch disk only | Yearly drill, step 3 |
+| `setup-hooks.sh` | Installs the git hooks (public-repo hygiene) into the clone's shared hooks directory | Writes the clone's hooks | Once per clone, and when `.githooks/` changes |
+| `check-secrets-inventory.py` | Fails when the secrets inventory, the workflows and `github.sops.yaml` disagree | Read-only | Before a secrets or workflow change; runs in `test-scripts.sh` |
+| `check-doc-links.py` | Checks relative links and anchors in every tracked Markdown file | Read-only | Before a docs change; runs in `test-scripts.sh` |
+| `check.sh`, `stop-daemons.sh`, `refresh-locks.sh`, `pr-status.sh` | Developer tooling for builds, Gradle daemons, lockfiles and PRs (see `CLAUDE.md`) | Local only (`pr-status.sh` reads GitHub) | While developing |

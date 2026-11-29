@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Make the GitHub repo settings match infra/github/settings.yaml (runbook github-setup.md).
+# Make the GitHub repo settings match infra/github/settings.yaml (docs/setup.md section 4.1).
 # Default is a report (desired vs actual, one row per setting) that changes nothing; it exits
 # non-zero when anything is out of date or BLOCKED, so a doctor check can use it. --apply changes.
 # Usage: scripts/github-configure.sh [--apply] [--only AREA[,AREA...]]

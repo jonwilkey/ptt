@@ -74,7 +74,7 @@ jobs:
     name: deploy (${{ inputs.environment }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # Required reviewers on production are the approval gate (docs/runbooks/github-setup.md).
+    # Required reviewers on production are the approval gate (docs/setup.md).
     # No environment URL: it would show the domain on the public run page.
     environment: ${{ inputs.environment }}
     concurrency:

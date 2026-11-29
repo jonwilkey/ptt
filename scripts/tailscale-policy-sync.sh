@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Keep the Tailscale tailnet policy equal to infra/tailscale/policy.hujson (runbook
-# infra-bootstrap.md section 5). The file is the WHOLE policy; --apply replaces the live one.
+# docs/setup.md section 2.3). The file is the WHOLE policy; --apply replaces the live one.
 # A string element exactly "${FIELD}" in an array expands to the comma-split values of the local
 # sops field FIELD (an inventory entry with scopes: [local]); an empty field or an unknown
 # ${...} is an error. Comments survive into the pushed policy.

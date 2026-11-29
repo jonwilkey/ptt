@@ -201,7 +201,7 @@ func adminTestPush(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	if mode == push.ModeDisabled {
-		return errors.New("admin test-push: FCM is not configured; set PTTD_FCM_CREDENTIALS_FILE (see docs/runbooks/firebase-setup.md)")
+		return errors.New("admin test-push: FCM is not configured; set PTTD_FCM_CREDENTIALS_FILE (see docs/setup.md)")
 	}
 
 	msg := push.Message{
