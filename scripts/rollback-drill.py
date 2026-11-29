@@ -130,7 +130,13 @@ def main(argv):
     if cmd == "flips":
         start = ts(args[0])
         seen_down = False
-        for f in sorted(load(), key=lambda x: ts(x["timestamp"])):
+        data = load()
+        # The live v3 API wraps the list ({"flips": [...]}); the docs show a bare list. Accept both.
+        if isinstance(data, dict):
+            data = data.get("flips")
+        if not isinstance(data, list) or not all(isinstance(f, dict) and "timestamp" in f for f in data):
+            return 1
+        for f in sorted(data, key=lambda x: ts(x["timestamp"])):
             if ts(f["timestamp"]) < start:
                 continue
             if f.get("up") == 0:
