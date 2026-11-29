@@ -358,7 +358,7 @@ class Tailscale:
         if self.tried:
             return bool(self.token)
         self.tried = True
-        cid, sec = sops_get("TAILSCALE_OAUTH_CLIENT_ID"), sops_get("TAILSCALE_OAUTH_CLIENT_SECRET")
+        cid, sec = sops_get("TAILSCALE_OAUTH_CLIENT_ID"), sops_get("TAILSCALE_OAUTH_SECRET")
         if not cid or not sec:
             return False
         code, j = http("POST", TS_URL + "/api/v2/oauth/token",
@@ -417,7 +417,7 @@ def cmd_prepare(a, st):
     if not sops_get("VULTR_API_KEY"):
         fail("sops", "VULTR_API_KEY missing")
     row("OK", "sops", "VULTR_API_KEY present")
-    for n in ("TAILSCALE_OAUTH_CLIENT_ID", "TAILSCALE_OAUTH_CLIENT_SECRET"):
+    for n in ("TAILSCALE_OAUTH_CLIENT_ID", "TAILSCALE_OAUTH_SECRET"):
         if not sops_get(n):
             row("TODO", "sops", n + " absent; the Tailscale steps become manual")
     tf = parse_tfvars()

@@ -39,7 +39,7 @@ echo "sops \$*" >>"\$FAKE_LOG"
 case "\$*" in
   *VULTR_API_KEY*) printf '%s' "$VKEY" ;;
   *TAILSCALE_OAUTH_CLIENT_ID*) [ -n "\${FAKE_NO_TS:-}" ] || printf '%s' "fake-ts-client-id" ;;
-  *TAILSCALE_OAUTH_CLIENT_SECRET*) [ -n "\${FAKE_NO_TS:-}" ] || printf '%s' "$TSEC" ;;
+  *TAILSCALE_OAUTH_SECRET*) [ -n "\${FAKE_NO_TS:-}" ] || printf '%s' "$TSEC" ;;
   *TOFU_RECORD_NAME*) printf '%s' "prod-host.example.org" ;;
   *HEALTHCHECKS_API_KEY*) printf '%s' "$HKEY" ;;
 esac
