@@ -118,8 +118,10 @@ scripts/restore-drill.sh status
 ```
 
 Read-only; run it as often as you like while the node joins. Rows: `instance`, `iso`, `firewall`,
-`tailscale`, `identity`, `prod-endpoints`. It shows the scratch instance, the ISO attachment, the firewall group and whether a
-`ptt-drill` device is online in the tailnet. A second `ptt-prod` device is a `FAIL`: the restored
+`tailscale`, `drill-ip`, `identity`, `prod-endpoints`. It shows the scratch instance, the ISO
+attachment, the firewall group and whether a `ptt-drill` device is online in the tailnet;
+`drill-ip` proves that device is the scratch instance (its Tailscale endpoints include the
+instance's IP), which is what you trust before accepting its new ssh host key in step 6. A second `ptt-prod` device is a `FAIL`: the restored
 disk booted with production's identity (follow the recovery block above, then remove that device
 in the Tailscale console). It only sees the tailnet and the Vultr API, so it cannot prove the
 disk is clean; `check` does that. If `ptt-drill` does not appear after a few minutes, look in the
@@ -136,6 +138,14 @@ tailscale up --auth-key=tskey-auth-EXAMPLE --advertise-tags=tag:ptt-server --hos
 ```sh
 scripts/restore-drill.sh check
 ```
+
+**First, the ssh host key.** `ptt-drill` offers a **new** host key, not production's: cloud-init
+regenerates host keys when it sees a new instance id. `check` then fails with "unknown ssh host
+key". Before accepting it, run `scripts/restore-drill.sh status`: its `drill-ip` row must be `OK`
+(the tailnet's `ptt-drill` has the scratch instance's IP among its endpoints). Then
+`ssh-keyscan -t ed25519 ptt-drill | ssh-keygen -lf -`, `ssh ptt-drill true`, check that the
+fingerprint ssh shows is the same, answer `yes`, and rerun `check`. After the drill,
+`ssh-keygen -R ptt-drill`.
 
 Runs over `ssh` to the **scratch host only**: `ptt-drill` by default (`--drill-host` or
 `PTT_DRILL_HOST`). It refuses a drill host equal to the production ssh host or starting with
@@ -225,7 +235,7 @@ row as `| date | age h | min | result |`; add your notes to it.
 
 | Date | Backup age | Minutes | Result and notes |
 | --- | --- | --- | --- |
-| (none yet) | | | |
+| 2026-11-29 | 22 h | 32 | pass. First real run: restoring a backup onto another instance works, and the ISO stays attached through the restore. `check` needed the `instance-v2-id` metadata fix and a by-hand host-key accept (new key from cloud-init). The `ptt-drill` device was removed by hand because the admin client had only `devices:core` read |
 
 ## Appendix: without the scripts
 

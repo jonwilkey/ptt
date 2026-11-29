@@ -47,6 +47,7 @@ SH
 cat >"$tmp/bin/ssh" <<'SH'
 #!/bin/sh
 echo "ssh $*" >>"$FAKE_LOG"
+if [ -n "${FAKE_SSH_HOSTKEY:-}" ]; then echo "Host key verification failed." >&2; exit 255; fi
 case "$*" in
   *"tailscale status --self --json"*)
     printf '{"Self":{"HostName":"%s","Online":%s}}' "${FAKE_CK_HOST:-ptt-drill}" "${FAKE_CK_ONLINE:-true}" ;;
@@ -279,6 +280,9 @@ if host == "ts.example.test":
             out(200, {"id": "d-prod"})
         eps = env("FAKE_PROD_EPS", "198.51.100.7:41641,198.51.100.8:41641").split(",")
         out(200, {"id": "d-prod", "clientConnectivity": {"endpoints": eps}})
+    if method == "GET" and path == "/api/v2/device/d-drill":
+        eps = env("FAKE_DRILL_EPS", "203.0.113.9:41641,100.64.0.9:41641").split(",")
+        out(200, {"id": "d-drill", "clientConnectivity": {"endpoints": eps}})
     if method == "DELETE" and path.startswith("/api/v2/tailnet/-/keys/") and env("FAKE_KEY_REVOKE_403"):
         out(403, {"message": "forbidden"})
     if method == "DELETE" and (path.startswith("/api/v2/device/") or path.startswith("/api/v2/tailnet/-/keys/")):
@@ -731,6 +735,11 @@ export FAKE_PROD_EPS="198.51.100.77:41641"
 drill status
 has "status changed endpoints: WARN row" '^WARN +prod-endpoints' "$out"
 has "status identity row lists the manual checks" 'ptt-uptime green' "$out"
+has "status drill-ip OK when ptt-drill's endpoints include the scratch IP" '^OK +drill-ip ' "$out"
+export FAKE_DRILL_EPS="198.51.100.99:41641"
+drill status
+has "status drill-ip FAIL when ptt-drill is not the scratch instance" '^FAIL +drill-ip .*do not trust' "$out"
+unset FAKE_DRILL_EPS
 
 # N7: a malformed key is refused
 newcase
@@ -903,6 +912,11 @@ drill check
 drill down --yes
 has "down prints the check result" '^OK +check .*pass' "$out"
 has "down prints the drill-log row" '^OK +drill-log .*\| pass \|' "$out"
+has "down names the checks that are not up" '^OK +prod +Healthchecks: .* not up' "$out"
+ckcase
+FAKE_SSH_HOSTKEY=1 drill check
+eq "check unknown host key: exit 1" "$rc" "1"
+has "check unknown host key: explains and names the steps" '^FAIL +ssh .*unknown ssh host key.*drill-ip' "$out"
 
 # guards
 ckcase
