@@ -298,8 +298,23 @@ ghcr_digest() {
   tr -d '\r' <<<"$hdr" | awk 'tolower($1) == "docker-content-digest:" { print $2; exit }' | grep .
 }
 
+# ghcr_latest_maint PATH VER prints the newest weekly-maintenance tag of release VER
+# (VER-maint.YYYYMMDD, see weekly-maintenance.yml). Fails when the lookup fails or there is none.
+ghcr_latest_maint() {
+  local path=$1 ver=$2
+  printf 'header = "Authorization: Bearer %s"\n' "$ghcr_token" |
+    curl -fsS --max-time 10 -K - "https://ghcr.io/v2/$path/tags/list?n=10000" 2>/dev/null |
+    python3 -I -c '
+import json, re, sys
+pat = re.compile(re.escape(sys.argv[1]) + r"-maint\.[0-9]{8}")
+tags = sorted(t for t in json.load(sys.stdin).get("tags") or [] if pat.fullmatch(t))
+if not tags:
+    sys.exit(1)
+print(tags[-1])' "$ver" 2>/dev/null
+}
+
 check_deploy() {
-  local repo owner name latest ver wf out path ddeployed dver
+  local repo owner name latest ver wf out path ddeployed dver maint
   repo=$(cd -- "$root" && gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)
   if [ -z "$repo" ]; then
     row FAIL deploy "cannot read the repository with gh"
@@ -321,6 +336,9 @@ check_deploy() {
     elif ddeployed=$(ghcr_digest "$path" deployed) && dver=$(ghcr_digest "$path" "$ver"); then
       if [ "$ddeployed" = "$dver" ]; then
         row OK deploy "latest release $latest is deployed"
+      elif maint=$(ghcr_latest_maint "$path" "$ver") && [ "$(ghcr_digest "$path" "$maint")" = "$ddeployed" ]; then
+        # weekly-maintenance rebuilt this release and deployed the rebuild.
+        row OK deploy "latest release $latest is deployed (weekly rebuild $maint)"
       else
         row WARN deploy "$latest not deployed yet"
       fi
