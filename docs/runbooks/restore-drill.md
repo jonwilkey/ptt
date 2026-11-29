@@ -1,5 +1,12 @@
 # Runbook: restore drill (Vultr backup onto a scratch VPS)
 
+> **Automation.** `scripts/restore-drill.sh` does steps 1-4 and 7 for you: `prepare`, `up`, `rescue`
+> (prints the console command for step 3, and installs a one-shot unit that does step 4), `boot`,
+> `status` and `down`. It writes only to resources it created (label `ptt-drill`) and never to
+> production. To let it manage Tailscale, the OAuth client needs two more scopes: `auth_keys` (with
+> tag `tag:ptt-server`) and `devices:core` write. Without them it prints the manual console steps as
+> TODO rows instead. The sections below remain the reference for what each step does.
+
 Proves that the newest Vultr backup boots, holds a consistent database with every device and the
 current roster, has a recent nightly snapshot beside it, and that `pttd` from that disk starts and
 serves it. It is the milestone 6 exit check and a yearly item in the maintenance calendar
