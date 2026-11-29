@@ -61,6 +61,7 @@ tfvars_file = os.environ.get("PTT_PROD_TFVARS") or os.path.join(local_root, "inf
 POLL = float(os.environ.get("PTT_DRILL_POLL", "5"))
 TIMEOUT = float(os.environ.get("PTT_DRILL_TIMEOUT", "300"))  # instance active, ISO mounted
 RESTORE_TIMEOUT = float(os.environ.get("PTT_DRILL_RESTORE_TIMEOUT", "1800"))  # restore to finish
+FW_TRIES = int(os.environ.get("PTT_DRILL_FW_TRIES", "5"))
 SETTLE = float(os.environ.get("PTT_DRILL_SETTLE", "60"))  # restore: let Vultr leave "active" first
 VULTR_URL = os.environ.get("PTT_VULTR_API_URL", "https://api.vultr.com")
 TS_URL = os.environ.get("PTT_TS_API_URL", "https://api.tailscale.com")
@@ -153,7 +154,7 @@ class State:
 WRITE_PATHS = [
     ("POST", re.compile(r"^/v2/instances$"), False),
     ("POST", re.compile(r"^/v2/firewalls$"), False),
-    ("POST", re.compile(r"^/v2/instances/([^/]+)/(iso/attach|iso/detach|restore|reboot)$"), True),
+    ("POST", re.compile(r"^/v2/instances/([^/]+)/(iso/attach|iso/detach|restore|reboot|halt)$"), True),
     ("DELETE", re.compile(r"^/v2/instances/([^/]+)$"), True),
     ("DELETE", re.compile(r"^/v2/firewalls/([^/]+)$"), True),
 ]
@@ -244,8 +245,46 @@ def instance_ready(v, sid):
     def f():
         code, j = v.call("GET", "/v2/instances/" + sid)
         i = (j or {}).get("instance") or {}
-        return i if code == 200 and i.get("status") == "active" and i.get("power_status") == "running" else None
+        ok = code == 200 and i.get("status") == "active" and i.get("power_status") == "running"
+        return i if ok and i.get("server_status") in (None, "ok") else None
     return f
+
+
+RECOVERY = ("power it off at once, then check that the real ptt-prod shows as connected in the Tailscale "
+            "console, that ptt-uptime is green in Healthchecks.io, confirm SSH to ptt-prod still works "
+            "(the same node key briefly ran twice), and tell the other admin. Then reboot into the ISO "
+            "and continue at runbook step 3, or run `restore-drill.sh down` and start again at 2.1")
+
+
+def wait_restore(st, v, sid):
+    """Wait until the restore is really done: server_status back to ok (after it was seen
+    leaving ok, bounded by SETTLE seconds). Checks the ISO on every poll; if it left
+    isomounted the restored disk may be booting: halt at once and fail."""
+    t0 = time.monotonic()
+    left = False
+    while True:
+        s = iso_state(v, sid)
+        if s is not None and s != "isomounted":
+            guard_scratch(st, v)
+            hc, _ = v.call("POST", "/v2/instances/%s/halt" % sid)
+            fail("iso", "ISO state %r during the restore: the restored disk may have booted with production's "
+                 "identity. Halt sent to %s (HTTP %s). If the scratch instance booted the restored disk by "
+                 "mistake: %s." % (s, sid, hc, RECOVERY))
+        code, j = v.call("GET", "/v2/instances/" + sid)
+        i = (j or {}).get("instance") or {}
+        if code == 200 and i.get("server_status") not in (None, "ok"):
+            left = True
+        elif code == 200 and i.get("status") == "active" and i.get("power_status") == "running" \
+                and i.get("server_status") == "ok":
+            if left:
+                return
+            if time.monotonic() - t0 >= SETTLE:
+                row("WARN", "restore", "server_status never left ok within %.0f s; assuming the restore "
+                    "finished, verify in the Vultr console" % SETTLE)
+                return
+        if time.monotonic() - t0 >= RESTORE_TIMEOUT:
+            fail("restore", "not finished within %.0f s (PTT_DRILL_RESTORE_TIMEOUT); check the Vultr console" % RESTORE_TIMEOUT)
+        time.sleep(POLL)
 
 
 def iso_state(v, sid):
@@ -337,9 +376,11 @@ def cmd_prepare(a, st):
     prod = matches[0]
     row("OK", "instance", "production %s %s %s" % (prod["id"], prod.get("region"), prod.get("plan")))
     code, j = v.call("GET", "/v2/backups?instance_id=" + prod["id"])
-    backs = sorted((j or {}).get("backups", []), key=lambda b: b.get("date_created", ""))
+    backs = sorted((b for b in (j or {}).get("backups", [])
+                    if b.get("source") == prod["id"] and b.get("status") == "complete"),
+                   key=lambda b: b.get("date_created", ""))
     if code != 200 or not backs:
-        fail("backup", "no automatic backup for the production instance (HTTP %s)" % code)
+        fail("backup", "no complete automatic backup of the production instance (HTTP %s)" % code)
     b = backs[-1]
     age = None
     try:
@@ -373,10 +414,28 @@ def cmd_prepare(a, st):
     ts = Tailscale()
     key = None
     prod_dev = None
+    endpoints = None
     if ts.ok():
         devs, _ = ts.devices()
         pd = named(devs or [], exact="ptt-prod")
         prod_dev = pd[0].get("id") if len(pd) == 1 else None
+        old = st.get("ts_key") or {}
+        if old.get("id") and old.get("value"):
+            code, _ = ts.call("DELETE", "/api/v2/tailnet/-/keys/%s" % old["id"])
+            if code in (200, 204, 404):
+                row("OK", "authkey", "revoked the unrevoked key from the earlier prepare")
+            else:
+                row("WARN", "authkey", "could not revoke the earlier auth key %s (HTTP %s); revoke it in the "
+                    "Tailscale console (Settings > Keys)" % (old["id"], code))
+        endpoints = None
+        if prod_dev:
+            code, j = ts.call("GET", "/api/v2/device/%s?fields=all" % prod_dev)
+            eps = ((j or {}).get("clientConnectivity") or {}).get("endpoints")
+            if code == 200 and isinstance(eps, list):
+                endpoints = sorted(eps)
+                row("OK", "tsprod", "ptt-prod endpoints recorded (%d)" % len(endpoints))
+            else:
+                row("WARN", "tsprod", "could not read ptt-prod's endpoints (HTTP %s); the reused-node-key check is manual" % code)
         code, j = ts.call("POST", "/api/v2/tailnet/-/keys", {
             "capabilities": {"devices": {"create": {"reusable": False, "ephemeral": False, "preauthorized": True, "tags": ["tag:ptt-server"]}}},
             "expirySeconds": 86400, "description": LABEL})
@@ -391,7 +450,8 @@ def cmd_prepare(a, st):
         row("TODO", "authkey", Tailscale.TODO_KEY)
 
     st.d = {"prod": {"id": prod["id"], "label": prod.get("label"), "region": prod.get("region") or tf["region"],
-                     "plan": prod.get("plan") or tf["plan"], "hostname": tf["hostname"], "ts_device": prod_dev},
+                     "plan": prod.get("plan") or tf["plan"], "hostname": tf["hostname"], "ts_device": prod_dev,
+                     "ts_endpoints": endpoints},
             "backup": {"id": b["id"], "date_created": b.get("date_created")}, "ref": ref, "ts_key": key,
             "start": datetime.datetime.now(datetime.timezone.utc).isoformat(), "ready": True}
     st.save()
@@ -426,11 +486,9 @@ def cmd_up(a, st):
     need_ready(st)
     v = Vultr(st)
     prod_id = st.get("prod", "id")
-    if st.get("scratch", "id"):
-        inst = guard_scratch(st, v)
-        if inst is not None:
-            fail("up", "scratch instance %s still exists; see `restore-drill.sh status` or `down`" % inst["id"])
-        st.d["scratch"] = {}
+    if st.get("scratch", "id") or st.get("scratch", "fw_id"):
+        fail("up", "state records scratch resources (instance %s, firewall %s) from an earlier or partial up; "
+             "run `restore-drill.sh down` first" % (st.get("scratch", "id"), st.get("scratch", "fw_id")))
     # production must still be there; GET only
     code, j = v.call("GET", "/v2/instances/" + prod_id)
     if code != 200:
@@ -471,6 +529,8 @@ def cmd_up(a, st):
     if not wait_for(lambda: iso_state(v, sid) == "isomounted", TIMEOUT):
         fail("iso", "ISO not isomounted within %.0f s; NOT restoring" % TIMEOUT)
     row("OK", "iso", "%s mounted on %s" % (iso_id, sid))
+    if not wait_for(instance_ready(v, sid), TIMEOUT):  # attach reboots the instance
+        fail("iso", "%s not active/running after the ISO attach within %.0f s" % (sid, TIMEOUT))
 
     guard_scratch(st, v)
     if iso_state(v, sid) != "isomounted":
@@ -480,20 +540,9 @@ def cmd_up(a, st):
     if code not in (200, 201, 202, 204):
         fail("restore", "HTTP %s" % code)
     row("OK", "restore", "backup %s onto %s started" % (bid, sid))
-    time.sleep(SETTLE)
-    if not wait_for(instance_ready(v, sid), RESTORE_TIMEOUT):
-        fail("restore", "not finished within %.0f s (PTT_DRILL_RESTORE_TIMEOUT); check the Vultr console" % RESTORE_TIMEOUT)
-    row("OK", "restore", "finished")
-
-    if iso_state(v, sid) == "isomounted":
-        row("OK", "iso", "still attached after the restore")
-    else:
-        row("WARN", "iso", "VULTR DETACHED THE ISO DURING THE RESTORE; re-attaching so the disk does not boot")
-        code, _ = v.call("POST", "/v2/instances/%s/iso/attach" % sid, {"iso_id": iso_id})
-        if code not in (200, 201, 202, 204) or not wait_for(lambda: iso_state(v, sid) == "isomounted", TIMEOUT):
-            fail("iso", "could not re-attach the ISO. The restored disk may have booted with production's identity: run `restore-drill.sh status` now")
-        v.call("POST", "/v2/instances/%s/reboot" % sid)
-        row("WARN", "iso", "re-attached and rebooted into the ISO; run `restore-drill.sh status` to confirm no second ptt-prod device appeared")
+    wait_restore(st, v, sid)
+    row("OK", "restore", "finished (server_status ok)")
+    row("OK", "iso", "still attached after the restore")
     row("TODO", "next", "open the Vultr web console for %s, then run `scripts/restore-drill.sh rescue` and paste its command" % LABEL)
 
 
@@ -513,11 +562,7 @@ def cmd_boot(a, st):
         fail("boot", "detach: HTTP %s" % code)
     if not wait_for(lambda: iso_state(v, sid) != "isomounted", TIMEOUT):
         fail("boot", "ISO still mounted after %.0f s" % TIMEOUT)
-    guard_scratch(st, v)
-    code, _ = v.call("POST", "/v2/instances/%s/reboot" % sid)
-    if code not in (200, 201, 202, 204):
-        fail("boot", "reboot: HTTP %s" % code)
-    row("OK", "boot", "ISO detached, %s rebooted; run `restore-drill.sh status` in a minute" % sid)
+    row("OK", "boot", "ISO detached (Vultr reboots the instance itself), %s booting; run `restore-drill.sh status` in a minute" % sid)
 
 
 def git(*args):
@@ -552,7 +597,9 @@ def cmd_rescue(a, st):
         fail("rescue", "local %s differs from origin/main; the pasted command would run the pushed version" % rel)
     row("OK", "rescue", "origin/main %s, sha256 %s" % (commit[:10], sha[:12]))
     key = (st.get("ts_key") or {}).get("value") or ""
-    extra = (" --auth-key " + key if key else "") + (" --root-password" if a.root_password else "")
+    if key and not re.match(r"^tskey-[A-Za-z0-9-]+$", key):
+        fail("rescue", "the auth key in the state file is not a tskey-... value; not printing it")
+    extra =(" --auth-key " + key if key else "") + (" --root-password" if a.root_password else "")
     if not key:
         row("TODO", "rescue", "no auth key in the state file: runbook step 4 (tailscale up) stays manual")
     url = "https://raw.githubusercontent.com/%s/%s/%s" % (slug, commit, rel)
@@ -606,7 +653,22 @@ def cmd_status(a, st):
                                 "Remove it in the Tailscale console, boot the scratch disk from the ISO, rm -rf /var/lib/tailscale, "
                                 "redo runbook step 3, and re-check production")
     else:
-        row("OK", "identity", "no second ptt-prod device")
+        row("OK", "identity", "no second ptt-prod device (this does NOT detect a reused node key: also check "
+                              "ptt-prod connected, ptt-uptime green, ssh ptt-prod)")
+    if prod_dev:
+        code, j = ts.call("GET", "/api/v2/device/%s?fields=all" % prod_dev)
+        eps = sorted(((j or {}).get("clientConnectivity") or {}).get("endpoints") or []) if code == 200 else None
+        ip = (inst or {}).get("main_ip")
+        if eps is None:
+            row("TODO", "prod-endpoints", "device GET HTTP %s; check ptt-prod in the admin console" % code)
+        elif ip and any(e.rsplit(":", 1)[0] == ip for e in eps):
+            row("FAIL", "identity", "production's Tailscale endpoints include the scratch IP %s: the restored disk is "
+                                    "using production's node key. Stop it (restore-drill.sh down), then check ptt-prod" % ip)
+        else:
+            row("OK", "prod-endpoints", "production endpoints do not include the scratch IP")
+        rec = st.get("prod", "ts_endpoints")
+        if eps is not None and rec is not None and eps != rec:
+            row("WARN", "prod-endpoints", "production endpoints changed since prepare (%d -> %d); may be benign roaming" % (len(rec), len(eps)))
 
 
 def cmd_down(a, st):
@@ -616,9 +678,10 @@ def cmd_down(a, st):
     inst = guard_scratch(st, v) if st.get("scratch", "id") else None
     fw = st.get("scratch", "fw_id")
     fwg = None
+    fw_code = None
     if fw:
-        code, j = v.call("GET", "/v2/firewalls/" + fw)
-        fwg = (j or {}).get("firewall_group") if code == 200 else None
+        fw_code, j = v.call("GET", "/v2/firewalls/" + fw)
+        fwg = (j or {}).get("firewall_group") if fw_code == 200 else None
         if fwg and fwg.get("description") != LABEL:
             fail("guard", "firewall group %s is not described %s; refusing" % (fw, LABEL))
     if not a.yes:
@@ -636,10 +699,21 @@ def cmd_down(a, st):
         row("OK", "instance", "deleted %s" % sid)
     else:
         row("SKIP", "instance", "no scratch instance")
+    fw_gone = not fw or (fwg is None and fw_code == 404)
     if fwg:
-        code, _ = v.call("DELETE", "/v2/firewalls/" + fw)
-        row("OK" if code in (200, 204) else "FAIL", "firewall", "delete %s: HTTP %s" % (fw, code))
-    st.d["scratch"] = {}
+        # Vultr may refuse while the instance is still being released: retry with backoff
+        code = None
+        for n in range(FW_TRIES):
+            code, _ = v.call("DELETE", "/v2/firewalls/" + fw)
+            if code in (200, 204, 404):
+                break
+            time.sleep(POLL * (n + 1))
+        fw_gone = code in (200, 204, 404)
+        row("OK" if fw_gone else "FAIL", "firewall", "delete %s: HTTP %s%s" % (
+            fw, code, "" if fw_gone else "; group kept in the state file, run `down` again or delete it in the Vultr console"))
+    elif fw and not fw_gone:
+        row("FAIL", "firewall", "group %s lookup HTTP %s; kept in the state file, run `down` again" % (fw, fw_code))
+    st.d["scratch"] = {} if fw_gone else {"fw_id": fw}
     st.save()
 
     ts = Tailscale()
@@ -671,7 +745,10 @@ def cmd_down(a, st):
     # production untouched
     code, j = v.call("GET", "/v2/instances/" + prod_id)
     pi = (j or {}).get("instance") or {}
-    row("OK" if code == 200 and pi.get("status") == "active" else "FAIL", "prod", "Vultr instance %s status %s" % (prod_id, pi.get("status")))
+    prod_ok = (code == 200 and pi.get("status") == "active" and pi.get("power_status") == "running"
+               and pi.get("server_status") == "ok")
+    row("OK" if prod_ok else "FAIL", "prod", "Vultr instance %s status %s power %s server_status %s" % (
+        prod_id, pi.get("status"), pi.get("power_status"), pi.get("server_status")))
     if ts.token:
         devs, _ = ts.devices()
         pd = named(devs or [], exact="ptt-prod")
@@ -689,8 +766,15 @@ def cmd_down(a, st):
     if hk:
         code, j = http("GET", HC_URL + "/api/v3/checks/", ["X-Api-Key: " + hk])
         checks = (j or {}).get("checks", [])
-        bad = [c for c in checks if c.get("status") != "up"]
-        row("OK" if code == 200 and checks and not bad else "FAIL", "prod", "Healthchecks: %d checks, %d not up" % (len(checks), len(bad)))
+        if code != 200 or not checks:
+            row("FAIL", "prod", "Healthchecks: HTTP %s, %d checks" % (code, len(checks)))
+        for c in checks:
+            stt = c.get("status")
+            if stt in ("up", "new"):
+                continue
+            row("FAIL" if stt == "down" else "WARN", "prod", "Healthchecks %s: %s" % (c.get("name"), stt))
+        if code == 200 and checks:
+            row("OK", "prod", "Healthchecks: %d checks read" % len(checks))
     else:
         row("SKIP", "prod", "HEALTHCHECKS_API_KEY not in sops")
 
@@ -726,6 +810,8 @@ def main():
         pass
     except RuntimeError as e:
         row("FAIL", "guard", str(e))
+    except Exception as e:  # never lose the summary (and never print secrets: type and message only)
+        row("FAIL", "internal", "%s: %s" % (type(e).__name__, str(e)[:200]))
     return finish()
 
 

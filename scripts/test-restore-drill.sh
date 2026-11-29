@@ -25,7 +25,7 @@ export PTT_REPO_ROOT="$tmp/root" PTT_SOPS_FILE="$tmp/root/infra/secrets/github.s
 export PTT_PROD_TFVARS="$tmp/terraform.tfvars"
 export PTT_VULTR_API_URL="https://vultr.example.test" PTT_TS_API_URL="https://ts.example.test"
 export PTT_HC_API_URL="https://hc.example.test"
-export PTT_DRILL_POLL=0 PTT_DRILL_SETTLE=0 PTT_DRILL_TIMEOUT=0 PTT_DRILL_RESTORE_TIMEOUT=0
+export PTT_DRILL_POLL=0 PTT_DRILL_SETTLE=0 PTT_DRILL_TIMEOUT=0 PTT_DRILL_RESTORE_TIMEOUT=30
 
 VKEY="fake-vultr-key-0001"
 TSEC="fake-ts-oauth-secret-0002"
@@ -103,8 +103,13 @@ def log(extra=""):
 
 
 def inst_obj(i):
-    return {"id": i, "label": S["inst"][i]["label"], "status": "active", "power_status": "running",
-            "region": "sea", "plan": "vc2-1c-1gb"}
+    I = S["inst"][i]
+    ss = "ok"
+    if I.get("lock", 0) > 0:  # a restore is running: status stays active, server_status is locked
+        ss = "locked"
+        I["lock"] -= 1
+    return {"id": i, "label": I["label"], "status": "active", "power_status": "running",
+            "server_status": ss, "main_ip": "203.0.113.9", "region": "sea", "plan": "vc2-1c-1gb"}
 
 
 body = json.loads(data) if data and data.startswith("{") else {}
@@ -115,16 +120,24 @@ if host == "vultr.example.test":
     nprod = int(env("FAKE_PROD_COUNT", "1"))
     prods = ["prod-%d" % (k + 1) for k in range(nprod)]
     if method == "GET" and path == "/v2/instances":
-        out(200, {"instances": [{"id": p, "label": "ptt-prod", "region": "sea", "plan": "vc2-1c-1gb"} for p in prods]
-                  + [inst_obj(i) for i in S["inst"]], "meta": {"links": {"next": ""}}})
+        plist = [{"id": p, "label": "ptt-prod", "region": "sea", "plan": "vc2-1c-1gb"} for p in prods]
+        slist = [inst_obj(i) for i in S["inst"]]
+        if env("FAKE_PAGES"):  # production on page 1, the scratch instance on page 2
+            if "cursor=c2" in (m.group(3) or ""):
+                out(200, {"instances": slist, "meta": {"links": {"next": ""}}})
+            out(200, {"instances": plist, "meta": {"links": {"next": "c2"}}})
+        out(200, {"instances": plist + slist, "meta": {"links": {"next": ""}}})
     if method == "GET" and path == "/v2/backups":
         if env("FAKE_NO_BACKUP"):
             out(200, {"backups": []})
         now = datetime.datetime.now(datetime.timezone.utc)
         age = float(env("FAKE_BACKUP_AGE", "3"))
         f = "%Y-%m-%dT%H:%M:%S+00:00"
-        out(200, {"backups": [{"id": "bk-old", "date_created": (now - datetime.timedelta(hours=age + 24)).strftime(f)},
-                              {"id": "bk-new", "date_created": (now - datetime.timedelta(hours=age)).strftime(f)}]})
+        def bk(i, h, src="prod-1", stt="complete"):
+            return {"id": i, "source": src, "status": stt, "date_created": (now - datetime.timedelta(hours=h)).strftime(f)}
+        # bk-other (another instance) and bk-pending are newer than bk-new and must never be picked
+        out(200, {"backups": [bk("bk-old", age + 24), bk("bk-new", age),
+                              bk("bk-other", age - 1, src="someone-else"), bk("bk-pending", age - 2, stt="pending")]})
     if method == "GET" and path == "/v2/os":
         out(200, {"os": [{"id": 1, "name": "Debian 11 x64 (bullseye)"}, {"id": 2, "name": "Debian 12 x64 (bookworm)"},
                          {"id": 3, "name": "Ubuntu 22.04 x64"}]})
@@ -140,6 +153,8 @@ if host == "vultr.example.test":
             out(404)
         if method == "GET":
             out(200, {"firewall_group": {"id": mm.group(1), "description": S["fw"][mm.group(1)]["description"]}})
+        if env("FAKE_FW_DELETE_FAIL"):
+            out(400, {"error": "firewall group still in use"})
         del S["fw"][mm.group(1)]
         out(204)
     if method == "POST" and path == "/v2/instances":
@@ -149,7 +164,8 @@ if host == "vultr.example.test":
     if mm:
         iid, sub = mm.group(1), mm.group(2) or ""
         if iid in prods and method == "GET" and sub == "":
-            out(200, {"instance": {"id": iid, "label": "ptt-prod", "status": "active", "power_status": "running"}})
+            out(200, {"instance": {"id": iid, "label": "ptt-prod", "status": "active", "power_status": "running",
+                                   "server_status": env("FAKE_PROD_SS", "ok")}})
         if iid not in S["inst"]:
             out(404)
         I = S["inst"][iid]
@@ -159,6 +175,10 @@ if host == "vultr.example.test":
             del S["inst"][iid]
             out(204)
         if method == "GET" and sub == "/iso":
+            if I.get("dropin", 0) > 0:  # FAKE_DROP_MID: the ISO falls off a few polls into the restore
+                I["dropin"] -= 1
+                if I["dropin"] == 0:
+                    I["iso"] = "ready"
             out(200, {"iso_status": {"state": I["iso"]}})
         if method == "POST" and sub == "/iso/attach":
             I["iso"] = "isomounting" if env("FAKE_ISO_NEVER") else "isomounted"
@@ -171,8 +191,11 @@ if host == "vultr.example.test":
                 out(409)
             if env("FAKE_DETACH_ON_RESTORE"):
                 I["iso"] = "ready"
+            if env("FAKE_DROP_MID"):
+                I["dropin"] = 3
+            I["lock"] = int(env("FAKE_LOCK_POLLS", "2"))
             out(202)
-        if method == "POST" and sub == "/reboot":
+        if method == "POST" and sub in ("/reboot", "/halt"):
             out(204)
     out(404)
 if host == "ts.example.test":
@@ -193,6 +216,11 @@ if host == "ts.example.test":
         if env("FAKE_SECOND_PROD"):
             d.append({"id": "d-prod2", "hostname": "ptt-prod-1", "name": "ptt-prod-1.tail.example.ts.net", "connectedToControl": True})
         out(200, {"devices": d})
+    if method == "GET" and path == "/api/v2/device/d-prod":
+        eps = env("FAKE_PROD_EPS", "198.51.100.7:41641,198.51.100.8:41641").split(",")
+        out(200, {"id": "d-prod", "clientConnectivity": {"endpoints": eps}})
+    if method == "DELETE" and path.startswith("/api/v2/tailnet/-/keys/") and env("FAKE_KEY_REVOKE_403"):
+        out(403, {"message": "forbidden"})
     if method == "DELETE" and (path.startswith("/api/v2/device/") or path.startswith("/api/v2/tailnet/-/keys/")):
         out(200)
     out(404)
@@ -201,7 +229,7 @@ if host == "hc.example.test":
     if "X-Api-Key: %s" % os.environ["FAKE_HKEY"] not in headers:
         out(401)
     if path == "/api/v3/checks/":
-        out(200, {"checks": [{"status": "up"}, {"status": env("FAKE_HC_STATUS", "up")}]})
+        out(200, {"checks": [{"name": "ptt-uptime", "status": "up"}, {"name": "ptt-backup", "status": env("FAKE_HC_STATUS", "up")}]})
 if host == "prod-host.example.org":
     log()
     out(int(env("FAKE_HEALTHZ", "200")))
@@ -222,6 +250,7 @@ newcase() {
   : >"$FAKE_LOG"; : >"$FAKE_ARGV"; : >"$FAKE_STDIN"
   unset FAKE_NO_TS FAKE_PROD_COUNT FAKE_NO_BACKUP FAKE_BACKUP_AGE FAKE_TS_403 FAKE_ISO_NEVER FAKE_DETACH_ON_RESTORE
   unset FAKE_SECOND_PROD FAKE_DRILL_DEVICE FAKE_SEED_SCRATCH FAKE_SCRATCH_LABEL FAKE_HC_STATUS FAKE_HEALTHZ
+  unset FAKE_PAGES FAKE_FW_DELETE_FAIL FAKE_PROD_SS FAKE_DROP_MID FAKE_LOCK_POLLS FAKE_PROD_EPS FAKE_KEY_REVOKE_403
 }
 # drill ARGS...: run restore-drill.sh with the case state file; stdin is empty unless piped.
 drill() { "$here/restore-drill.sh" "$@" --state "$st" >"$out" 2>&1 </dev/null; rc=$?; }
@@ -314,11 +343,28 @@ newcase
 cp "$base" "$st"
 export FAKE_DETACH_ON_RESTORE=1
 drill up
-eq "up ISO detached by restore: exit 0" "$rc" "0"
-has "up ISO detached by restore: loud WARN" '^WARN +iso +VULTR DETACHED' "$out"
+eq "up ISO detached by restore: exit 1" "$rc" "1"
+has "up ISO detached by restore: FAIL row" '^FAIL +iso' "$out"
+has "up ISO detached by restore: halted" 'POST vultr.example.test /v2/instances/scratch-1/halt' "$FAKE_LOG"
 n=$(grep -c 'POST vultr.example.test /v2/instances/scratch-1/iso/attach' "$FAKE_LOG")
-eq "up ISO detached by restore: re-attached" "$n" "2"
-has "up ISO detached by restore: rebooted" 'POST vultr.example.test /v2/instances/scratch-1/reboot' "$FAKE_LOG"
+eq "up ISO detached by restore: no re-attach" "$n" "1"
+hasnt "up ISO detached by restore: no reboot" '/reboot' "$FAKE_LOG"
+
+newcase
+cp "$base" "$st"
+export FAKE_LOCK_POLLS=4
+drill up
+eq "up waits through a locked restore: exit 0" "$rc" "0"
+has "up waits through a locked restore: attach after ok" 'iso/attach' "$FAKE_LOG"
+hasnt "up waits through a locked restore: no halt" '/halt' "$FAKE_LOG"
+
+newcase
+cp "$base" "$st"
+export FAKE_DETACH_ON_RESTORE=1 FAKE_DROP_MID=1
+drill up
+eq "up ISO drops mid-restore: exit 1" "$rc" "1"
+has "up ISO drops mid-restore: FAIL row" '^FAIL +iso' "$out"
+has "up ISO drops mid-restore: halted" '/scratch-1/halt' "$FAKE_LOG"
 
 newcase
 cp "$base" "$st"
@@ -326,7 +372,7 @@ export FAKE_SEED_SCRATCH=1
 setscratch scratch-1
 drill up
 eq "up refuses with an existing scratch instance: exit 1" "$rc" "1"
-has "up refuses with an existing scratch instance: row" '^FAIL +up .*still exists' "$out"
+has "up refuses with an existing scratch instance: row" '^FAIL +up .*earlier or partial' "$out"
 w=$(writes | wc -l)
 eq "up refuses with an existing scratch instance: no writes" "$w" "0"
 
@@ -336,7 +382,7 @@ export FAKE_SEED_SCRATCH=1 FAKE_SCRATCH_LABEL=ptt-prod
 setscratch scratch-1
 drill up
 eq "up refuses when the recorded instance has another label: exit 1" "$rc" "1"
-has "up refuses when the recorded instance has another label: guard row" '^FAIL +guard' "$out"
+has "up refuses when the recorded instance has another label: guard row" '^FAIL +up ' "$out"
 w=$(writes | wc -l)
 eq "up refuses when the recorded instance has another label: no writes" "$w" "0"
 
@@ -345,7 +391,7 @@ cp "$base" "$st"
 setscratch prod-1
 drill up
 eq "up refuses state naming production: exit 1" "$rc" "1"
-has "up refuses state naming production: guard row" '^FAIL +guard .*production' "$out"
+has "up refuses state naming production: guard row" '^FAIL +up ' "$out"
 w=$(writes | wc -l)
 eq "up refuses state naming production: no writes" "$w" "0"
 
@@ -387,7 +433,7 @@ hasnt "boot wrong phrase: no detach" 'iso/detach' "$FAKE_LOG"
 echo "boot ptt-drill" | "$here/restore-drill.sh" boot --state "$st" >"$out" 2>&1
 eq "boot typed phrase: exit 0" "$?" "0"
 has "boot typed phrase: detaches the ISO" 'POST vultr.example.test /v2/instances/scratch-1/iso/detach' "$FAKE_LOG"
-has "boot typed phrase: reboots" 'POST vultr.example.test /v2/instances/scratch-1/reboot' "$FAKE_LOG"
+hasnt "boot typed phrase: no extra reboot" '/reboot' "$FAKE_LOG"
 
 # ---------------------------------------------------------------- down
 newcase
@@ -407,7 +453,7 @@ hasnt "down: production never written" 'DELETE vultr.example.test /v2/(instances
 has "down: production Vultr check" '^OK +prod +Vultr instance prod-1 status active' "$out"
 has "down: production Tailscale check" '^OK +prod +Tailscale ptt-prod online' "$out"
 has "down: production healthz check" '^OK +prod +healthz HTTP 200' "$out"
-has "down: Healthchecks check" '^OK +prod +Healthchecks: 2 checks, 0 not up' "$out"
+has "down: Healthchecks check" '^OK +prod +Healthchecks: 2 checks read' "$out"
 has "down: elapsed time row" '^OK +elapsed' "$out"
 has "down: root password TODO" '^TODO +password' "$out"
 hasnt "down: auth key value blanked in state" "$AKEY" "$st"
@@ -419,7 +465,7 @@ export FAKE_HC_STATUS=down FAKE_HEALTHZ=502
 drill down --yes
 eq "down --yes with production unhealthy: exit 1" "$rc" "1"
 has "down: healthz failure reported" '^FAIL +prod +healthz HTTP 502' "$out"
-has "down: Healthchecks failure reported" '^FAIL +prod +Healthchecks: 2 checks, 1 not up' "$out"
+has "down: Healthchecks failure reported" '^FAIL +prod +Healthchecks ptt-backup: down' "$out"
 has "down --yes: still deletes the drill instance" 'DELETE vultr.example.test /v2/instances/scratch-1$' "$FAKE_LOG"
 
 newcase
@@ -526,6 +572,98 @@ eq "bad subcommand: exit 2" "$?" "2"
 "$here/restore-drill.sh" --help >"$out" 2>&1
 eq "--help: exit 0" "$?" "0"
 has "--help documents the Tailscale scopes" 'auth_keys' "$out"
+
+# ---------------------------------------------------------------- review-fix cases
+# N1: only complete backups of production are candidates (the fake holds newer decoys)
+hasnt "N1 backup filter: decoys never recorded" 'bk-other|bk-pending' "$base"
+
+# N11: the instance list is paged, production on page 1 and the scratch instance on page 2
+newcase
+export FAKE_PAGES=1
+drill prepare
+eq "paged list prepare: exit 0" "$rc" "0"
+drill up
+eq "paged list up: exit 0" "$rc" "0"
+n=$(grep -c 'GET vultr.example.test /v2/instances$' "$FAKE_LOG")
+if [ "$n" -ge 2 ]; then ok "paged list: second page fetched"; else bad "paged list: second page fetched ($n)"; fi
+
+# N6: a recorded auth key is revoked before a new one is created
+newcase
+drill prepare
+drill prepare
+has "prepare again: old key revoked" 'DELETE ts.example.test /api/v2/tailnet/-/keys/k1$' "$FAKE_LOG"
+newcase
+drill prepare
+export FAKE_KEY_REVOKE_403=1
+drill prepare
+has "prepare again, revoke 403: WARN row" '^WARN +authkey' "$out"
+
+# N4: a failed firewall DELETE keeps the id in state; up then refuses the partial state
+newcase
+cp "$base" "$st"
+drill up
+export FAKE_DRILL_DEVICE=1 FAKE_FW_DELETE_FAIL=1 PTT_DRILL_FW_TRIES=2
+drill down --yes
+eq "down firewall DELETE fails: exit 1" "$rc" "1"
+has "down firewall DELETE fails: FAIL row" '^FAIL +firewall' "$out"
+has "down firewall DELETE fails: fw_id kept" '"fw_id": "fw-1"' "$st"
+n=$(grep -c 'DELETE vultr.example.test /v2/firewalls/fw-1$' "$FAKE_LOG")
+eq "down firewall DELETE fails: retried" "$n" "2"
+unset FAKE_FW_DELETE_FAIL
+drill up
+eq "up with a partial state: exit 1" "$rc" "1"
+has "up with a partial state: refuses" '^FAIL +up .*down' "$out"
+drill down --yes
+has "down retry: firewall deleted" '^OK +firewall' "$out"
+
+# N9: production must be active, running and server_status ok
+newcase
+cp "$base" "$st"
+drill up
+export FAKE_DRILL_DEVICE=1 FAKE_PROD_SS=locked
+drill down --yes
+eq "down with production locked: exit 1" "$rc" "1"
+has "down with production locked: FAIL row" '^FAIL +prod +Vultr instance prod-1 .*server_status locked' "$out"
+
+# N8: Healthchecks grace and paused are WARN
+for hcs in grace paused; do
+  newcase
+  cp "$base" "$st"
+  drill up
+  export FAKE_DRILL_DEVICE=1 FAKE_HC_STATUS=$hcs
+  drill down --yes
+  eq "down Healthchecks $hcs: exit 0" "$rc" "0"
+  has "down Healthchecks $hcs: WARN row" "^WARN +prod +Healthchecks ptt-backup: $hcs" "$out"
+done
+
+# B2: endpoints
+newcase
+cp "$base" "$st"
+drill up
+export FAKE_DRILL_DEVICE=1 FAKE_PROD_EPS="203.0.113.9:41641,198.51.100.7:41641"
+drill status
+eq "status endpoint leak: exit 1" "$rc" "1"
+has "status endpoint leak: FAIL row" '^FAIL +identity .*203.0.113.9' "$out"
+export FAKE_PROD_EPS="198.51.100.77:41641"
+drill status
+has "status changed endpoints: WARN row" '^WARN +prod-endpoints' "$out"
+has "status identity row lists the manual checks" 'ptt-uptime green' "$out"
+
+# N7: a malformed key is refused
+newcase
+cp "$base" "$st"
+sed -i "s/\"value\": \"[^\"]*\"/\"value\": \"tskey-ok; touch x\"/" "$st"
+PTT_REPO_ROOT="$repo" drill rescue
+eq "rescue malformed key: exit 1" "$rc" "1"
+has "rescue malformed key: FAIL row" '^FAIL +rescue' "$out"
+hasnt "rescue malformed key: not printed" 'touch x' "$out"
+
+# N5: an unexpected exception still ends in a FAIL row and the summary
+newcase
+printf '{"version": 1, "prod": [1]}' >"$st"
+drill up
+eq "internal error: exit 1" "$rc" "1"
+has "internal error: FAIL row" '^FAIL +' "$out"
 # the logs are reset per case; run a full cycle and check argv for every key
 newcase
 cp "$base" "$st"
