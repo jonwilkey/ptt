@@ -190,6 +190,27 @@ class AlertEngineTest {
         assertEquals(1, notices.count("missed:$NORMAL:Mom"))
     }
 
+    @Test
+    fun aRoundThatWasWaitingOnTheLockDoesNothingForAPageThatEndedOrWasAcknowledged() = runTest {
+        // The real race (a round blocked on the lock while end() or acknowledge() runs) cannot be timed in a
+        // test, so run the round after the stop through the internal seam, with the alert it already held.
+        val rig = rig()
+        rig.activate(normal)
+        runCurrent()
+        val held = rig.engine.alertFor(NORMAL)!!
+        rig.engine.acknowledge(NORMAL)
+        val posts = notices.count("incoming:")
+        val tones = phone.log.count("tone")
+        val pulses = phone.log.count("pulse")
+        assertNull(rig.engine.trigger(held))
+        rig.engine.end(NORMAL)
+        assertNull(rig.engine.trigger(held))
+        runCurrent()
+        assertEquals(posts, notices.count("incoming:"))
+        assertEquals(tones, phone.log.count("tone"))
+        assertEquals(pulses, phone.log.count("pulse"))
+    }
+
     // --- urgent pages ---
 
     @Test

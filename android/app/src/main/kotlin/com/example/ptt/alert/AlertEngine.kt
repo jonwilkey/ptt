@@ -50,7 +50,7 @@ class AlertEngine(
     /** Milliseconds on a monotonic clock; tests pass virtual time. */
     private val nowMs: () -> Long = { System.nanoTime() / NANOS_PER_MS }
 ) {
-    private class Alert(val page: IncomingPage, var acknowledged: Boolean) {
+    internal class Alert(val page: IncomingPage, var acknowledged: Boolean) {
         /** Acknowledged by another phone (not by the user here): only changes the notification's wording. */
         var elsewhere = false
         var repeat: Job? = null
@@ -303,7 +303,8 @@ class AlertEngine(
         var interval: Long? = firstInterval
         while (interval != null) {
             delay(interval)
-            // The notification stays up while an urgent page rings, but it must not add its own sound.
+            // A repeat round posts nothing while an urgent page rings (the notification is already up); a new
+            // page's first trigger still posts, so it appears even then.
             if (!urgentRinging()) interval = trigger(alert)
         }
     }
@@ -314,7 +315,9 @@ class AlertEngine(
      * spec Alert levels; nothing if its vibration is Off). Returns the interval until the next round, or null
      * for no repeat.
      */
-    private fun trigger(alert: Alert): Long? = synchronized(lock) {
+    internal fun trigger(alert: Alert): Long? = synchronized(lock) {
+        // A round can wait on the lock while end() or acknowledge() stops its page; it must then do nothing.
+        if (alerts[alert.page.pageId] !== alert || alert.acknowledged) return@synchronized null
         val s = settings().effective()
         notices.incoming(alert.page, alerting = true)
         // While an urgent page rings, a one-shot pulse would replace its repeating vibration for good.
@@ -329,6 +332,9 @@ class AlertEngine(
         if (s.normalVibration.pattern.isNotEmpty()) devices.vibrator.pulse(s.normalVibration.pattern)
         s.normalRepeat.intervalMs
     }
+
+    /** Test seam: the live alert of a page, so a test can run a round that was already waiting on the lock. */
+    internal fun alertFor(pageId: String): Alert? = synchronized(lock) { alerts[pageId] }
 
     private suspend fun missedAfterTimeout(pageId: String) {
         delay(MISSED_AFTER_MS)
