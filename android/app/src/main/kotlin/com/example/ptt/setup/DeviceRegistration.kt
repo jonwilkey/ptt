@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.ptt.data.RegistrationValues
 import com.example.ptt.data.SettingsRepository
 import com.example.ptt.net.ApiResult
+import com.example.ptt.net.NotEnrolledReason
 import com.example.ptt.net.PttApi
 import com.example.ptt.net.UpdateDeviceRequest
 import java.security.MessageDigest
@@ -61,12 +62,16 @@ class DeviceRegistration(
             deviceName = profile.deviceName,
             checklist = currentChecklist
         )
-        when (put(request, profile.deviceName, hash, currentChecklist, last)) {
+        when (val result = put(request, profile.deviceName, hash, currentChecklist, last)) {
             is ApiResult.Success -> CheckInResult.Sent
             is ApiResult.Retryable -> CheckInResult.Retry
-            is ApiResult.Final, is ApiResult.NotEnrolled -> CheckInResult.Failed
+            is ApiResult.NotEnrolled -> notEnrolledOutcome(result.reason)
+            is ApiResult.Final -> CheckInResult.Failed
         }
     }
+
+    private fun notEnrolledOutcome(reason: NotEnrolledReason) =
+        if (reason == NotEnrolledReason.TOKEN_UNAVAILABLE) CheckInResult.Retry else CheckInResult.Failed
 
     private suspend fun put(
         request: UpdateDeviceRequest,

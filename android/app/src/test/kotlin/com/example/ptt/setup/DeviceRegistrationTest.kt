@@ -1,5 +1,6 @@
 package com.example.ptt.setup
 
+import com.example.ptt.data.DeviceProfile
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -49,5 +50,23 @@ class DeviceRegistrationTest {
         broken = false
         assertTrue(f.registration.sync())
         assertEquals(2, f.fake.count("PUT", put))
+    }
+
+    @Test
+    fun checkInRetriesWhenTheDeviceTokenCannotBeRead() = runBlocking {
+        val unavailable = SetupFixture(tmp.newFolder(), tokenStoreFails = true)
+        try {
+            unavailable.settings.saveProfile(DeviceProfile("user", "Sam", false, "Sam phone"))
+            unavailable.settings.setEnrolled(unavailable.url)
+            assertEquals(CheckInResult.Retry, unavailable.registration.checkIn())
+        } finally {
+            unavailable.close()
+        }
+    }
+
+    @Test
+    fun checkInFailsWhenTheDeviceMustEnrollAgain() = runBlocking {
+        f.settings.markNeedsReenrollment()
+        assertEquals(CheckInResult.Failed, f.registration.checkIn())
     }
 }
