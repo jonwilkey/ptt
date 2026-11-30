@@ -36,7 +36,46 @@
     <string name="home_setup_attention">Setup, needs attention</string>
     <string name="home_add_device">Settings: Add device</string>
     <string name="home_devices">Settings: Devices</string>
+    <string name="home_alerts">Settings: Alerts</string>
     <string name="back">Back</string>
+
+    <!-- Settings: Alerts -->
+    <string name="alerts_title">Alert settings</string>
+    <string name="alerts_intro">These settings apply to this phone only.</string>
+    <string name="alerts_normal_heading">Normal page</string>
+    <string name="alerts_urgent_heading">Urgent page</string>
+    <string name="alerts_sound">Sound: %1$s</string>
+    <string name="alerts_sound_off">Off</string>
+    <string name="alerts_sound_default">Default</string>
+    <string name="alerts_sound_custom">Chosen sound</string>
+    <string name="alerts_sound_choose">Choose…</string>
+    <string name="alerts_sound_unavailable">Default (chosen sound unavailable)</string>
+    <string name="alerts_permission_denied">Allow access to audio files to use your own sounds.</string>
+    <string name="alerts_cd_normal_sound">Normal sound: %1$s</string>
+    <string name="alerts_cd_urgent_sound">Urgent sound: %1$s</string>
+    <string name="alerts_cd_normal_vibration">Normal vibration: %1$s</string>
+    <string name="alerts_cd_urgent_vibration">Urgent vibration: %1$s</string>
+    <string name="alerts_cd_normal_repeat">Normal repeat: %1$s</string>
+    <string name="alerts_cd_urgent_gap">Urgent pause: %1$s</string>
+    <string name="alerts_picker_normal_title">Normal page sound</string>
+    <string name="alerts_picker_urgent_title">Urgent page sound</string>
+    <string name="alerts_vibration">Vibration</string>
+    <string name="alerts_vibration_off">Off</string>
+    <string name="alerts_vibration_short">Short</string>
+    <string name="alerts_vibration_long">Long</string>
+    <string name="alerts_repeat">Repeat</string>
+    <string name="alerts_repeat_once">Once</string>
+    <string name="alerts_repeat_15">15 s</string>
+    <string name="alerts_repeat_30">30 s</string>
+    <string name="alerts_repeat_60">60 s</string>
+    <string name="alerts_gap">Pause between rounds</string>
+    <string name="alerts_gap_none">None</string>
+    <string name="alerts_gap_3">3 s</string>
+    <string name="alerts_gap_10">10 s</string>
+    <string name="alerts_urgent_fixed">Urgent pages always break through silent mode and Do Not Disturb, at maximum alarm volume.</string>
+    <string name="alerts_urgent_silent">Urgent pages must make a sound or vibrate.</string>
+    <string name="alerts_sound_unusable">This sound can\u2019t be used, so the previous choice was kept. Pick another sound.</string>
+    <string name="alerts_reset">Reset to defaults</string>
 
     <!-- Setup checklist -->
     <string name="setup_title">Setup checklist</string>
