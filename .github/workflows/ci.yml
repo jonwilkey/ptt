@@ -129,7 +129,12 @@ jobs:
       # The release variant must compile without the debug-only code (network impairment, fake push),
       # and its merged manifest must not declare FakePushReceiver or ImpairmentReceiver.
       - name: Release compile and release-only checks
-        run: ./gradlew --no-daemon compileReleaseKotlin processReleaseMainManifest testReleaseUnitTest --tests 'com.example.ptt.net.ReleaseHasNoImpairmentTest'
+        run: |
+          ./gradlew --no-daemon compileReleaseKotlin processReleaseMainManifest testReleaseUnitTest --tests 'com.example.ptt.net.ReleaseHasNoImpairmentTest'
+          # test -s first: if AGP moves the file, grep exits 2 and `!` would turn that into a pass.
+          m=app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml
+          test -s "$m"
+          ! grep -nE 'FakePushReceiver|ImpairmentReceiver|debug\.(FAKE_PUSH|IMPAIR)' "$m"
 
       - name: Upload reports
         if: failure()
