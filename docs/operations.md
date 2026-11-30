@@ -172,7 +172,7 @@ check. It is Ansible's `snapshot` role.
 
 **How it runs.** The `pttd` image is distroless (no shell, no `sqlite3`), and installing `sqlite3`
 on the host would put a second SQLite version next to the one `pttd` links. So the snapshot is a
-new `pttd` subcommand run inside the running container:
+`pttd` subcommand run inside the running container:
 
 ```sh
 docker compose -f /opt/ptt/compose.yaml exec -T pttd /pttd admin snapshot
@@ -220,8 +220,7 @@ and the pre-migration snapshot, then fails the job loudly."
 
 ### Where it lives
 
-The `deploy` job moves out of `server-release.yml` into a reusable workflow,
-`.github/workflows/deploy-prod.yml`, called by `server-release`, `weekly-maintenance` and
+The deploy job is a reusable workflow, `.github/workflows/deploy-prod.yml`, called by `server-release`, `weekly-maintenance` and
 `rollback-drill`. Inputs: `image` (pinned by digest), `tag` (the release tag whose `deploy/` and
 `infra/ansible/` to use), `environment` (`production` or `maintenance`, see
 [weekly-maintenance](#weekly-maintenance)), and `drill` (boolean, default `false`). It keeps the
@@ -338,8 +337,7 @@ only and pings `ptt-security/fail` with `no deployed tag`, so a missing tag is n
 
 ### Proving it: the rollback drill
 
-The exit check "a deliberately broken release rolls back automatically" runs a dedicated
-workflow, `rollback-drill.yml`. The procedure is [`runbooks/rollback-drill.md`](runbooks/rollback-drill.md);
+A dedicated workflow, `rollback-drill.yml`, proves that a broken release rolls back by itself. The procedure is [`runbooks/rollback-drill.md`](runbooks/rollback-drill.md);
 this is what the workflow does:
 
 - `workflow_dispatch` only, from `main`, with a required input `confirm` that must equal
@@ -375,10 +373,13 @@ Expect monitoring to notice: the drill build's `pttd` pings `ptt-uptime/fail` wi
 `drill`, so both admins get a "down" email and then an "up" email once the previous image is back.
 The drill does not pause the check: a paused check resumes on its next ping unless its
 `manual_resume` option is set (`hc/api/models.py` in the healthchecks repository), and a forgotten
-manual pause would silence real outages. The emails also prove the alert path. The drill also
-runs once a year with the restore drill.
+manual pause would silence real outages. The emails also prove the alert path. The drill runs
+once a year with the restore drill.
 
 ## Publishing an APK
+
+The procedure is [`runbooks/operations.md`](runbooks/operations.md#android-release) ("Android
+release"); this section is the design.
 
 Spec: `android-release` "builds and signs the release APK (keystore from the protected `release`
 environment), attaches it to a GitHub Release, uploads it to the server, and updates
@@ -414,8 +415,8 @@ Vultr's backups cover both.
 `ptt-<version_name>.apk`, the file exists and its size equals `size`,
 `version_code` matches the formula of protocol §14.1, and `min_supported_version_code <= version_code`.
 It does not hash the APK per request; the publish step checked the hash. A bad file is logged
-once per change (by modification time). `/internal/status` reports `app_latest`: the
-published version name, or `null`; `pttd admin status` prints it.
+once per change (by modification time). `/internal/status` reports `app_latest`, the
+published version name or `null`, and `pttd admin status` prints it.
 
 ### The publish step
 
@@ -596,7 +597,7 @@ image; high or critical findings fail the build."
 | `govulncheck` | `ci` / `server` (`make vuln`), a required check | any reachable vulnerability, any severity |
 | OSV-Scanner | `ci` / `osv-scanner`, a required check | CVSS 7.0 or higher, and unscored advisories outside Go. Unscored Go advisories only warn, because `govulncheck` gates them by reachability. The scan step has `continue-on-error: true` only so the next step can apply the threshold |
 | Trivy on pull requests | `ci` / `server-image`, against the `pttd:ci` image, a required check | high or critical in the image (`ignore-unfixed: false`) |
-| Trivy on releases | `server-release` / `scan`, and `weekly-maintenance` before it rebuilds | high or critical in the release image |
+| Trivy on releases | `server-release` / `scan`, and `weekly-maintenance` after it rebuilds, before it deploys | high or critical in the release image |
 | Waiver limits | `ci` / `waivers` runs `.github/scripts/check-waivers.py` | a waiver with no statement or reason, or a date past the limit of 30 days (`.trivyignore.yaml`) or 90 days (`osv-scanner.toml`) |
 | Rescan of what is shipped | `nightly-security` | nothing. It opens an issue per finding that would fail a gate |
 

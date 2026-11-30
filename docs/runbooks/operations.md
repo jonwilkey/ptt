@@ -82,10 +82,13 @@ curl -fsS 127.0.0.1:9090/internal/status
 
 ## A bad release or a bad migration
 
-**Inventory and secrets come from the tag.** Rolling back to, or deploying, a tag older than an inventory
-or secret change on main undoes that change on the server, because `deploy-prod` deploys the tag's
-own `infra/ansible/inventory` and `infra/secrets` and overlays only `.github/scripts` from main.
-After changing inventory or secrets on main, cut a server release.
+**Inventory and secrets come from the tag.** `deploy-prod` deploys the tag's own
+`infra/ansible/inventory` and `infra/secrets`, and overlays only `.github/scripts` from the
+workflow's commit (main). So redeploying a tag older than an inventory or secret change on main
+undoes that change on the server. The automatic rollback uses the previous tag's inventory but the
+failed release's `infra/secrets`, so it undoes inventory changes only. After changing inventory or
+secrets on main, cut a server release. release-please proposes one only for a `fix` or `feat`
+commit under `server/`.
 
 First `scripts/doctor.sh --only deploy,public`: it shows whether the deployed image is the latest
 `server-v*` release and how the last `server-release` run ended.
@@ -277,7 +280,8 @@ sends a good ping and clears the alert.
 **Inventory and secrets come from the tag.** `deploy-prod` overlays only `.github/scripts` from main.
 It deploys the release tag's own `infra/ansible/inventory` and `infra/secrets`. The weekly rebuild
 of a tag older than an inventory or secret change on main therefore undoes that change on the
-server. After changing inventory or secrets on main, cut a server release.
+server. After changing inventory or secrets on main, cut a server release (see "A bad release or a
+bad migration").
 
 First `scripts/doctor.sh --only deploy,healthchecks` (the `deploy` row shows the latest
 `weekly-maintenance` result), then read why:
@@ -443,16 +447,16 @@ Each row is a command or a dated action. `scripts/doctor.sh` is read-only.
   run. To seed it by hand (digest from `.github/scripts/deployed-image.sh`, or `PTTD_IMAGE` in
   `/opt/ptt/.env`):
   `docker buildx imagetools create --prefer-index=false --tag ghcr.io/<owner>/<repo>/pttd:deployed ghcr.io/<owner>/<repo>/pttd@sha256:<digest>`.
-- **Concurrency.** The deploy jobs share the group `deploy-production`: one runs, at most one
-  waits, a third cancels the waiting one. The deploy and infra-ansible jobs wait up to 10 minutes for
+- **Concurrency.** The deploy jobs share the group `deploy-production`. One runs, at most one
+  waits, and a third cancels the waiting one. The deploy and infra-ansible jobs wait up to 10 minutes for
   active sessions to end, then fail without changing the host.
-- **A failed first deploy has nothing to roll back to:** there is no previous release, so the host
-  is left as it was; fix the cause and run the workflow again.
+- **A failed first deploy has nothing to roll back to.** There is no previous release, so the host
+  is left as it was. Fix the cause and run the workflow again.
 - **Redeploy a release.** Actions > server-release > Run workflow, branch `main`, tag
   `server-vX.Y.Z`. The rebuilt image has a new digest; an older tag also copies that tag's
   `compose.yaml` and `Caddyfile`.
 - **Scheduled workflows** are disabled by GitHub after 60 days without repository activity; run
   them once by hand to re-enable.
-- **Rollback drill caution:** Actions > rollback-drill > Run workflow, `confirm` = `break production`,
+- **Rollback drill caution.** Actions > rollback-drill > Run workflow, `confirm` = `break production`,
   causes a few minutes of downtime.
 - **The infra ansible job** runs the health and smoke checks after `site.yml` once a release is deployed.
