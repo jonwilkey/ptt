@@ -1,6 +1,6 @@
 # Runbook: rollback drill
 
-Proves that a deliberately broken release rolls back by itself (milestone 6 exit check, then once
+Proves that a deliberately broken release rolls back by itself (once
 a year with the [restore drill](restore-drill.md)). The drill deploys a build of the release
 production already runs, plus one extra migration and a `/healthz` that answers `503`. The
 deploy must migrate, fail health, restore the pre-migration snapshot, and put the previous image

@@ -42,7 +42,7 @@ base_disabled_services:
 base_firewall_table: host_firewall
 base_firewall_public_tcp_ports: [80, 443]
 base_firewall_tailnet_interface: tailscale0
-# 22: SSH. 9100: Prometheus node exporter (monitoring role, later milestone).
+# 22: SSH. 9100: Prometheus node exporter (monitoring role).
 base_firewall_tailnet_tcp_ports: [22, 9100]
 base_firewall_tailscale_udp_port: 41641
 

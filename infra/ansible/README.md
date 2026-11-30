@@ -89,7 +89,7 @@ arguments, and `GHCR_TOKEN` in the environment.
 2. Fill in `inventory/group_vars/prod/site.yml`: both admins with all of their keys,
    and the deploy key.
 3. Make sure `deploy/compose.yaml` and `deploy/Caddyfile` exist in your checkout.
-4. Run `site.yml` as above. Before the first release there is no image to run, so
+4. Run `site.yml` as above. On a fresh install there is no image to run, so
    the app role writes the files and reports that nothing was started; the first
    `deploy.yml` run (or `site.yml -e pttd_image=...`) starts the services. Keep
    your current SSH session open until the run finishes and you have opened a

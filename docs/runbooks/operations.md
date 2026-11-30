@@ -82,6 +82,11 @@ curl -fsS 127.0.0.1:9090/internal/status
 
 ## A bad release or a bad migration
 
+**Inventory and secrets come from the tag.** Rolling back to, or deploying, a tag older than an inventory
+or secret change on main undoes that change on the server, because `deploy-prod` deploys the tag's
+own `infra/ansible/inventory` and `infra/secrets` and overlays only `.github/scripts` from main.
+After changing inventory or secrets on main, cut a server release.
+
 First `scripts/doctor.sh --only deploy,public`: it shows whether the deployed image is the latest
 `server-v*` release and how the last `server-release` run ended.
 
@@ -269,6 +274,11 @@ sends a good ping and clears the alert.
 
 ## The weekly maintenance run failed
 
+**Inventory and secrets come from the tag.** `deploy-prod` overlays only `.github/scripts` from main.
+It deploys the release tag's own `infra/ansible/inventory` and `infra/secrets`. The weekly rebuild
+of a tag older than an inventory or secret change on main therefore undoes that change on the
+server. After changing inventory or secrets on main, cut a server release.
+
 First `scripts/doctor.sh --only deploy,healthchecks` (the `deploy` row shows the latest
 `weekly-maintenance` result), then read why:
 
@@ -279,7 +289,7 @@ gh run view <run-id> --log-failed          # its first lines say where it stoppe
 
 | Message | Meaning and action |
 | --- | --- |
-| `deployed` tag does not exist | Deploy a release through `server-release` first, or seed the tag ([setup guide](../setup.md#notes)) |
+| `deployed` tag does not exist | Deploy a release through `server-release` first, or seed the tag ([notes](#notes)) |
 | production changed since this run resolved it | An approved release deployed meanwhile; nothing was changed. Next Monday rebuilds the new release. Nothing to do |
 | build, Trivy, smoke or signing failed | Read the step. A new base-image CVE with no fix needs a waiver PR or a wait; rerun with `gh workflow run weekly-maintenance.yml --ref main` when fixed |
 | deploy failed and rolled back | The job summary says what was restored. Production runs the previous image; use [A bad release or a bad migration](#a-bad-release-or-a-bad-migration) to check it |
@@ -425,3 +435,24 @@ Each row is a command or a dated action. `scripts/doctor.sh` is read-only.
 | Yearly | Restore a Vultr backup onto a scratch VPS | `scripts/restore-drill.sh prepare`, then `up`, `rescue`, `boot`, `check`, `down` ([restore-drill.md](restore-drill.md)) |
 | Yearly | Rollback drill (same week as the restore drill) | `scripts/rollback-drill.sh pre`, `start`, `verify` ([rollback-drill.md](rollback-drill.md)) |
 | Yearly | Review costs | Vultr, Route 53, Healthchecks.io plan limits; the estimate is in [spec.md](../spec.md#operations) |
+
+## Notes
+
+- **The `deployed` tag.** The weekly and nightly workflows read the GHCR tag `deployed`. A normal
+  `server-release` deploy sets it; if the `tag deployed` job fails, re-run it before the next weekly
+  run. To seed it by hand (digest from `.github/scripts/deployed-image.sh`, or `PTTD_IMAGE` in
+  `/opt/ptt/.env`):
+  `docker buildx imagetools create --prefer-index=false --tag ghcr.io/<owner>/<repo>/pttd:deployed ghcr.io/<owner>/<repo>/pttd@sha256:<digest>`.
+- **Concurrency.** The deploy jobs share the group `deploy-production`: one runs, at most one
+  waits, a third cancels the waiting one. The deploy and infra-ansible jobs wait up to 10 minutes for
+  active sessions to end, then fail without changing the host.
+- **A failed first deploy has nothing to roll back to:** there is no previous release, so the host
+  is left as it was; fix the cause and run the workflow again.
+- **Redeploy a release.** Actions > server-release > Run workflow, branch `main`, tag
+  `server-vX.Y.Z`. The rebuilt image has a new digest; an older tag also copies that tag's
+  `compose.yaml` and `Caddyfile`.
+- **Scheduled workflows** are disabled by GitHub after 60 days without repository activity; run
+  them once by hand to re-enable.
+- **Rollback drill caution:** Actions > rollback-drill > Run workflow, `confirm` = `break production`,
+  causes a few minutes of downtime.
+- **The infra ansible job** runs the health and smoke checks after `site.yml` once a release is deployed.

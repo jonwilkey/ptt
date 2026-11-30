@@ -6,7 +6,6 @@
 #   PTT_DOMAIN=<domain> .github/scripts/check-prod.sh
 #
 # Run from the repository root. The domain comes from a secret, so it is masked in the log.
-# TODO(milestone 2): page, answer, and relay one audio frame with the two test devices.
 
 set -euo pipefail
 

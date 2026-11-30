@@ -2,7 +2,7 @@
 
 Proves that the newest Vultr backup boots, holds a consistent database with every device and the
 current roster, has a recent nightly snapshot beside it, and that `pttd` from that disk starts and
-serves it. It is the milestone 6 exit check and a yearly item in the maintenance calendar
+serves it. It is a yearly item in the maintenance calendar
 ([operations.md](operations.md#maintenance-calendar)). The design and the reasoning for the
 isolation steps are in
 [docs/operations.md](../operations.md#restore-drill-a-vultr-backup-onto-a-scratch-vps).

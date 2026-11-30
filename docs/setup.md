@@ -16,7 +16,7 @@ no recovery.
 Contents: [0 Prerequisites](#0-prerequisites-and-tools) - [1 sops](#1-admin-age-key-and-the-sops-file) -
 [2 Accounts](#2-accounts-and-console-steps) - [3 Bootstrap](#3-bootstrap-tofu-and-local-config) -
 [4 GitHub](#4-github) - [5 Production](#5-production-apply-ansible-and-the-first-deploy) -
-[6 Monitoring](#6-monitoring) - [7 Android](#7-android) - [8 Verify](#8-verify) - [Notes](#notes)
+[6 Monitoring](#6-monitoring) - [7 Android](#7-android) - [8 Verify](#8-verify)
 
 ## 0. Prerequisites and tools
 
@@ -470,7 +470,7 @@ and the ping key must reach the server and CI.
    key, merge it and approve `ansible` in `production` on the `infra` workflow; the `app` role
    recreates `pttd`.
 4. **Seed the `deployed` tag if needed, then enable the schedule.** A deployed release creates the
-   `deployed` tag; see [Notes](#notes) to seed it by hand. Then:
+   `deployed` tag; see the [operating notes](runbooks/operations.md#notes) to seed it by hand. Then:
    `scripts/github-configure.sh --apply --only workflows` and run `weekly-maintenance` and
    `nightly-security` once each by hand at a quiet time (the weekly run deploys).
 5. **Confirm each check goes green** (on the server, `ssh <admin>@ptt-prod`):
@@ -577,23 +577,5 @@ Then run the two drills once, at a quiet time (both cause downtime or touch prod
 Repeat both yearly ([maintenance calendar](runbooks/operations.md#maintenance-calendar)). Key
 rotations: [runbooks/operations.md](runbooks/operations.md#key-rotation).
 
-## Notes
-
-- **The `deployed` tag.** The weekly and nightly workflows read the GHCR tag `deployed`. A normal
-  `server-release` deploy sets it; if the `tag deployed` job fails, re-run it before the next weekly
-  run. To seed it by hand (digest from `.github/scripts/deployed-image.sh`, or `PTTD_IMAGE` in
-  `/opt/ptt/.env`):
-  `docker buildx imagetools create --prefer-index=false --tag ghcr.io/<owner>/<repo>/pttd:deployed ghcr.io/<owner>/<repo>/pttd@sha256:<digest>`.
-- **Concurrency.** The deploy jobs share the group `deploy-production`: one runs, at most one
-  waits, a third cancels the waiting one. The deploy and infra-ansible jobs wait up to 10 minutes for
-  active sessions to end, then fail without changing the host.
-- **A failed first deploy has nothing to roll back to:** there is no previous release, so the host
-  is left as it was; fix the cause and run the workflow again.
-- **Redeploy a release.** Actions > server-release > Run workflow, branch `main`, tag
-  `server-vX.Y.Z`. The rebuilt image has a new digest; an older tag also copies that tag's
-  `compose.yaml` and `Caddyfile`.
-- **Scheduled workflows** are disabled by GitHub after 60 days without repository activity; run
-  them once by hand to re-enable.
-- **Rollback drill caution:** Actions > rollback-drill > Run workflow, `confirm` = `break production`,
-  causes a few minutes of downtime.
-- **The infra ansible job** runs the health and smoke checks after `site.yml` once a release is deployed.
+Operating notes (the `deployed` tag, deploy concurrency, redeploys, scheduled workflows) are in
+[runbooks/operations.md](runbooks/operations.md#notes).
