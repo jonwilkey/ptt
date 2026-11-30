@@ -45,7 +45,7 @@ func publishDir(t *testing.T, dir, version string, code, minSupported int64) {
 }
 
 func (e *testEnv) useAPK(dir string) {
-	e.h = NewPublic(PublicOptions{DB: e.db, Now: func() time.Time { return e.now }, APK: apk.NewStore(dir, nil)})
+	e.h = NewPublic(PublicOptions{DB: e.db, Now: e.clk.Now, APK: apk.NewStore(dir, nil)})
 }
 
 func TestAppLatest(t *testing.T) {

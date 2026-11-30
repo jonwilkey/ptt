@@ -20,8 +20,7 @@ import (
 const (
 	// TypeLive is one 20 ms Opus packet of a live transmission.
 	TypeLive byte = 0x01
-	// TypeClip is reserved for milestone 5 (buffered clips); milestone 4 rejects it like any
-	// unknown type.
+	// TypeClip is reserved (buffered clips); the relay rejects it like any unknown type.
 	TypeClip byte = 0x02
 )
 

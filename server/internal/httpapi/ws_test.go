@@ -16,7 +16,7 @@ func wsEnv(t *testing.T, onRevoke func(string)) (*testEnv, *int) {
 	e := newEnv(t)
 	upgrades := 0
 	e.h = NewPublic(PublicOptions{
-		DB: e.db, Now: func() time.Time { return e.now }, OnRevoke: onRevoke,
+		DB: e.db, Now: e.clk.Now, OnRevoke: onRevoke,
 		WS: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			upgrades++
 			w.WriteHeader(http.StatusNoContent)

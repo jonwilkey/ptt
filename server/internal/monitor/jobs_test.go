@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,28 +17,11 @@ import (
 	"time"
 
 	"github.com/jonwilkey/ptt/server/internal/clock"
-	"github.com/jonwilkey/ptt/server/internal/db"
+	"github.com/jonwilkey/ptt/server/internal/db/dbtest"
 	"github.com/jonwilkey/ptt/server/internal/push"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-func newDB(t *testing.T) *sql.DB {
-	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "pttd.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	m, err := db.NewMigrator(d, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Up(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return d
-}
 
 func exec(t *testing.T, d *sql.DB, q string, args ...any) {
 	t.Helper()
@@ -166,7 +148,7 @@ func opts(t *testing.T, clk clock.Clock, base string, sender push.Sender, d *sql
 func TestRunSchedule(t *testing.T) {
 	clk := clock.NewFake(t0)
 	base, hits := stampedHC(t, clk)
-	d := newDB(t)
+	d := dbtest.New(t)
 	addDevice(t, d, devSpec{id: "a", user: "Alex", name: "A", token: "tok", lastSeen: t0.Add(-time.Hour).UnixMilli(), checklist: `{"battery":false}`})
 	o := opts(t, clk, base, push.NewFake(), d)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -216,7 +198,7 @@ func TestRunWithoutPingerOnlySendsCheckIn(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
 	t.Cleanup(srv.Close)
-	o := opts(t, clk, srv.URL, push.NewFake(), newDB(t))
+	o := opts(t, clk, srv.URL, push.NewFake(), dbtest.New(t))
 	o.Pinger = nil
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -231,7 +213,7 @@ func TestRunWithoutPingerOnlySendsCheckIn(t *testing.T) {
 
 func TestRunDisabledSenderSkipsCheckIn(t *testing.T) {
 	clk := clock.NewFake(t0)
-	o := opts(t, clk, "http://unused", push.Disabled{}, newDB(t))
+	o := opts(t, clk, "http://unused", push.Disabled{}, dbtest.New(t))
 	o.Pinger = nil
 	done := make(chan struct{})
 	go func() { defer close(done); Run(t.Context(), o) }()
@@ -297,7 +279,7 @@ func TestPhoneJob(t *testing.T) {
 	ms := func(ago time.Duration) int64 { return t0.Add(-ago).UnixMilli() }
 	clk := clock.NewFake(t0)
 	base, hits := stampedHC(t, clk)
-	d := newDB(t)
+	d := dbtest.New(t)
 	addDevice(t, d, devSpec{id: "ok", user: "Alex", name: "fine", token: "t", lastSeen: ms(time.Hour), checklist: `{"battery":true}`})
 	j := phoneJobFor(t, clk, base, d)
 
@@ -325,7 +307,7 @@ func TestPhoneJob(t *testing.T) {
 func TestPhoneJobListFailurePingsFail(t *testing.T) {
 	clk := clock.NewFake(t0)
 	base, hits := stampedHC(t, clk)
-	d := newDB(t)
+	d := dbtest.New(t)
 	j := phoneJobFor(t, clk, base, d)
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
@@ -352,7 +334,7 @@ func TestPhoneJobRestartRule(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			clk := clock.NewFake(t0)
 			base, hits := stampedHC(t, clk)
-			d := newDB(t)
+			d := dbtest.New(t)
 			addDevice(t, d, devSpec{id: "new", user: "Alex", name: "n", token: "t", lastSeen: ms(tt.newest)})
 			addDevice(t, d, devSpec{id: "old", user: "Sam", name: "o", token: "t", lastSeen: ms(60 * time.Hour)})
 			j := phoneJobFor(t, clk, base, d)
@@ -391,7 +373,7 @@ func TestCheckInLoopAcrossDST(t *testing.T) {
 	la, _ := time.LoadLocation("America/Los_Angeles")
 	clk := clock.NewFake(time.Date(2026, 10, 30, 13, 0, 0, 0, la))
 	sender := &stubSender{clk: clk}
-	d := newDB(t)
+	d := dbtest.New(t)
 	o := opts(t, clk, "http://unused", sender, d)
 	o.Pinger = nil
 	ctx, cancel := context.WithCancel(t.Context())

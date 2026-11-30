@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,7 +21,7 @@ import (
 
 	"github.com/jonwilkey/ptt/server/internal/auth"
 	"github.com/jonwilkey/ptt/server/internal/clock"
-	"github.com/jonwilkey/ptt/server/internal/db"
+	"github.com/jonwilkey/ptt/server/internal/db/dbtest"
 	"github.com/jonwilkey/ptt/server/internal/pages"
 	"github.com/jonwilkey/ptt/server/internal/push"
 	"github.com/jonwilkey/ptt/server/internal/signed"
@@ -54,18 +53,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "pttd.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	m, err := db.NewMigrator(d, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Up(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	d := dbtest.New(t)
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	f := &fixture{
 		t: t, db: d, clk: clock.NewFake(t0), fcm: push.NewFake(), priv: priv,

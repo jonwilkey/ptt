@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/jonwilkey/ptt/server/internal/pages"
-	"github.com/jonwilkey/ptt/server/internal/roster"
 	"github.com/jonwilkey/ptt/server/internal/signed"
 	"github.com/jonwilkey/ptt/server/internal/wire"
 )
@@ -282,21 +281,21 @@ func checkSenderKeys(t *testing.T, sec SenderKeySection) {
 	t.Helper()
 	for _, v := range sec.HPKE {
 		t.Run("sender-hpke/"+v.Name, func(t *testing.T) {
-			if !bytes.Equal(mustB64(t, v.Info), senderInfo(v.PageID, v.SessionID, v.DeviceID)) {
+			if !bytes.Equal(mustB64(v.Info), senderInfo(v.PageID, v.SessionID, v.DeviceID)) {
 				t.Fatal("info is not the sender info")
 			}
-			priv, err := ecdh.X25519().NewPrivateKey(mustB64(t, v.Private))
+			priv, err := ecdh.X25519().NewPrivateKey(mustB64(v.Private))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(priv.PublicKey().Bytes(), mustB64(t, v.Public)) {
+			if !bytes.Equal(priv.PublicKey().Bytes(), mustB64(v.Public)) {
 				t.Fatal("private key does not match public key")
 			}
-			sk, err := hpkeOpen(priv, mustB64(t, v.Info), mustB64(t, v.Wrapped))
-			if err != nil || !bytes.Equal(sk, mustB64(t, v.SessionKey)) {
+			sk, err := hpkeOpen(priv, mustB64(v.Info), mustB64(v.Wrapped))
+			if err != nil || !bytes.Equal(sk, mustB64(v.SessionKey)) {
 				t.Fatalf("open: %v", err)
 			}
-			if _, err := hpkeOpen(priv, hpkeInfo(v.PageID, v.SessionID, v.DeviceID), mustB64(t, v.Wrapped)); err == nil {
+			if _, err := hpkeOpen(priv, hpkeInfo(v.PageID, v.SessionID, v.DeviceID), mustB64(v.Wrapped)); err == nil {
 				t.Fatal("a sender wrap opened under the receiver info")
 			}
 		})
@@ -311,13 +310,13 @@ func checkSenderKeys(t *testing.T, sec SenderKeySection) {
 			if err != nil {
 				t.Fatalf("sender key wire: %v", err)
 			}
-			priv, err := ecdh.X25519().NewPrivateKey(mustB64(t, v.Private))
+			priv, err := ecdh.X25519().NewPrivateKey(mustB64(v.Private))
 			if err != nil {
 				t.Fatal(err)
 			}
-			sk, reason := recoverSessionKey(v.DeviceID, ed25519.PublicKey(mustB64(t, v.Ed25519)), priv, v.PushPageID, env, key)
+			sk, reason := recoverSessionKey(v.DeviceID, ed25519.PublicKey(mustB64(v.Ed25519)), priv, v.PushPageID, env, key)
 			if v.Expect == "ok" {
-				if reason != "" || !bytes.Equal(sk, mustB64(t, v.SessionKey)) {
+				if reason != "" || !bytes.Equal(sk, mustB64(v.SessionKey)) {
 					t.Fatalf("rejected: %s", reason)
 				}
 			} else if reason != v.Reason {
@@ -325,30 +324,7 @@ func checkSenderKeys(t *testing.T, sec SenderKeySection) {
 			}
 		})
 	}
-	for _, v := range sec.Receive {
-		t.Run("sender-receive/"+v.Name, func(t *testing.T) {
-			r, err := roster.Parse(mustB64(t, v.RosterPayload))
-			if err != nil {
-				t.Fatalf("roster: %v", err)
-			}
-			obj, err := decodeWire(t, v.Wire)
-			if err != nil {
-				t.Fatalf("wire: %v", err)
-			}
-			priv, err := ecdh.X25519().NewPrivateKey(mustB64(t, v.Private))
-			if err != nil {
-				t.Fatal(err)
-			}
-			sk, reason := receive(r, v.DeviceID, priv, obj, push{v.PushPageID, v.PushLevel, v.PushFromUser})
-			if v.Expect == "ok" {
-				if reason != "" || !bytes.Equal(sk, mustB64(t, v.SessionKey)) {
-					t.Fatalf("rejected: %s", reason)
-				}
-			} else if reason != v.Reason {
-				t.Fatalf("reason %q, want %q", reason, v.Reason)
-			}
-		})
-	}
+	checkReceive(t, "sender-receive/", sec.Receive)
 }
 
 // TestSenderKeyMessageFits checks the size claim of section 13.7: a sender_key message is within

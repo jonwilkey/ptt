@@ -174,7 +174,7 @@ func makePage(t *testing.T, h http.Handler, now time.Time, alex, sam person) (id
 	return id, session
 }
 
-// TestLiveTalkOverRealHTTP runs the whole milestone-4 control flow of task 14b against a real
+// TestLiveTalkOverRealHTTP runs the whole talk control flow against a real
 // HTTP server: two WebSocket clients, a temp SQLite database and the fake FCM.
 func TestLiveTalkOverRealHTTP(t *testing.T) {
 	start := time.Date(2026, 10, 24, 15, 0, 0, 0, time.UTC)
@@ -366,7 +366,7 @@ func liveFrame(tx string, seq uint32, body []byte) []byte {
 	return append(b, body...)
 }
 
-// TestLiveTalkRelaysOpaqueFramesBothWays is the milestone-4 integration test: two real
+// TestLiveTalkRelaysOpaqueFramesBothWays is the talk integration test: two real
 // clients over a real HTTP server join, the sender talks (opaque frames arrive identically and
 // in order), releases, the answerer talks back, and the session ends.
 func TestLiveTalkRelaysOpaqueFramesBothWays(t *testing.T) {

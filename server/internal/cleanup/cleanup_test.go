@@ -5,34 +5,16 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jonwilkey/ptt/server/internal/clock"
-	"github.com/jonwilkey/ptt/server/internal/db"
+	"github.com/jonwilkey/ptt/server/internal/db/dbtest"
 )
 
 var now = time.Date(2026, 10, 24, 15, 0, 0, 0, time.UTC)
-
-func newDB(t *testing.T) *sql.DB {
-	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "pttd.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	m, err := db.NewMigrator(d, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Up(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return d
-}
 
 func exec(t *testing.T, d *sql.DB, q string, args ...any) {
 	t.Helper()
@@ -78,7 +60,7 @@ func seed(t *testing.T, d *sql.DB) {
 }
 
 func TestOnce(t *testing.T) {
-	d := newDB(t)
+	d := dbtest.New(t)
 	seed(t, d)
 	got, err := Once(t.Context(), d, now)
 	if err != nil {
@@ -120,7 +102,7 @@ func (s *syncBuf) String() string {
 }
 
 func TestRunSweepsAtStartAndDaily(t *testing.T) {
-	d := newDB(t)
+	d := dbtest.New(t)
 	seed(t, d)
 	clk := clock.NewFake(now)
 	logs := &syncBuf{}

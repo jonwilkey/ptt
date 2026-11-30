@@ -4,28 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jonwilkey/ptt/server/internal/db"
+	"github.com/jonwilkey/ptt/server/internal/db/dbtest"
 )
 
 func rosterDB(t *testing.T) *sql.DB {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "pttd.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	m, err := db.NewMigrator(d, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Up(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	d := dbtest.New(t)
 	for _, q := range []string{
 		`INSERT INTO users (id, display_name, is_admin, created_at) VALUES ('u1', 'Alex', 1, 1)`,
 		`INSERT INTO devices (id, user_id, name, token_hash, created_at, fcm_token) VALUES ('d-live', 'u1', 'A', randomblob(32), 1, 'tok-live')`,

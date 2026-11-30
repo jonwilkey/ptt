@@ -8,8 +8,8 @@ import (
 
 // NewServer wraps h in an http.Server with timeouts suited to a small JSON API.
 //
-// The milestone-4 WebSocket route will need longer-lived connections; it should clear these
-// deadlines per connection with http.ResponseController rather than loosening them here.
+// The WebSocket route needs longer-lived connections; it clears these deadlines per connection
+// with http.ResponseController (see ws.go) rather than loosening them here.
 func NewServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr:              addr,
