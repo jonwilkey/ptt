@@ -1,5 +1,6 @@
 package com.example.ptt.crypto
 
+import com.example.ptt.crypto.VectorFile.b64
 import java.util.UUID
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -13,8 +14,6 @@ import org.junit.Test
 class AudioFrameCryptoTest {
     private fun section(name: String): List<JsonValue.Obj> =
         VectorFile.root.obj("audio_frames").array(name).map { it.asObject(name) }
-
-    private fun b64(v: JsonValue.Obj, key: String) = VectorFile.b64(v, key)
 
     private fun receiver(v: JsonValue.Obj, talker: String) =
         FrameReceiver(b64(v, "session_key"), v.string("session_id"), talker)

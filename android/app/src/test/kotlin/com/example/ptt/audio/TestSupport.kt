@@ -13,8 +13,17 @@ fun await(what: String, condition: () -> Boolean) {
     }
 }
 
-/** A microphone that never runs dry. [pace] sleeps in [read] so loops that wait for a trigger do not spin. */
-open class FakeSource(private val clock: AtomicLong? = null, private val paceMs: Long = 1) : PcmSource {
+/** A millisecond clock a test moves by hand; pass `clock::get` where production takes a `() -> Long`. */
+class FakeClock(startMs: Long = 0L) {
+    private val ms = AtomicLong(startMs)
+
+    fun get(): Long = ms.get()
+
+    fun advance(deltaMs: Long): Long = ms.addAndGet(deltaMs)
+}
+
+/** A microphone that never runs dry. [paceMs] sleeps in [read] so loops that wait for a trigger do not spin. */
+open class FakeSource(private val clock: FakeClock? = null, private val paceMs: Long = 1) : PcmSource {
     @Volatile var started = false
 
     @Volatile var closed = false
@@ -29,7 +38,7 @@ open class FakeSource(private val clock: AtomicLong? = null, private val paceMs:
     override fun read(buffer: ShortArray): Int {
         check(started) { "read before start" }
         if (reads.incrementAndGet() > failAfter) return -1
-        clock?.addAndGet(AudioSpec.FRAME_MS.toLong())
+        clock?.advance(AudioSpec.FRAME_MS.toLong())
         if (paceMs > 0) Thread.sleep(paceMs)
         return buffer.size
     }

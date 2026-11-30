@@ -2,7 +2,7 @@ package com.example.ptt.talk
 
 /**
  * The sounds and buzz the talk screen makes for what the session does. Always best-effort, and never takes audio
- * focus (14h).
+ * focus.
  */
 interface TalkCues {
     fun play(cue: Cue)

@@ -3,7 +3,7 @@ package com.example.ptt.net
 import java.io.OutputStream
 
 /**
- * Typed client for the milestone-2 endpoints of docs/protocol.md section 6. Every call returns an
+ * Typed client for the REST endpoints of docs/protocol.md section 6. Every call returns an
  * [ApiResult]; none throws for a network, HTTP or decoding problem.
  *
  * All calls except [enroll] use the stored server URL and fail fast with [ApiResult.NotEnrolled]

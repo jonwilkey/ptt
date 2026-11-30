@@ -3,7 +3,6 @@ package com.example.ptt.audio
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,7 +10,7 @@ import org.junit.Test
 
 class RecorderTest {
     private val sent = SentLog()
-    private val clock = AtomicLong()
+    private val clock = FakeClock()
     private val sources = CopyOnWriteArrayList<FakeSource>()
     private val encoders = CopyOnWriteArrayList<FakeEncoder>()
     private val stops = CopyOnWriteArrayList<StopReason>()

@@ -962,7 +962,7 @@ class TalkSessionControllerTest {
         val pingsAtJoin = ws.types().count { it == "ping" }
         advanceTimeBy(2_000)
         runCurrent()
-        assertEquals("pings every 2 s once joined on protocol 2", pingsAtJoin + 1, ws.types().count { it == "ping" })
+        assertEquals("pings every 2 s once joined", pingsAtJoin + 1, ws.types().count { it == "ping" })
 
         val t = PeerTalker()
         ws.clip(t.id, 1)
