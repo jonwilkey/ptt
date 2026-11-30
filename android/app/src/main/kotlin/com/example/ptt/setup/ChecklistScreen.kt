@@ -17,6 +17,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -29,8 +30,13 @@ import com.example.ptt.talk.TestAlertViewModel
 
 private const val GREEN_ARGB = 0xFF1B7F3BL
 private const val RED_ARGB = 0xFFB3261EL
+private const val GREEN_DARK_ARGB = 0xFF6FCF8BL
+private const val RED_DARK_ARGB = 0xFFFFB4AAL
+private const val DARK_LUMINANCE = 0.5f
 private val Green = Color(GREEN_ARGB)
 private val Red = Color(RED_ARGB)
+private val GreenDark = Color(GREEN_DARK_ARGB)
+private val RedDark = Color(RED_DARK_ARGB)
 
 @Composable
 fun ChecklistScreen(viewModel: SetupViewModel, onBack: () -> Unit) {
@@ -57,9 +63,10 @@ private fun ChecklistRowView(row: ChecklistRow, onOpen: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(row.item.title), style = MaterialTheme.typography.titleMedium)
         // The status is always spelled out: colour is never the only signal.
+        val dark = MaterialTheme.colorScheme.surface.luminance() < DARK_LUMINANCE
         val (label, color) = when (row.status) {
-            RowStatus.PASS -> R.string.status_ok to Green
-            RowStatus.FAIL -> R.string.status_fail to Red
+            RowStatus.PASS -> R.string.status_ok to if (dark) GreenDark else Green
+            RowStatus.FAIL -> R.string.status_fail to if (dark) RedDark else Red
             RowStatus.UNKNOWN -> R.string.status_unknown to MaterialTheme.colorScheme.onSurfaceVariant
             RowStatus.INFO -> R.string.status_info to MaterialTheme.colorScheme.onSurfaceVariant
         }

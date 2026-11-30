@@ -48,14 +48,12 @@ private const val POLL_INTERVAL_MS = 5_000L
 @Composable
 fun SetupApp(viewModel: SetupViewModel, onSecureScreen: (Boolean) -> Unit = {}) {
     val route by viewModel.route.collectAsState()
-    MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            when (val r = route) {
-                null -> Centered { Text(stringResource(R.string.loading)) }
-                is Route.Enroll -> EnrollmentScreen(viewModel, r.explain)
-                Route.Waiting -> WaitingScreen(viewModel)
-                Route.Home -> HomeOrUpdateRequired(viewModel, onSecureScreen)
-            }
+    Surface(modifier = Modifier.fillMaxSize()) {
+        when (val r = route) {
+            null -> Centered { Text(stringResource(R.string.loading)) }
+            is Route.Enroll -> EnrollmentScreen(viewModel, r.explain)
+            Route.Waiting -> WaitingScreen(viewModel)
+            Route.Home -> HomeOrUpdateRequired(viewModel, onSecureScreen)
         }
     }
 }

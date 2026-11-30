@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -12,6 +13,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import com.example.ptt.setup.Route
 import com.example.ptt.setup.SetupApp
 import com.example.ptt.setup.SetupViewModel
+import com.example.ptt.ui.theme.PttTheme
 import com.example.ptt.update.InstallPrompt
 import com.example.ptt.update.UpdateChecker
 import dagger.hilt.android.AndroidEntryPoint
@@ -57,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             val viewModel: SetupViewModel = hiltViewModel()
@@ -75,10 +78,12 @@ class MainActivity : ComponentActivity() {
                 appScope.launch { updates.checkOnAppStart() }
                 onStopOrDispose { }
             }
-            SetupApp(viewModel, onSecureScreen = {
-                screenSecure = it
-                applySecureFlag()
-            })
+            PttTheme {
+                SetupApp(viewModel, onSecureScreen = {
+                    screenSecure = it
+                    applySecureFlag()
+                })
+            }
         }
     }
 }

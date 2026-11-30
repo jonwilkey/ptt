@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,6 +57,7 @@ import com.example.ptt.crypto.EnrollmentRejection
 import com.example.ptt.crypto.RosterDevice
 
 private const val QR_SIZE_DP = 288
+private const val QR_QUIET_DP = 8
 
 /** Cells overlap by half a pixel so anti-aliasing leaves no light seams between dark modules. */
 private const val CELL_OVERLAP_PX = 0.5f
@@ -217,7 +219,9 @@ private fun AddDeviceForm(people: List<RosterDevice>, onStart: (AddTarget) -> Un
 private fun QrImage(text: String) {
     val matrix = remember(text) { QrCode.matrix(text) }
     val description = stringResource(R.string.add_device_qr_description)
-    Canvas(Modifier.size(QR_SIZE_DP.dp).semantics { contentDescription = description }) {
+    // The white backing keeps a quiet zone around the code in dark mode too.
+    val modifier = Modifier.background(Color.White).padding(QR_QUIET_DP.dp).size(QR_SIZE_DP.dp)
+    Canvas(modifier.semantics { contentDescription = description }) {
         drawRect(Color.White, size = size)
         val cell = size.width / matrix.width
         for (y in 0 until matrix.height) {
