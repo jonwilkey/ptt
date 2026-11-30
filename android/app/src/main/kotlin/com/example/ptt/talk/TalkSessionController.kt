@@ -97,10 +97,7 @@ private enum class OwnLoss {
     NONE,
 
     /** A press that had not been granted ended (its pre-warm must stop). */
-    PREWARM,
-
-    /** A granted protocol-1 transmission was lost. */
-    TRANSMISSION
+    PREWARM
 }
 
 /** A line about this phone's own transmission, for the talk screen (docs/protocol.md section 13.6). */
@@ -136,15 +133,13 @@ data class TalkSessionState(
      * kept here so that recreating the screen cannot lose it. Never true for the receiver.
      */
     val firstTalkerLocked: Boolean = false,
-    /** The socket's `hello` reply was protocol 2 (section 13.1): talk works while the peer is away (section 13.7). */
-    val protocol2: Boolean = false,
-    /** This phone is capturing into its own transmission (it may outlive the floor and the socket on protocol 2). */
+    /** This phone is capturing into its own transmission (it may outlive the floor and the socket). */
     val capturing: Boolean = false,
     /** An own transmission is still being captured or sent: nothing plays meanwhile (section 13.8). */
     val sending: Boolean = false,
     val ownNotice: OwnNotice = OwnNotice.NONE,
     /**
-     * Clip mode (section 13.9, protocol 2 only): the next press records at once and sends on release, and an incoming
+     * Clip mode (section 13.9): the next press records at once and sends on release, and an incoming
      * live transmission is held and played whole.
      */
     val clipMode: Boolean = false
@@ -347,9 +342,8 @@ class TalkSessionController(
     /**
      * Seals one 20 ms Opus packet into the own transmission's buffer and sends it as a binary frame as soon as the
      * pacing allows (section 13.6), never before the grant. False (and nothing kept) when this phone is not capturing
-     * its own transmission (a granted one, or a clip-mode one from its press); on protocol 1 also when the frame could
-     * not go out. A sealer that refuses, or the 3000th frame, stops the capture ([TalkEvent.StopCapture]); the caller
-     * never reseals or builds its own sealer.
+     * its own transmission (a granted one, or a clip-mode one from its press). A sealer that refuses, or the 3000th
+     * frame, stops the capture ([TalkEvent.StopCapture]); the caller never reseals or builds its own sealer.
      */
     fun sendOpus(packet: ByteArray): Boolean = run?.sendOpus(packet) ?: false
 
@@ -384,10 +378,6 @@ class TalkSessionController(
 
         @Volatile
         private var joined = false
-
-        /** The current socket's `hello` reply was protocol 2 or higher (section 13.1). */
-        @Volatile
-        private var protocol2 = false
 
         @Volatile
         private var pressed = false
@@ -605,9 +595,7 @@ class TalkSessionController(
             for (event in s.events) {
                 when (event) {
                     is SocketEvent.Ready -> {
-                        protocol2 = event.protocol >= PROTOCOL_CLIP
-                        mutableState.update { it.copy(protocol2 = protocol2, clipMode = protocol2 && clipMode.on) }
-                        if (!protocol2) synchronized(audioLock) { own?.let(::giveUp) }
+                        mutableState.update { it.copy(clipMode = clipMode.on) }
                         readySince = nowMs()
                         sendJoin(s)
                     }
@@ -628,9 +616,9 @@ class TalkSessionController(
         }
 
         private fun rtt(sample: RttSample) {
-            if (protocol2 && joined) clipMode.onSample(sample)
+            if (joined) clipMode.onSample(sample)
             mutableState.update {
-                it.copy(rttMillis = sample.millis, rttTimedOut = sample.timedOut, clipMode = protocol2 && clipMode.on)
+                it.copy(rttMillis = sample.millis, rttTimedOut = sample.timedOut, clipMode = clipMode.on)
             }
         }
 
@@ -643,9 +631,9 @@ class TalkSessionController(
             if (joined) withRule { rule, _ -> rule.onRejoinSettled() }
         }
 
-        /** After every successful join of its own page, on a protocol-2 socket (section 13.7); no reply. */
+        /** After every successful join of its own page (section 13.7); no reply. */
         private fun sendSenderKey(s: TalkSocket) {
-            if (role != PageRole.SENDER || !protocol2) return
+            if (role != PageRole.SENDER) return
             sessionKeys.senderKey(pageId)?.let { s.send(ClientMessage.SenderKey(it)) }
         }
 
@@ -685,8 +673,8 @@ class TalkSessionController(
         }
 
         /**
-         * The socket closed: before anything else the audio state is told (never recreated on reconnect). A protocol-2
-         * own transmission waits for the `resume` (section 13.6), still capturing if it was; a protocol-1 one is lost.
+         * The socket closed: before anything else the audio state is told (never recreated on reconnect). An own
+         * transmission waits for the `resume` (section 13.6), still capturing if it was.
          */
         private fun socketLost() {
             val loss = synchronized(audioLock) {
@@ -705,14 +693,12 @@ class TalkSessionController(
             // The peer's transmission is suspended: the rejoin snapshot either resumes it or shows it is over.
             withRule { rule, _ -> rule.onOwnSocketLost() }
             if (loss != OwnLoss.NONE) mutableEvents.tryEmit(TalkEvent.StopCapture)
-            // A protocol-1 transmission is lost with the socket: a new request needs a new id.
-            if (loss == OwnLoss.TRANSMISSION) mutableEvents.tryEmit(TalkEvent.FloorReleased(yours = true))
         }
 
         /** What the socket's loss did to the own transmission. Under [audioLock]. */
         private fun ownSocketLost(): OwnLoss {
             val t = own
-            if (t != null && t.protocol2) {
+            if (t != null) {
                 // A clip-mode request may have been granted unseen: `resume` tells (section 13.6).
                 val keep = t.granted || t.clip
                 audio?.onSocketClosed(keepOwn = keep)
@@ -720,16 +706,11 @@ class TalkSessionController(
                 if (keep) return OwnLoss.NONE
             } else {
                 audio?.onSocketClosed()
-                t?.let(::freeOwn)
             }
             val wasPressed = pressed
             pressed = false
             pendingPress = false
-            return when {
-                t?.granted == true -> OwnLoss.TRANSMISSION
-                wasPressed -> OwnLoss.PREWARM
-                else -> OwnLoss.NONE
-            }
+            return if (wasPressed) OwnLoss.PREWARM else OwnLoss.NONE
         }
 
         // --- server messages, in socket order ---
@@ -745,9 +726,9 @@ class TalkSessionController(
                 is ServerMessage.FloorReleased -> released(s, m)
                 is ServerMessage.SessionEnd -> endSession(m.reason)
                 is ServerMessage.Error -> error(s, m.code)
-                is ServerMessage.Clip -> if (protocol2) clip(s, m)
-                is ServerMessage.ListenerGap -> if (protocol2) listenerGap(m.transmissionId)
-                is ServerMessage.ResumeFrom -> if (protocol2) resumeFrom(s, m.lastSeq)
+                is ServerMessage.Clip -> clip(s, m)
+                is ServerMessage.ListenerGap -> listenerGap(m.transmissionId)
+                is ServerMessage.ResumeFrom -> resumeFrom(s, m.lastSeq)
                 is ServerMessage.Pong -> pong()
                 is ServerMessage.Hello -> Unit
             }
@@ -761,10 +742,10 @@ class TalkSessionController(
                 joinRetry?.cancel()
                 // A reconnect: an earlier socket of this session closed. A close after `session_end`, or 4409, ends
                 // the Run, so it is never followed by a join here.
-                if (joinedOnce && protocol2) clipMode.onReconnect(nowMs())
+                if (joinedOnce) clipMode.onReconnect(nowMs())
                 joinedOnce = true
                 mutableState.update {
-                    it.copy(connection = TalkConnection.LIVE, clipMode = protocol2 && clipMode.on)
+                    it.copy(connection = TalkConnection.LIVE, clipMode = clipMode.on)
                 }
                 sendSenderKey(s)
                 synchronized(audioLock) { afterJoin(s) }
@@ -880,7 +861,7 @@ class TalkSessionController(
                 }
                 audio?.onFloorReleased(m.transmissionId)?.let { sendHeard(s, m.transmissionId, it) }
                 if (t != null) {
-                    // Closed (protocol 2), or the floor of a protocol-1 transmission: either way it is over.
+                    // Closed: the transmission is over.
                     mine = t.granted && t.capturing
                     freeOwn(t)
                 }
@@ -902,7 +883,7 @@ class TalkSessionController(
             mutableEvents.tryEmit(TalkEvent.FloorReleased(yours = false))
         }
 
-        /** `silence` or `max_length` for the own protocol-2 transmission: the floor is gone, the sending goes on. */
+        /** `silence` or `max_length` for the own transmission: the floor is gone, the sending goes on. */
         private fun floorLost(t: TalkerTransmission) {
             audio?.onFloorReleased(t.id, ownStaysOpen = true)
             t.onFloorLost()
@@ -940,9 +921,9 @@ class TalkSessionController(
             if (endedFloor) mutableEvents.tryEmit(TalkEvent.FloorReleased(yours = false))
         }
 
-        /** `heard` exists only on a joined protocol-2 socket (section 13.5). */
+        /** `heard` exists only on a joined socket (section 13.5). */
         private fun sendHeard(s: TalkSocket, transmissionId: String, lastSeq: Int) {
-            if (protocol2 && joined) s.send(ClientMessage.Heard(transmissionId, lastSeq))
+            if (joined) s.send(ClientMessage.Heard(transmissionId, lastSeq))
         }
 
         private suspend fun error(s: TalkSocket, code: WsErrorCode) {
@@ -1042,13 +1023,12 @@ class TalkSessionController(
             } catch (_: ProtocolException) {
                 return false
             }
-            // The `clip` key is not allowed on protocol 1.
-            if (!s.send(ClientMessage.FloorRequest(id, clip = if (protocol2) clip else null))) {
+            if (!s.send(ClientMessage.FloorRequest(id, clip = clip))) {
                 a.onRequestFailed(id)
                 a.onOwnClosed(id)
                 return false
             }
-            own = TalkerTransmission(id, protocol2, clipSealer)
+            own = TalkerTransmission(id, clipSealer)
             mutableState.update { if (it.floor == TalkFloor.BUSY) it.copy(floor = TalkFloor.IDLE) else it }
             publishOwn()
             if (clip) mutableEvents.tryEmit(TalkEvent.RecordingClip)
@@ -1072,24 +1052,18 @@ class TalkSessionController(
 
         /**
          * Capture of [t] ends (the button went up, or seq 2999 was sealed): the rest is sent, then `floor_release`
-         * (section 13.6). A protocol-1 transmission sends its release at once and is over (milestone 4).
+         * (section 13.6).
          */
         private fun finishCapture(t: TalkerTransmission) {
             t.stopCapture()
             if (floorId == t.id) floorId = null
             mutableState.update { if (it.floor == TalkFloor.YOU) it.copy(floor = TalkFloor.IDLE) else it }
-            if (t.protocol2) {
-                sendBacklog()
-            } else {
-                socket?.send(ClientMessage.FloorRelease(t.id))
-                freeOwn(t)
-            }
+            sendBacklog()
         }
 
         @Suppress("ReturnCount")
         fun sendOpus(packet: ByteArray): Boolean = synchronized(audioLock) {
             val t = own ?: return false
-            val before = t.next
             val sealed = try {
                 t.seal(packet)
             } catch (_: ProtocolException) {
@@ -1105,8 +1079,8 @@ class TalkSessionController(
                 mutableEvents.tryEmit(TalkEvent.StopCapture)
             }
             publishOwn()
-            // Protocol 2 keeps the frame for a later send; protocol 1 reports whether it went out (milestone 4).
-            t.protocol2 || t.next > before
+            // The frame is kept for a later send, so it is taken either way.
+            return true
         }
 
         /**
@@ -1153,11 +1127,11 @@ class TalkSessionController(
             }
         }
 
-        /** After each join: a protocol-2 own transmission left by the old socket is resumed (section 13.6). */
+        /** After each join: an own transmission left by the old socket is resumed (section 13.6). */
         private fun afterJoin(s: TalkSocket) {
             val t = own
             when {
-                t != null && t.awaitingResume && protocol2 && !resumeSent ->
+                t != null && t.awaitingResume && !resumeSent ->
                     resumeSent = s.send(ClientMessage.Resume(t.id))
 
                 t == null && pendingPress -> firePendingPress()
@@ -1290,7 +1264,6 @@ class TalkSessionController(
         private const val CODE_TOO_LARGE = 4413
         private const val EVENT_BUFFER = 32
         private const val ACCEPTED_MEMORY = 16
-        private const val PROTOCOL_CLIP = 2
 
         /** A backlog frame goes to the socket only while fewer bytes than this are queued unsent (section 13.6). */
         const val BACKLOG_LIMIT_BYTES = 16 * 1024L

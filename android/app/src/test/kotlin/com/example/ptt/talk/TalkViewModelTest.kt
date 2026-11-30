@@ -691,8 +691,11 @@ class TalkViewModelTest {
         l.talk.state.value = conversation()
         runCurrent()
         assertTrue(vm.live.value.talkEnabled)
+        // The peer being away does not disable talk: the floor is granted and the speech waits as a clip.
+        l.talk.state.value = conversation(peer = false)
+        runCurrent()
+        assertTrue(vm.live.value.talkEnabled)
         for (off in listOf(
-            conversation(peer = false),
             conversation().copy(connection = TalkConnection.CONNECTING),
             conversation().copy(connection = TalkConnection.UNAVAILABLE),
             conversation().copy(stage = SessionStage.WAITING),
@@ -706,19 +709,19 @@ class TalkViewModelTest {
     }
 
     @Test
-    fun onProtocolTwoTheAnswererTalksWithThePeerAway() = runTest {
+    fun theAnswererTalksWithThePeerAway() = runTest {
         val l = receiverLive()
         val vm = l.rig.vm
-        l.talk.state.value = conversation(peer = false).copy(protocol2 = true)
+        l.talk.state.value = conversation(peer = false)
         runCurrent()
         assertTrue(vm.live.value.waitingForPeer)
         assertTrue("granted with the peer away (section 13.7)", vm.live.value.talkEnabled)
     }
 
     @Test
-    fun onProtocolTwoTheFirstTalkerLockStillHoldsWithThePeerAway() = runTest {
+    fun theFirstTalkerLockStillHoldsWithThePeerAway() = runTest {
         val sender = senderLive()
-        sender.talk.state.value = conversation(peer = false).copy(protocol2 = true, firstTalkerLocked = true)
+        sender.talk.state.value = conversation(peer = false).copy(firstTalkerLocked = true)
         runCurrent()
         assertTrue(sender.rig.vm.live.value.firstTalkerLocked)
         assertFalse(sender.rig.vm.live.value.talkEnabled)
@@ -850,11 +853,11 @@ class TalkViewModelTest {
     fun clipModeFollowsTheSession() = runTest {
         val l = receiverLive()
         val vm = l.rig.vm
-        l.talk.state.value = conversation().copy(clipMode = true, protocol2 = true)
+        l.talk.state.value = conversation().copy(clipMode = true)
         runCurrent()
         assertTrue(vm.live.value.clipMode)
         assertTrue("talk works in clip mode", vm.live.value.talkEnabled)
-        l.talk.state.value = conversation().copy(clipMode = false, protocol2 = true)
+        l.talk.state.value = conversation().copy(clipMode = false)
         runCurrent()
         assertFalse(vm.live.value.clipMode)
     }

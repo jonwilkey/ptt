@@ -170,7 +170,7 @@ class AudioSession private constructor(
 
     /**
      * `floor_released {transmission_id}`. Returns the `last_seq` of the `heard` to send for it (protocol 2,
-     * section 13.5), or null. [ownStaysOpen]: the floor of this phone's own protocol-2 transmission is gone but the
+     * section 13.5), or null. [ownStaysOpen]: the floor of this phone's own transmission is gone but the
      * transmission is not closed (section 13.6), so its sealer is kept for the frames still to be captured.
      */
     @Synchronized
@@ -217,8 +217,8 @@ class AudioSession private constructor(
     fun onRequestFailed(transmissionId: String) = floor.onRequestFailed(transmissionId)
 
     /**
-     * The socket closed: listening is suspended. Without [keepOwn] any own transmission is lost (protocol 1: a new
-     * id is needed); with it (protocol 2) a granted own transmission stays, to be resumed (section 13.6).
+     * The socket closed: listening is suspended. Without [keepOwn] any own transmission is lost (a new id is
+     * needed); with it a granted own transmission stays, to be resumed (section 13.6).
      */
     @Synchronized
     fun onSocketClosed(keepOwn: Boolean = false) {

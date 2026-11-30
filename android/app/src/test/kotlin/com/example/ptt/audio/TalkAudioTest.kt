@@ -236,13 +236,6 @@ class TalkAudioTest {
     }
 
     @Test(timeout = 60_000)
-    fun aProtocolOneSocketLossStops() {
-        startCapture()
-        link.set(connection = TalkConnection.CONNECTING, floor = TalkFloor.IDLE, capturing = false)
-        assertStopped()
-    }
-
-    @Test(timeout = 60_000)
     fun theControllerNoLongerCapturingStops() {
         startCapture()
         link.set(floor = TalkFloor.IDLE, capturing = false)
@@ -250,7 +243,7 @@ class TalkAudioTest {
     }
 
     @Test(timeout = 60_000)
-    fun onProtocolTwoCaptureOutlivesTheFloorAndASocketDrop() {
+    fun captureOutlivesTheFloorAndASocketDrop() {
         startCapture()
         link.set(floor = TalkFloor.IDLE)
         link.set(connection = TalkConnection.CONNECTING)

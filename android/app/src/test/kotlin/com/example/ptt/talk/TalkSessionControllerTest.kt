@@ -54,6 +54,7 @@ import org.robolectric.RobolectricTestRunner
 private const val PAGE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 private const val SESSION = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 private const val STRANGER = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+private const val LEGACY = 1
 private val KEY = ByteArray(32) { (it + 1).toByte() }
 private val SENDER_KEY = SignedObject(ByteArray(210) { (it + 7).toByte() }, OWN, ByteArray(64) { 5 })
 
@@ -150,7 +151,7 @@ class TalkSessionControllerTest {
         fun ws(index: Int = 0): FakeWs = transport.sockets[index]
 
         /** Opens the page, connects the first socket and completes hello; leaves `join` sent. */
-        fun connect(index: Int = 0, protocol: Int = 1): FakeWs {
+        fun connect(index: Int = 0, protocol: Int = 2): FakeWs {
             test.testScheduler.runCurrent()
             val ws = ws(index)
             ws.serverOpen()
@@ -309,29 +310,15 @@ class TalkSessionControllerTest {
     }
 
     @Test(timeout = 60_000)
-    fun aProtocolOneSocketGetsNoSenderKeyThoughHelloAdvertisesTwo() = runTest {
+    fun aHelloReplyBelowProtocolTwoClosesTheSocketAndReconnects() = runTest {
         val rig = Rig(this)
         rig.sender()
         rig.controller.open(PAGE)
-        val ws = rig.connect(protocol = 1)
-        rig.joined(ws)
-        assertEquals(listOf("hello", "join"), ws.sent())
-        assertTrue(ws.texts.first().contains("\"protocol\":2"))
-    }
-
-    @Test(timeout = 60_000)
-    fun aSocketThatReconnectsOnProtocolOneStopsSendingTheKey() = runTest {
-        val rig = Rig(this)
-        rig.sender()
-        rig.controller.open(PAGE)
-        val first = rig.connect(protocol = 2)
-        rig.joined(first)
-        first.serverClose(4503)
-        runCurrent()
+        val ws = rig.connect(protocol = LEGACY)
+        assertTrue(ws.cancelled)
+        assertEquals(listOf("hello"), ws.sent())
         advanceTimeBy(TalkSessionController.RECONNECT_CAP_MS)
-        val second = rig.connect(1, protocol = 1)
-        rig.joined(second)
-        assertFalse(second.types().contains("sender_key"))
+        assertEquals(2, transport.sockets.size)
     }
 
     @Test(timeout = 60_000)
@@ -555,27 +542,6 @@ class TalkSessionControllerTest {
         runCurrent()
         assertEquals(TalkFloor.IDLE, rig.controller.state.value.floor)
         assertTrue(second.lastOf("floor_release").contains(stale))
-    }
-
-    @Test(timeout = 60_000)
-    fun aSocketLostWhileTalkingStopsCapture() = runTest {
-        val rig = Rig(this)
-        rig.sender()
-        rig.controller.open(PAGE)
-        val ws = rig.connect()
-        rig.joined(ws)
-        assertTrue(rig.controller.pressTalk())
-        ws.grant(OWN, ws.requestId())
-        runCurrent()
-        assertEquals(TalkFloor.YOU, rig.controller.state.value.floor)
-        val events = mutableListOf<TalkEvent>()
-        backgroundScope.launch { rig.controller.events.collect { events += it } }
-        runCurrent()
-        ws.serverClose(1006)
-        runCurrent()
-        assertTrue(events.contains(TalkEvent.StopCapture))
-        assertTrue(events.contains(TalkEvent.FloorReleased(yours = true)))
-        assertFalse(rig.controller.sendOpus(ByteArray(20)))
     }
 
     @Test(timeout = 60_000)
@@ -1059,12 +1025,12 @@ class TalkSessionControllerTest {
     }
 
     /** As the answerer: a grant, a frame and its release, then a clip of a later transmission with its frame. */
-    private suspend fun TestScope.releaseThenClip(protocol: Int): Pair<FakeWs, List<String>> {
+    private suspend fun TestScope.releaseThenClip(): Pair<FakeWs, List<String>> {
         val rig = Rig(this)
         rig.receiver()
         rig.controller.open(PAGE)
         rig.accepted(OutboxKind.ANSWER)
-        val ws = rig.connect(protocol = protocol)
+        val ws = rig.connect()
         rig.joined(ws)
         val t = PeerTalker()
         ws.grant(PEER_DEVICE, t.id)
@@ -1080,18 +1046,12 @@ class TalkSessionControllerTest {
     }
 
     @Test(timeout = 60_000)
-    fun onProtocolTwoAReleaseAndACompletedClipAreHeard() = runTest {
-        val (ws, ids) = releaseThenClip(protocol = 2)
+    fun aReleaseAndACompletedClipAreHeard() = runTest {
+        val (ws, ids) = releaseThenClip()
         assertEquals(
             ids.map { """{"type":"heard","transmission_id":"$it","last_seq":0}""" },
             ws.heards()
         )
-    }
-
-    @Test(timeout = 60_000)
-    fun onProtocolOneThereIsNoHeardAndAClipIsIgnored() = runTest {
-        val (ws, _) = releaseThenClip(protocol = 1)
-        assertTrue(ws.heards().isEmpty())
     }
 
     @Test(timeout = 60_000)
@@ -1141,6 +1101,17 @@ class TalkSessionControllerTest {
         runCurrent()
     }
 
+    /** Time passes with the server answering pings, so the joined socket is never taken for dead. */
+    private fun TestScope.passWithPongs(ws: FakeWs, millis: Long) {
+        var left = millis
+        while (left > 0) {
+            val step = minOf(left, TalkSocket.CLIP_DEAD_AFTER_MS / 2)
+            advanceTimeBy(step)
+            left -= step
+            pong(ws)
+        }
+    }
+
     @Test(timeout = 60_000)
     fun aPeerAlreadyThereAtJoinLocksTheSenderForTenSecondsOfSilence() = runTest {
         val rig = Rig(this)
@@ -1177,8 +1148,7 @@ class TalkSessionControllerTest {
         val ws = rig.connect()
         rig.joined(ws)
         val id = peerTalks(ws)
-        advanceTimeBy(3 * FirstTalkerRule.WINDOW_MS)
-        runCurrent()
+        passWithPongs(ws, 3 * FirstTalkerRule.WINDOW_MS)
         assertTrue(rig.controller.locked())
         ws.peerReleased(id)
         runCurrent()
@@ -1227,8 +1197,7 @@ class TalkSessionControllerTest {
         pong(second)
         assertEquals(TalkFloor.PEER_TALKING, rig.controller.state.value.floor)
         assertTrue("the receiver is still speaking first", rig.controller.locked())
-        advanceTimeBy(2 * FirstTalkerRule.WINDOW_MS)
-        pong(second)
+        passWithPongs(second, 2 * FirstTalkerRule.WINDOW_MS)
         assertTrue(rig.controller.locked())
         second.peerReleased(id)
         runCurrent()
@@ -1655,7 +1624,6 @@ class TalkSessionControllerTest {
         val rig = Rig(this)
         val (ws, id) = talkingOnTwo(rig, frames = 2, peer = false)
         assertFalse(rig.controller.state.value.peerPresent)
-        assertTrue(rig.controller.state.value.protocol2)
         assertEquals(TalkFloor.YOU, rig.controller.state.value.floor)
         assertEquals(2, ws.binaries.size)
         ws.serverText("""{"type":"listener_gap","transmission_id":"$id"}""")
@@ -1672,45 +1640,19 @@ class TalkSessionControllerTest {
     }
 
     @Test(timeout = 60_000)
-    fun aProtocolOneServerGetsMilestoneFourTalk() = runTest {
+    fun everyFloorRequestCarriesTheClipFlag() = runTest {
         val rig = Rig(this)
         rig.receiver()
         rig.accepted(OutboxKind.ANSWER)
         rig.controller.open(PAGE)
-        val first = rig.connect(protocol = 1)
-        assertTrue(first.texts.first().contains("\"protocol\":2"))
-        rig.joined(first, state = "answered")
-        val events = collectEvents(rig)
+        val ws = rig.connect()
+        rig.joined(ws, state = "answered")
         assertTrue(rig.controller.pressTalk())
-        val id = first.requestId()
-        assertEquals("""{"type":"floor_request","transmission_id":"$id"}""", first.lastOf("floor_request"))
-        first.grant(OWN, id)
-        runCurrent()
-        assertTrue(rig.controller.sendOpus(packet(0)))
-        first.serverClose(1006)
-        runCurrent()
-        assertTrue(events.contains(TalkEvent.StopCapture))
-        assertFalse(rig.controller.state.value.capturing)
-        assertFalse(rig.controller.sendOpus(packet(1)))
-        advanceTimeBy(TalkSessionController.RECONNECT_CAP_MS)
-        val second = rig.connect(1, protocol = 1)
-        rig.joined(second, state = "answered")
-        val sent = (first.types() + second.types()).toSet()
-        for (type in listOf("resume", "heard", "sender_key")) assertFalse(type, type in sent)
-    }
-
-    @Test(timeout = 60_000)
-    fun aReconnectOnProtocolOneGivesUpTheOpenTransmission() = runTest {
-        val rig = Rig(this)
-        val (first, _) = talkingOnTwo(rig, frames = 3)
-        first.serverClose(1006)
-        runCurrent()
-        advanceTimeBy(TalkSessionController.RECONNECT_CAP_MS)
-        val second = rig.connect(1, protocol = 1)
-        rig.joined(second, state = "answered")
-        assertFalse(second.types().contains("resume"))
-        assertFalse(rig.controller.state.value.sending)
-        assertEquals(OwnNotice.NOT_SENT, rig.controller.state.value.ownNotice)
+        val id = ws.requestId()
+        assertEquals(
+            """{"type":"floor_request","transmission_id":"$id","clip":false}""",
+            ws.lastOf("floor_request")
+        )
     }
 
     @Test(timeout = 60_000)
@@ -2027,30 +1969,6 @@ class TalkSessionControllerTest {
         assertFalse("one reconnect", rig.controller.state.value.clipMode)
         quickReconnect(rig, second, 2)
         assertTrue(rig.controller.state.value.clipMode)
-    }
-
-    @Test(timeout = 60_000)
-    fun protocolOneNeverEntersClipMode() = runTest {
-        val rig = Rig(this)
-        val first = inClipMode(rig, protocol = 1)
-        val second = quickReconnect(rig, first, 1, protocol = 1)
-        quickReconnect(rig, second, 2, protocol = 1)
-        assertFalse(rig.controller.state.value.clipMode)
-        assertTrue(rig.controller.pressTalk())
-        assertFalse(rig.ws(2).lastOf("floor_request").contains("clip"))
-    }
-
-    @Test(timeout = 60_000)
-    fun aReconnectOnProtocolOneLeavesClipModeAndGivesUpAClipRecording() = runTest {
-        val rig = Rig(this)
-        val first = inClipMode(rig)
-        assertTrue(rig.controller.pressTalk())
-        assertTrue(rig.controller.sendOpus(packet(0)))
-        quickReconnect(rig, first, 1, protocol = 1)
-        val state = rig.controller.state.value
-        assertFalse(state.clipMode)
-        assertFalse(state.capturing)
-        assertEquals(OwnNotice.NOT_SENT, state.ownNotice)
     }
 
     @Test(timeout = 60_000)

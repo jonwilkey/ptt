@@ -64,8 +64,8 @@ class ClipCodecTest {
             TalkCodec.encode(ClientMessage.FloorRequest(TID, clip = false))
         )
         assertEquals(
-            """{"type":"floor_request","transmission_id":"$TID"}""",
-            TalkCodec.encode(ClientMessage.FloorRequest(TID))
+            """{"type":"floor_request","transmission_id":"$TID","clip":true}""",
+            TalkCodec.encode(ClientMessage.FloorRequest(TID, clip = true))
         )
         assertEquals("""{"type":"resume","transmission_id":"$TID"}""", TalkCodec.encode(ClientMessage.Resume(TID)))
         assertThrows(ProtocolException::class.java) { TalkCodec.encode(ClientMessage.Resume("x")) }

@@ -133,8 +133,8 @@ class DeviceTalkAuth(private val tokens: DeviceTokenStore, private val state: En
 
 /** What a [TalkSocket] reports, in socket order, on [TalkSocket.events]. */
 sealed interface SocketEvent {
-    /** `hello` was answered: the socket is authenticated. [protocol] is the version both sides now speak. */
-    data class Ready(val deviceId: String, val protocol: Int) : SocketEvent
+    /** `hello` was answered with protocol 2 or higher: the socket is authenticated. */
+    data class Ready(val deviceId: String) : SocketEvent
 
     data class Message(val message: ServerMessage) : SocketEvent
 
@@ -185,7 +185,7 @@ enum class CloseReaction {
 
 /**
  * One physical WebSocket to the server: sends `hello` first (strict codec), reports the server's messages in
- * order on [events], pings every [PING_INTERVAL_MS] for RTT and liveness (faster once [joined] on protocol 2), and
+ * order on [events], pings every [PING_INTERVAL_MS] for RTT and liveness (faster once [joined]), and
  * ends with exactly one
  * [SocketEvent.Closed]. Reconnecting is the caller's business (a new [TalkSocket] each time). Never logs.
  */
@@ -222,8 +222,6 @@ class TalkSocket(
     private var watchdog: Job? = null
     private val rtt = RttSamples()
 
-    @Volatile
-    private var protocol = 1
     private var clipTimers = false
     private val started = AtomicBoolean(false)
 
@@ -267,13 +265,12 @@ class TalkSocket(
     }
 
     /**
-     * The join was acknowledged. On a protocol-2 socket the client now pings every [CLIP_PING_INTERVAL_MS] and
-     * treats [CLIP_DEAD_AFTER_MS] without any server message as a dead socket (section 13.9); otherwise nothing
-     * changes.
+     * The join was acknowledged. The client now pings every [CLIP_PING_INTERVAL_MS] and treats
+     * [CLIP_DEAD_AFTER_MS] without any server message as a dead socket (section 13.9).
      */
     fun joined() {
         synchronized(timers) {
-            if (protocol < CLIP_PROTOCOL || finished.get() || clipTimers) return
+            if (finished.get() || clipTimers) return
             clipTimers = true
             pinger?.cancel()
             pinger = scope.launch {
@@ -352,10 +349,14 @@ class TalkSocket(
             val message = TalkCodec.decode(text) ?: return
             if (message is ServerMessage.Hello) {
                 if (ready) return
+                // A reply below the protocol this build speaks is a protocol error (section 11.1).
+                if (message.protocol < TALK_PROTOCOL) {
+                    finish(CloseReaction.RECONNECT, PROTOCOL_ERROR_CLOSE, null)
+                    return
+                }
                 ready = true
                 helloTimeout?.cancel()
-                protocol = minOf(message.protocol, MAX_TALK_PROTOCOL)
-                channel.trySend(SocketEvent.Ready(message.deviceId, protocol))
+                channel.trySend(SocketEvent.Ready(message.deviceId))
                 startPings()
                 return
             }
@@ -399,12 +400,12 @@ class TalkSocket(
         /** No message of any kind from the server for this long: the connection is dead. */
         const val DEAD_AFTER_MS = 30_000L
 
-        /** Ping interval while joined on a protocol-2 socket (section 13.9). */
+        /** Ping interval while joined (section 13.9). */
         const val CLIP_PING_INTERVAL_MS = 2_000L
 
-        /** A joined protocol-2 socket with no server message for this long is dead (section 13.9). */
+        /** A joined socket with no server message for this long is dead (section 13.9). */
         const val CLIP_DEAD_AFTER_MS = 6_000L
-        private const val CLIP_PROTOCOL = 2
+        private const val PROTOCOL_ERROR_CLOSE = 4400
         private const val NORMAL_CLOSE = 1000
         private const val CLOSE_GRACE_MS = 2_000L
     }

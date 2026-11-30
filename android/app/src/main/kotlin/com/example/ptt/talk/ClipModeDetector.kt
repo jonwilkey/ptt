@@ -4,9 +4,8 @@ import com.example.ptt.net.RttSample
 
 /**
  * Whether this phone is in clip mode (docs/protocol.md section 13.9), from the RTT samples and the reconnects of one
- * session. Pure: every input carries its time, on the clock the samples were taken with. Feed it only on protocol 2;
- * protocol 1 never uses clip mode. Not thread-safe: [TalkSessionController] feeds it only from its socket pump and
- * reads the mode elsewhere from the published state.
+ * session. Pure: every input carries its time, on the clock the samples were taken with. Not thread-safe:
+ * [TalkSessionController] feeds it only from its socket pump and reads the mode elsewhere from the published state.
  *
  * - Entering: [ENTER_SAMPLES] consecutive samples above [ENTER_ABOVE_MS] (a timed-out ping counts as above, whatever
  *   its `millis`), or a reconnect within [ENTER_RECONNECT_WINDOW_MS] of the previous one.
