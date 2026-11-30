@@ -77,8 +77,8 @@ fun deriveLive(screen: TalkState, session: TalkSessionState, eligible: Boolean, 
     val active = eligible && screen.answered
     val live = active && session.connection == TalkConnection.LIVE
     val conversation = live && session.stage == SessionStage.CONVERSATION
-    // On protocol 2 the floor is granted with the peer away (section 13.7): what is said waits for them as a clip.
-    val ready = conversation && (session.peerPresent || session.protocol2)
+    // The floor is granted with the peer away (section 13.7): what is said waits for them as a clip.
+    val ready = conversation
     return TalkLive(
         eligible = eligible,
         active = active,
@@ -87,7 +87,7 @@ fun deriveLive(screen: TalkState, session: TalkSessionState, eligible: Boolean, 
         rttMillis = session.rttMillis,
         rttTimedOut = session.rttTimedOut,
         clipMode = session.clipMode,
-        // Still capturing after the floor went (protocol 2) is still this phone talking.
+        // Still capturing after the floor went is still this phone talking.
         speaker = if (session.capturing) Speaker.YOU else Speaker.of(session.floor),
         waitingForPeer = conversation && !session.peerPresent,
         firstTalkerLocked = ready && session.firstTalkerLocked,

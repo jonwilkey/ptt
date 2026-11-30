@@ -10,13 +10,12 @@ import com.example.ptt.crypto.FrameSealer
  *
  * Pure state, no I/O: [TalkSessionController] serializes access and does the sending.
  *
- * A [protocol2] transmission survives the loss of its floor ([onFloorLost]) and of its socket ([onSocketLost]); a
- * protocol-1 one ends with either (milestone 4).
+ * A granted transmission survives the loss of its floor ([onFloorLost]) and of its socket ([onSocketLost]).
  *
  * A clip-mode transmission (section 13.9) is made with the [clipSealer] of its request: it captures and seals from the
  * press, and nothing of it is handed to the socket before the grant (section 12.4 rule 2).
  */
-class TalkerTransmission(val id: String, val protocol2: Boolean, clipSealer: FrameSealer? = null) {
+class TalkerTransmission(val id: String, clipSealer: FrameSealer? = null) {
     private var sealer: FrameSealer? = clipSealer
 
     /** Captured from the press, sent from the grant (section 13.9); a live one captures from the grant. */
@@ -26,8 +25,8 @@ class TalkerTransmission(val id: String, val protocol2: Boolean, clipSealer: Fra
     var granted = false
         private set
 
-    /** It outlives the loss of its floor and of its socket (a granted protocol-2 transmission, section 13.6). */
-    val resumable: Boolean get() = protocol2 && granted
+    /** It outlives the loss of its floor and of its socket (a granted transmission, section 13.6). */
+    val resumable: Boolean get() = granted
 
     /** Frames are being captured into the buffer (the button is held, the cap not reached). */
     var capturing = clip

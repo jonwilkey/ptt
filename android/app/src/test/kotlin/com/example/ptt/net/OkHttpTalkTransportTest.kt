@@ -64,7 +64,7 @@ class OkHttpTalkTransportTest {
         val s = socket()
         s.open()
         val ready = withTimeout(30_000) { s.events.receive() }
-        assertEquals(SocketEvent.Ready(OWN, 1), ready)
+        assertEquals(SocketEvent.Ready(OWN), ready)
         val request = server.takeRequest()
         assertEquals("/v1/ws", request.url.encodedPath)
         assertNull(request.headers["Authorization"])

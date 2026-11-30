@@ -17,9 +17,6 @@ import kotlinx.serialization.json.put
 /** The `hello.protocol` this build advertises (docs/protocol.md section 11.1). */
 const val TALK_PROTOCOL = 2
 
-/** The highest protocol this build's code can speak; a server answering `hello` with up to this value is believed. */
-const val MAX_TALK_PROTOCOL = TALK_PROTOCOL
-
 /** Messages the phone sends over the WebSocket (docs/protocol.md section 11.2). The server is strict about them. */
 sealed interface ClientMessage {
     class Hello(val protocol: Int, val token: String, val appVersion: String) : ClientMessage {
@@ -29,8 +26,8 @@ sealed interface ClientMessage {
 
     data class Join(val sessionId: String) : ClientMessage
 
-    /** [clip] is required on a protocol-2 socket and not allowed on a protocol-1 one (null there, section 13.2). */
-    data class FloorRequest(val transmissionId: String, val clip: Boolean? = null) : ClientMessage
+    /** [clip] is always sent (section 13.2). */
+    data class FloorRequest(val transmissionId: String, val clip: Boolean) : ClientMessage
 
     data class FloorRelease(val transmissionId: String) : ClientMessage
 
@@ -48,7 +45,7 @@ sealed interface ClientMessage {
     data class Ping(val t: Long) : ClientMessage
 }
 
-/** `page_state.state` values of protocol 1; anything else is [UNKNOWN] and means "no change". */
+/** `page_state.state` values; anything else is [UNKNOWN] and means "no change". */
 enum class WsPageState(val wire: String) {
     RINGING("ringing"),
     DELIVERED("delivered"),
@@ -171,7 +168,7 @@ object TalkCodec {
                     Validation.requireUuid(message.transmissionId, "transmission id")
                     put("type", "floor_request")
                     put("transmission_id", message.transmissionId)
-                    message.clip?.let { put("clip", it) }
+                    put("clip", message.clip)
                 }
 
                 is ClientMessage.FloorRelease -> {

@@ -21,8 +21,8 @@ class TalkCodecTest {
         )
         assertEquals("""{"type":"join","session_id":"$ID"}""", TalkCodec.encode(ClientMessage.Join(ID)))
         assertEquals(
-            """{"type":"floor_request","transmission_id":"$ID"}""",
-            TalkCodec.encode(ClientMessage.FloorRequest(ID))
+            """{"type":"floor_request","transmission_id":"$ID","clip":false}""",
+            TalkCodec.encode(ClientMessage.FloorRequest(ID, clip = false))
         )
         assertEquals(
             """{"type":"floor_release","transmission_id":"$ID"}""",
@@ -60,7 +60,7 @@ class TalkCodecTest {
     fun encoderRefusesWhatTheServerWouldRefuse() {
         assertThrows(ProtocolException::class.java) { TalkCodec.encode(ClientMessage.Join("not-a-uuid")) }
         assertThrows(ProtocolException::class.java) { TalkCodec.encode(ClientMessage.Join(OWN.uppercase())) }
-        assertThrows(ProtocolException::class.java) { TalkCodec.encode(ClientMessage.FloorRequest("x")) }
+        assertThrows(ProtocolException::class.java) { TalkCodec.encode(ClientMessage.FloorRequest("x", clip = false)) }
         assertThrows(ProtocolException::class.java) { TalkCodec.encode(ClientMessage.Hello(1, "short", "1")) }
         assertThrows(ProtocolException::class.java) { TalkCodec.encode(ClientMessage.Hello(0, WS_TOKEN, "1")) }
         assertThrows(ProtocolException::class.java) { TalkCodec.encode(ClientMessage.Ping(-1)) }

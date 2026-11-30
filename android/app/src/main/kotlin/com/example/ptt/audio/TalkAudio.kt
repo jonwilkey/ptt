@@ -76,7 +76,7 @@ class ControllerLink(private val controller: TalkSessionController) : TalkLink {
  * [close]d when it stops, so nothing records without the service). It watches the session and runs the pieces:
  * - capture ([Recorder], one per press): pre-warmed by [press], started by FloorGrantedToYou in live mode and by
  *   RecordingClip in clip mode (docs/protocol.md section 13.9), stopped by [release], StopCapture,
- *   FloorReleased(yours), SessionEnded, the controller no longer capturing (on protocol 2 that outlives the floor
+ *   FloorReleased(yours), SessionEnded, the controller no longer capturing (that outlives the floor
  *   and a socket drop), `sendOpus` refusing, the 59.5 s cap (which also gives the floor back), or losing audio focus;
  * - playback ([Player]): fed by a collector that only enqueues; the floor leaving PEER_TALKING (or the connection
  *   leaving LIVE) lets the buffer play out, and the session ending flushes it. While this phone holds the floor,
@@ -203,7 +203,7 @@ class TalkAudio(
     }
 
     /**
-     * Capture that must stop: the controller no longer takes frames (on protocol 2 a transmission keeps capturing
+     * Capture that must stop: the controller no longer takes frames (a transmission keeps capturing
      * after its floor is gone or while the socket reconnects, section 13.6), or a pre-warm that the socket's loss, the
      * peer or "busy" overtook.
      */

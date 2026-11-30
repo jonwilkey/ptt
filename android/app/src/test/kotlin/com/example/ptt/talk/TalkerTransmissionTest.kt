@@ -21,7 +21,7 @@ import org.junit.Test
 private const val TID = "11111111-1111-4111-8111-111111111111"
 
 class TalkerTransmissionTest {
-    private fun granted(): TalkerTransmission = TalkerTransmission(TID, protocol2 = true).also {
+    private fun granted(): TalkerTransmission = TalkerTransmission(TID).also {
         it.onGranted(FrameSealer(TID, ByteArray(32) { 3 }))
     }
 
@@ -32,7 +32,7 @@ class TalkerTransmissionTest {
         }
     }
 
-    private fun clip(): TalkerTransmission = TalkerTransmission(TID, true, FrameSealer(TID, ByteArray(32) { 3 }))
+    private fun clip(): TalkerTransmission = TalkerTransmission(TID, FrameSealer(TID, ByteArray(32) { 3 }))
 
     @Test(timeout = 60_000)
     fun aClipModeTransmissionSealsFromThePressAndHandsNothingBeforeTheGrant() {
@@ -213,7 +213,7 @@ class TalkerTransmissionTest {
             ) { tid }
             audio.requestFloor()
             val grant = audio.onFloorGranted(talker, tid) as GrantOutcome.Transmit
-            val t = TalkerTransmission(tid, protocol2 = true)
+            val t = TalkerTransmission(tid)
             t.onGranted(grant.sealer)
             for (f in frames) t.seal(VectorFile.b64(f, "plaintext"))
             val live = t.drain()

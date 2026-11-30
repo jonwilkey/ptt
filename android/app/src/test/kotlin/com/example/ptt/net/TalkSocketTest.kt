@@ -10,6 +10,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+private const val LEGACY = 1
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class TalkSocketTest {
     private val transport = FakeTalkTransport()
@@ -30,46 +32,48 @@ class TalkSocketTest {
         assertTrue(ws.texts.single().contains("\"protocol\":2"))
         assertFalse("not before hello is answered", s.send(ClientMessage.Join(OWN)))
         ws.serverText(serverHello())
-        assertEquals(SocketEvent.Ready(OWN, 1), s.events.receive())
+        assertEquals(SocketEvent.Ready(OWN), s.events.receive())
         runCurrent()
         assertTrue(s.send(ClientMessage.Join(OWN)))
         assertEquals(listOf("hello", "ping", "join"), ws.types())
     }
 
     @Test(timeout = 60_000)
-    fun protocolIsTheLowerOfBothSides() = runTest {
+    fun aHelloReplyBelowProtocolTwoIsAProtocolErrorThatClosesTheSocket() = runTest {
         val s = socket()
         s.open()
         runCurrent()
         val ws = transport.sockets.single()
         ws.serverOpen()
-        ws.serverText(serverHello(protocol = 0 + 1))
-        assertEquals(1, (s.events.receive() as SocketEvent.Ready).protocol)
+        ws.serverText(serverHello(protocol = LEGACY))
+        val closed = s.events.receive() as SocketEvent.Closed
+        assertEquals(4400, closed.code)
+        assertFalse("never ready", s.send(ClientMessage.Join(OWN)))
     }
 
     @Test(timeout = 60_000)
-    fun helloAdvertisesTwoAndAProtocolTwoReplyIsBelieved() = runTest {
+    fun helloAdvertisesTwoAndAProtocolTwoReplyIsAccepted() = runTest {
         val s = socket()
         s.open()
         runCurrent()
         val ws = transport.sockets.single()
         ws.serverOpen()
         ws.serverText(serverHello(protocol = 2))
-        assertEquals(2, (s.events.receive() as SocketEvent.Ready).protocol)
+        assertEquals(SocketEvent.Ready(OWN), s.events.receive())
         assertEquals(2, TALK_PROTOCOL)
         assertTrue(ws.texts.first().contains("\"protocol\":2"))
         ws.serverClose(1000)
     }
 
     @Test(timeout = 60_000)
-    fun aReplyAboveWhatTheCodeSpeaksIsCapped() = runTest {
+    fun aReplyAboveWhatTheCodeSpeaksIsAccepted() = runTest {
         val s = socket()
         s.open()
         runCurrent()
         val ws = transport.sockets.single()
         ws.serverOpen()
         ws.serverText(serverHello(protocol = 3))
-        assertEquals(MAX_TALK_PROTOCOL, (s.events.receive() as SocketEvent.Ready).protocol)
+        assertEquals(SocketEvent.Ready(OWN), s.events.receive())
     }
 
     @Test(timeout = 60_000)
@@ -233,22 +237,6 @@ class TalkSocketTest {
         runCurrent()
         assertEquals(SocketEvent.Closed(CloseReaction.RECONNECT, null, null), s.nextNonRtt())
         assertTrue(ws.cancelled)
-    }
-
-    @Test(timeout = 60_000)
-    fun protocolOneKeepsTheMilestoneFourTimersWhenJoined() = runTest {
-        val s = socket()
-        val ws = ready(s, protocol = 1)
-        s.joined()
-        advanceTimeBy(TalkSocket.PING_INTERVAL_MS - 1)
-        runCurrent()
-        assertEquals(1, ws.pings())
-        advanceTimeBy(1)
-        runCurrent()
-        assertEquals(2, ws.pings())
-        advanceTimeBy(TalkSocket.CLIP_DEAD_AFTER_MS * 3)
-        runCurrent()
-        assertTrue("6 s of silence is not dead on protocol 1", s.events.tryReceive().isFailure)
     }
 
     @Test(timeout = 60_000)

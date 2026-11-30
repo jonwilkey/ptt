@@ -83,5 +83,5 @@ class FakeTalkAuth(var token: String? = WS_TOKEN) : TalkAuth {
     }
 }
 
-fun serverHello(device: String = OWN, protocol: Int = 1) =
+fun serverHello(device: String = OWN, protocol: Int = 2) =
     """{"type":"hello","protocol":$protocol,"device_id":"$device","server_time":1000}"""

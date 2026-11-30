@@ -49,7 +49,7 @@ internal fun Conversation(
 
         Speaker.NONE -> Unit
     }
-    // With talk enabled the peer being away does not stop anyone talking (protocol 2): it plays when they are back.
+    // With talk enabled the peer being away does not stop anyone talking: it plays when they are back.
     if (live.waitingForPeer) {
         Text(stringResource(if (live.talkEnabled) R.string.talk_peer_away else R.string.talk_waiting_for, who))
     }
