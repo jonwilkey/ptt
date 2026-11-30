@@ -4,6 +4,7 @@ import com.example.ptt.data.DeviceProfile
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -62,6 +63,20 @@ class DeviceRegistrationTest {
         } finally {
             unavailable.close()
         }
+    }
+
+    @Test
+    fun checkInFailsAndFlagsReenrollmentOnA401() = runBlocking {
+        f.fake.reply("PUT", put, 401, """{"error":"unauthorized"}""")
+        assertEquals(CheckInResult.Failed, f.registration.checkIn())
+        assertTrue(f.settings.needsReenrollment())
+    }
+
+    @Test
+    fun checkInRetriesOnA429() = runBlocking {
+        f.fake.reply("PUT", put, 429)
+        assertEquals(CheckInResult.Retry, f.registration.checkIn())
+        assertFalse(f.settings.needsReenrollment())
     }
 
     @Test

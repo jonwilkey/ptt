@@ -258,10 +258,6 @@ class DevicesViewModel @Inject constructor(
         }
     }
 
-    fun dismissMessage() {
-        _ui.value = _ui.value.copy(message = null)
-    }
-
     /**
      * Retries outstanding revokes with a growing pause for as long as it is running, and checks for new
      * ones every few seconds when none is outstanding. It suspends until cancelled, so the screen runs it

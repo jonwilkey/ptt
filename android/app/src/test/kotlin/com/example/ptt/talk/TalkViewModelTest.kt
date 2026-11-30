@@ -683,7 +683,7 @@ class TalkViewModelTest {
     )
 
     @Test
-    fun receiverTalkIsEnabledOnlyForALivePresentConversationOfTheShownPage() = runTest {
+    fun receiverTalkIsEnabledOnlyForALiveConversationOfTheShownPage() = runTest {
         val l = receiverLive()
         val vm = l.rig.vm
         assertTrue(vm.live.value.active)
