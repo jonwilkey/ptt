@@ -16,7 +16,8 @@ no recovery.
 Contents: [0 Prerequisites](#0-prerequisites-and-tools) - [1 sops](#1-admin-age-key-and-the-sops-file) -
 [2 Accounts](#2-accounts-and-console-steps) - [3 Bootstrap](#3-bootstrap-tofu-and-local-config) -
 [4 GitHub](#4-github) - [5 Production](#5-production-apply-ansible-and-the-first-deploy) -
-[6 Monitoring](#6-monitoring) - [7 Android](#7-android) - [8 Verify](#8-verify) - [9 Adding an admin](#9-adding-an-admin)
+[6 Monitoring](#6-monitoring) - [7 Android](#7-android) - [8 Verify](#8-verify) -
+[9 Adding an admin](#9-adding-an-admin)
 
 ## 0. Prerequisites and tools
 

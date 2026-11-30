@@ -13,17 +13,19 @@ dc() { sudo docker compose -f /opt/ptt/compose.yaml "$@"; }
 
 ## Add or replace a phone
 
-Before the first phone, `scripts/doctor.sh` exits 0 (no FAIL; every WARN or SKIP has a known reason,
+Before you start, `scripts/doctor.sh` exits 0 (no FAIL; every WARN or SKIP has a known reason,
 see [../setup.md](../setup.md) section 8). To publish an android release, see
 [operations.md](operations.md) "Android release".
 
 1. Get the signed release APK. The server serves the APK only to enrolled phones, so a new phone
    takes it from the GitHub Release. Download `ptt-<version>.apk` and its `.sha256` file to a
    computer and check it with `sha256sum -c`.
-2. On a replaced or reset phone, uninstall the old Family PTT build first (Settings, Apps, Family
-   PTT, Uninstall). A build with a different signature cannot be updated in place, and the device
-   key is lost on uninstall. Revoke the old device (`dc exec pttd /pttd admin devices`, then `dc exec
-   pttd /pttd admin revoke <device-id>`).
+2. If the phone already has Family PTT (a hand-me-down, or a phone being re-enrolled), uninstall it
+   first (Settings, Apps, Family PTT, Uninstall). Its device key is lost on uninstall. Remove the
+   device it replaces from an admin phone (Settings, Devices, Remove), which takes it off the signed
+   roster. Without an admin phone at hand, `dc exec pttd /pttd admin revoke <device-id>` (ids from
+   `admin devices`) revokes only its token. See [operations.md](operations.md) "Lost or stolen
+   phone".
 3. Get the APK on the phone (cable copy, or open the Release page in its browser) and open it. Allow
    "Install unknown apps" for the app you opened it from when asked.
 4. Open Family PTT. On "Set up this phone", enter "Phone name", tap "Scan QR code", and scan. On an
@@ -86,10 +88,9 @@ after the tests.
 
 Pass (spec): A page to an idle phone in Doze starts alerting within 5 s in at least 19 of 20 tries.
 
-Measured as: receiver plugged in via adb, screen off. Run `adb shell dumpsys battery unplug` (a charging phone leaves Doze), then
-`adb shell dumpsys deviceidle force-idle`,
-confirm with `adb shell dumpsys deviceidle get deep` (IDLE), then page it from the other phone with
-Page. Time from the tap to ringing. 20 tries per receiving model, re-forcing idle each time. Repeat
+Measured as: receiver plugged in via adb, screen off. Run `adb shell dumpsys battery unplug` (a
+charging phone leaves Doze), then `adb shell dumpsys deviceidle force-idle`, confirm with
+`adb shell dumpsys deviceidle get deep` (IDLE), then page it from the other phone with Page. Time from the tap to ringing. 20 tries per receiving model, re-forcing idle each time. Repeat
 20 tries with `adb shell am set-standby-bucket com.example.ptt restricted`.
 
 Restore each phone afterwards:
@@ -178,8 +179,10 @@ Measured as, after a talk ends and End is tapped:
 
 ### 10. Idle battery under 1% per day
 
-Both phones fully charged, app set up, otherwise idle, for 24 h. Pass: Settings, Battery, Battery
-usage shows Family PTT under 1%.
+Pass (spec): Idle battery drain from the app under 1% per day (Android battery usage screen).
+
+Measured as: both phones fully charged, app set up, otherwise idle, for 24 h. Settings, Battery,
+Battery usage shows Family PTT under 1%.
 
 ### Manual items not covered by a target
 
