@@ -145,7 +145,7 @@ class TalkSessionControllerTest {
         }
 
         fun accepted(kind: OutboxKind) {
-            outcomes.tryEmit(OutboxOutcome("row", kind, PAGE, OutboxOutcome.Result.Sent(null)))
+            outcomes.tryEmit(OutboxOutcome(kind, PAGE, OutboxOutcome.Result.Sent(null)))
         }
 
         fun ws(index: Int = 0): FakeWs = transport.sockets[index]
@@ -322,6 +322,23 @@ class TalkSessionControllerTest {
     }
 
     @Test(timeout = 60_000)
+    fun threeHelloRepliesBelowProtocolTwoMakeTalkUnavailableWithoutAFourthSocket() = runTest {
+        val rig = Rig(this)
+        rig.sender()
+        val events = mutableListOf<TalkEvent>()
+        backgroundScope.launch { rig.controller.events.collect { events += it } }
+        rig.controller.open(PAGE)
+        for (attempt in 0..2) {
+            assertTrue(rig.connect(index = attempt, protocol = LEGACY).cancelled)
+            advanceTimeBy(TalkSessionController.RECONNECT_CAP_MS)
+            runCurrent()
+        }
+        assertEquals(3, transport.sockets.size)
+        assertEquals(TalkConnection.UNAVAILABLE, rig.controller.state.value.connection)
+        assertTrue(events.contains(TalkEvent.TalkUnavailable))
+    }
+
+    @Test(timeout = 60_000)
     fun aSenderWithoutAKeyObjectSendsNothingMore() = runTest {
         val rig = Rig(this)
         rig.sender()
@@ -467,7 +484,7 @@ class TalkSessionControllerTest {
                 } else {
                     OutboxOutcome.Result.Expired
                 }
-                outcomes.tryEmit(OutboxOutcome("row", kind, PAGE, result))
+                outcomes.tryEmit(OutboxOutcome(kind, PAGE, result))
             }
             runCurrent()
             assertEquals(variant, 1, serviceStops)
@@ -1134,8 +1151,9 @@ class TalkSessionControllerTest {
         val rig = Rig(this)
         rig.sender()
         rig.controller.open(PAGE)
-        rig.joined(rig.connect(), peer = false)
-        advanceTimeBy(10 * FirstTalkerRule.WINDOW_MS)
+        val ws = rig.connect()
+        rig.joined(ws, peer = false)
+        passWithPongs(ws, 10 * FirstTalkerRule.WINDOW_MS)
         runCurrent()
         assertTrue(rig.controller.locked())
     }
@@ -1696,12 +1714,12 @@ class TalkSessionControllerTest {
         runCurrent()
     }
 
-    /** The answerer joined on [protocol] (and the peer with it), then in clip mode by slow pings on protocol 2. */
-    private suspend fun TestScope.inClipMode(rig: Rig, protocol: Int = 2): FakeWs {
+    /** The answerer joined (and the peer with it), then in clip mode by slow pings. */
+    private suspend fun TestScope.inClipMode(rig: Rig): FakeWs {
         rig.receiver()
         rig.accepted(OutboxKind.ANSWER)
         rig.controller.open(PAGE)
-        val ws = rig.connect(protocol = protocol)
+        val ws = rig.connect()
         rig.joined(ws, state = "answered")
         assertFalse(rig.controller.state.value.clipMode)
         slowPings(ws)
@@ -1709,11 +1727,11 @@ class TalkSessionControllerTest {
     }
 
     /** Drops [ws] and joins again on the next socket within the first backoff steps (a few seconds). */
-    private fun TestScope.quickReconnect(rig: Rig, ws: FakeWs, index: Int, protocol: Int = 2): FakeWs {
+    private fun TestScope.quickReconnect(rig: Rig, ws: FakeWs, index: Int): FakeWs {
         ws.serverClose(1006)
         runCurrent()
         advanceTimeBy(2 * Backoff.BASE_MS + 1)
-        val next = rig.connect(index, protocol = protocol)
+        val next = rig.connect(index)
         rig.joined(next, state = "answered")
         return next
     }

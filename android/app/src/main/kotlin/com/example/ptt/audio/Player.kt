@@ -224,8 +224,6 @@ class Player(
 
     internal fun handleBusy(on: Boolean) = handle(Msg.Busy(on), 0)
 
-    internal fun handleHoldLive(on: Boolean) = handle(Msg.HoldLive(on), 0)
-
     internal fun handleRelease() = handle(Msg.Release, 0)
 
     internal fun handleDropCurrent() = handle(Msg.DropCurrent, 0)

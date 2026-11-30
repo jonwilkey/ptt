@@ -18,7 +18,7 @@ sealed class OutboxAction(val kind: OutboxKind, val pageId: String) {
 }
 
 /** What a row ended in, published on [Outbox.outcomes] when the row is deleted. */
-data class OutboxOutcome(val rowId: String, val kind: OutboxKind, val pageId: String, val result: Result) {
+data class OutboxOutcome(val kind: OutboxKind, val pageId: String, val result: Result) {
     sealed interface Result {
         /** 2xx. [pageState] is the page state the server reported, when the call returns one. */
         data class Sent(val pageState: String?) : Result

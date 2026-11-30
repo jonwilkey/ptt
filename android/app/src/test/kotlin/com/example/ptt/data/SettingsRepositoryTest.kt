@@ -26,7 +26,6 @@ class SettingsRepositoryTest {
         assertNull(s.serverUrl())
         assertFalse(s.enrolled.first())
         assertFalse(s.needsReenrollment())
-        assertTrue(s.normalAlertVibrate.first())
         assertTrue(s.urgentAlertMaxVolume.first())
     }
 
@@ -53,9 +52,7 @@ class SettingsRepositoryTest {
     @Test
     fun alertPlaceholders() = runBlocking {
         val s = repo()
-        s.setNormalAlertVibrate(false)
         s.setUrgentAlertMaxVolume(false)
-        assertFalse(s.normalAlertVibrate.first())
         assertFalse(s.urgentAlertMaxVolume.first())
     }
 

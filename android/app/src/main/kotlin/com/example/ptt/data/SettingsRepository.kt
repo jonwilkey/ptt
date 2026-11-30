@@ -41,7 +41,6 @@ class SettingsRepository(private val store: DataStore<Preferences>) : Enrollment
     val serverUrlFlow: Flow<String?> = store.data.map { it[SERVER_URL] }
     val enrolled: Flow<Boolean> = store.data.map { it[ENROLLED] ?: false }
     val needsReenrollmentFlow: Flow<Boolean> = store.data.map { it[NEEDS_REENROLLMENT] ?: false }
-    val normalAlertVibrate: Flow<Boolean> = store.data.map { it[NORMAL_VIBRATE] ?: true }
     val urgentAlertMaxVolume: Flow<Boolean> = store.data.map { it[URGENT_MAX_VOLUME] ?: true }
 
     /**
@@ -192,10 +191,6 @@ class SettingsRepository(private val store: DataStore<Preferences>) : Enrollment
         store.edit { it[CHECKLIST_REGRESSED] = value }
     }
 
-    suspend fun setNormalAlertVibrate(value: Boolean) {
-        store.edit { it[NORMAL_VIBRATE] = value }
-    }
-
     suspend fun setUrgentAlertMaxVolume(value: Boolean) {
         store.edit { it[URGENT_MAX_VOLUME] = value }
     }
@@ -219,7 +214,6 @@ class SettingsRepository(private val store: DataStore<Preferences>) : Enrollment
         val MIN_SUPPORTED_CODE = longPreferencesKey("min_supported_code")
         val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
         val CHECKLIST_REGRESSED = booleanPreferencesKey("checklist_regressed")
-        val NORMAL_VIBRATE = booleanPreferencesKey("alert_normal_vibrate")
         val URGENT_MAX_VOLUME = booleanPreferencesKey("alert_urgent_max_volume")
     }
 }

@@ -3,9 +3,7 @@ package com.example.ptt.talk
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Which page the running [TalkService] hosts, shared by the pieces that must not duplicate its ongoing
@@ -16,9 +14,6 @@ import kotlinx.coroutines.flow.asStateFlow
 class TalkHosting {
     private val hosted = MutableStateFlow<String?>(null)
     private val refreshes = MutableSharedFlow<String>(extraBufferCapacity = 8)
-
-    /** The page the service is up for, or null. */
-    val hostedPage: StateFlow<String?> = hosted.asStateFlow()
 
     /** Emits the page id when something asks the service to re-post its notification. */
     val refresh: SharedFlow<String> = refreshes.asSharedFlow()

@@ -100,7 +100,7 @@ class OutboxTest {
         outbox.enqueue(OutboxAction.Page(page()))
         runCurrent()
         assertEquals(
-            listOf(OutboxOutcome(PAGE, OutboxKind.PAGE, PAGE, OutboxOutcome.Result.Sent("ringing"))),
+            listOf(OutboxOutcome(OutboxKind.PAGE, PAGE, OutboxOutcome.Result.Sent("ringing"))),
             events
         )
     }

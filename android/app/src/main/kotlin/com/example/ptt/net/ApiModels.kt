@@ -162,8 +162,6 @@ data class RosterResponse(val rawJson: String, val signed: SignedObjectDto) {
 /** Error codes of protocol section 1 that the client branches on. */
 object ErrorCode {
     const val UNAUTHORIZED = "unauthorized"
-    const val PAGE_ENDED = "page_ended"
-    const val ALREADY_ANSWERED = "already_answered"
 
     /** Not a server code: a 2xx whose body could not be read. */
     const val BAD_RESPONSE = "bad_response"

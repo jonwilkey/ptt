@@ -25,9 +25,6 @@ class TalkerFloor internal constructor(private val mint: () -> String = { UUID.r
     private var wanted = false
     private var active: String? = null
 
-    /** The id of the transmission this phone is sending, if any. */
-    val activeTransmission: String? get() = active
-
     /**
      * Mints a fresh random version-4 id for a new `floor_request` and makes it the outstanding request
      * (replacing any earlier one, whose late grant would then be answered with a release). The id is

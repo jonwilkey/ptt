@@ -301,19 +301,19 @@ class Outbox(
         } else {
             dao.delete(row.id)
         }
-        events.tryEmit(OutboxOutcome(row.id, row.kind, row.pageId, OutboxOutcome.Result.Expired))
+        events.tryEmit(OutboxOutcome(row.kind, row.pageId, OutboxOutcome.Result.Expired))
     }
 
     /** Deletes an unsent page and the cancels waiting for it, from this pass's snapshot [rows]. */
     private suspend fun collapse(page: OutboxEntity, rows: List<OutboxEntity>) {
         dao.delete(page.id)
         rows.filter { it.kind == OutboxKind.CANCEL && it.pageId == page.pageId }.forEach { dao.delete(it.id) }
-        events.tryEmit(OutboxOutcome(page.id, page.kind, page.pageId, OutboxOutcome.Result.CancelledLocally))
+        events.tryEmit(OutboxOutcome(page.kind, page.pageId, OutboxOutcome.Result.CancelledLocally))
     }
 
     private suspend fun finish(row: OutboxEntity, result: OutboxOutcome.Result): Step {
         dao.delete(row.id)
-        events.tryEmit(OutboxOutcome(row.id, row.kind, row.pageId, result))
+        events.tryEmit(OutboxOutcome(row.kind, row.pageId, result))
         return Step.DONE
     }
 

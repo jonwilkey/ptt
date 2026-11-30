@@ -51,7 +51,7 @@ enum class TalkPhase {
     /** The urgent full-screen intent: waiting for the Answer button. */
     INCOMING,
 
-    /** This phone answered; the placeholder with its End button. */
+    /** This phone answered; the talk screen with its End button. */
     ANSWERED,
 
     /** The page is over (cancelled, missed, or ended): shown for a moment, then the screen closes. */
@@ -301,7 +301,9 @@ class TalkViewModel @Inject constructor(
         val current = _state.value
         if (current.pageId != pageId || current.over || current.phase == TalkPhase.DONE) return
         if (answered.add(pageId)) {
-            answerJobs[pageId] = currentCoroutineContext().job
+            val job = currentCoroutineContext().job
+            answerJobs[pageId] = job
+            job.invokeOnCompletion { answerJobs.remove(pageId, job) }
             moveTo(pageId, TalkPhase.ANSWERED)
             engine.answer(pageId)
         } else {

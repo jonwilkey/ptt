@@ -126,9 +126,10 @@ jobs:
       - name: ktlint, detekt, Android Lint, unit and Robolectric tests, debug build
         run: ./gradlew --no-daemon ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug
 
-      # The release variant must compile without the debug-only code (network impairment, fake push).
+      # The release variant must compile without the debug-only code (network impairment, fake push),
+      # and its merged manifest must not declare FakePushReceiver or ImpairmentReceiver.
       - name: Release compile and release-only checks
-        run: ./gradlew --no-daemon compileReleaseKotlin testReleaseUnitTest --tests 'com.example.ptt.net.ReleaseHasNoImpairmentTest'
+        run: ./gradlew --no-daemon compileReleaseKotlin processReleaseMainManifest testReleaseUnitTest --tests 'com.example.ptt.net.ReleaseHasNoImpairmentTest'
 
       - name: Upload reports
         if: failure()
