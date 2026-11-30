@@ -2,10 +2,15 @@ package com.example.ptt.alert
 
 import androidx.test.core.app.ApplicationProvider
 import com.example.ptt.data.ActivePageRepository
+import com.example.ptt.data.AlertSettings
+import com.example.ptt.data.AlertSoundChoice
+import com.example.ptt.data.AlertVibration
+import com.example.ptt.data.NormalRepeat
 import com.example.ptt.data.OutboxKind
 import com.example.ptt.data.PageRole
 import com.example.ptt.data.PttDatabase
 import com.example.ptt.data.TestDb
+import com.example.ptt.data.UrgentGap
 import com.example.ptt.outbox.Backoff
 import com.example.ptt.outbox.FakePttApi
 import com.example.ptt.outbox.Outbox
@@ -39,6 +44,7 @@ private const val PEER = "33333333-3333-4333-8333-333333333333"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
+@Suppress("LargeClass")
 class AlertEngineTest {
     private lateinit var db: PttDatabase
     private val phone = FakeDevices()
@@ -46,6 +52,7 @@ class AlertEngineTest {
     private val service = FakeServiceControl()
     private val keys = SessionKeys()
     private var maxVolume = true
+    private var alertSettings = AlertSettings()
 
     @Before
     fun setUp() {
@@ -76,7 +83,9 @@ class AlertEngineTest {
             outbox,
             repo,
             keys,
-            maxVolumeEnabled = { maxVolume }
+            maxVolumeEnabled = { maxVolume },
+            settings = { alertSettings },
+            nowMs = { currentTime }
         )
         return Rig(engine, repo)
     }
@@ -103,8 +112,13 @@ class AlertEngineTest {
         advanceTimeBy(30_000)
         runCurrent()
         assertEquals(3, notices.count("incoming:"))
-        // A normal page uses the notification (no tone, no vibration loop, no volume change).
-        assertEquals(0, phone.log.events.size)
+        // A normal page plays the default notification sound and the short vibration once per round, on the
+        // notification usage, with no loop and no volume change.
+        assertEquals(3, phone.log.count("tone"))
+        assertEquals(3, phone.log.count("pulse"))
+        assertEquals(0, phone.log.count("vibrate"))
+        assertEquals(List(3) { AlertSoundChoice.Default to AlertSoundUsage.NOTIFICATION }, phone.tones)
+        assertEquals(List(3) { AlertVibration.SHORT.pattern.toList() }, phone.patterns)
         assertEquals(3, phone.volume)
     }
 
@@ -279,10 +293,10 @@ class AlertEngineTest {
         val rig = rig()
         rig.engine.start(normal)
         runCurrent()
-        assertEquals(0, phone.log.count("tone"))
+        assertEquals(0, phone.tones.count { it.second == AlertSoundUsage.ALARM })
         rig.engine.start(urgent)
         runCurrent()
-        assertEquals(1, phone.log.count("tone"))
+        assertEquals(1, phone.tones.count { it.second == AlertSoundUsage.ALARM })
         assertEquals(AlertEngine.URGENT_WAKE_LOCK_MS, phone.lastWakeLockTimeoutMs)
         val normalPosts = notices.count("incoming:$NORMAL")
         advanceTimeBy(2 * 60_000)
@@ -457,13 +471,142 @@ class AlertEngineTest {
     }
 
     @Test
-    fun aNormalPageLeavesVibrationToItsChannelWhenTheRingerIsNotQuiet() = runTest {
+    fun aNormalPageWithVibrationOffAndAQuietRingerDoesNothing() = runTest {
+        phone.quiet = true
+        alertSettings = AlertSettings(normalVibration = AlertVibration.OFF)
+        val rig = rig()
+        rig.engine.start(normal)
+        advanceTimeBy(5 * 60_000)
+        runCurrent()
+        assertEquals(0, phone.log.events.size)
+        assertEquals(11, notices.count("incoming:"))
+    }
+
+    @Test
+    fun aQuietNormalPageVibratesOnlyAndPlaysNoSound() = runTest {
+        phone.quiet = true
+        val rig = rig()
+        rig.engine.start(normal)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, phone.log.count("tone"))
+        assertEquals(3, phone.log.count("pulse"))
+    }
+
+    @Test
+    fun aNormalPageThatIsNotQuietPlaysItsSoundAndVibrationItself() = runTest {
         phone.quiet = false
         val rig = rig()
         rig.engine.start(normal)
         advanceTimeBy(5 * 60_000)
         runCurrent()
-        assertEquals(0, phone.log.count("pulse"))
+        assertEquals(11, phone.log.count("pulse"))
+        assertEquals(11, phone.log.count("tone"))
+    }
+
+    @Test
+    fun repeatOnceNeverRetriggersAndTheIntervalFollowsTheSetting() = runTest {
+        alertSettings = AlertSettings(normalRepeat = NormalRepeat.ONCE)
+        val rig = rig()
+        rig.engine.start(normal)
+        advanceTimeBy(10 * 60_000)
+        runCurrent()
+        assertEquals(1, notices.count("incoming:"))
+        assertEquals(1, phone.log.count("tone"))
+        rig.engine.end(NORMAL)
+
+        alertSettings = AlertSettings(normalRepeat = NormalRepeat.EVERY_15_S)
+        val other = IncomingPage("66666666-6666-4666-8666-666666666666", "normal", PEER, "Mom")
+        notices.events.clear()
+        rig.engine.start(other)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(5, notices.count("incoming:"))
+    }
+
+    @Test
+    fun aNormalSoundOffStillVibratesAndTheChosenSoundIsPlayed() = runTest {
+        val picked = AlertSoundChoice.Custom("content://media/picked")
+        alertSettings = AlertSettings(normalSound = picked, normalVibration = AlertVibration.LONG)
+        val rig = rig()
+        rig.engine.start(normal)
+        runCurrent()
+        assertEquals(listOf(picked to AlertSoundUsage.NOTIFICATION), phone.tones)
+        assertEquals(listOf(AlertVibration.LONG.pattern.toList()), phone.patterns)
+        rig.engine.end(NORMAL)
+
+        alertSettings = AlertSettings(normalSound = AlertSoundChoice.Off)
+        phone.tones.clear()
+        rig.engine.start(IncomingPage("55555555-5555-4555-8555-555555555555", "normal", PEER, "Mom"))
+        runCurrent()
+        assertEquals(0, phone.tones.size)
+        assertEquals(2, phone.log.count("pulse"))
+    }
+
+    @Test
+    fun aSoundRoundIsCutAtTenSeconds() = runTest {
+        phone.toneMs = 60_000
+        val rig = rig()
+        rig.engine.start(urgent)
+        runCurrent()
+        assertTrue(phone.tonePlaying)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(false, phone.tonePlaying)
+    }
+
+    @Test
+    fun anUrgentPageUsesTheChosenSoundGapAndVibration() = runTest {
+        val picked = AlertSoundChoice.Custom("content://media/picked")
+        alertSettings = AlertSettings(
+            urgentSound = picked,
+            urgentVibration = AlertVibration.SHORT,
+            urgentGap = UrgentGap.S10
+        )
+        val rig = rig()
+        rig.engine.start(urgent)
+        runCurrent()
+        assertEquals(listOf(picked to AlertSoundUsage.ALARM), phone.tones)
+        assertEquals(listOf(AlertVibration.SHORT.pattern.toList()), phone.patterns)
+        advanceTimeBy(10_999)
+        runCurrent()
+        assertEquals(1, phone.log.count("tone"))
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2, phone.log.count("tone"))
+    }
+
+    @Test
+    fun urgentGapZeroStillYieldsWhenTheSoundFailsAtOnce() = runTest {
+        alertSettings = AlertSettings(urgentGap = UrgentGap.NONE)
+        phone.toneMs = 0
+        val rig = rig()
+        rig.engine.start(urgent)
+        advanceTimeBy(10_000)
+        runCurrent()
+        // At most one round per second.
+        assertTrue(phone.log.count("tone") in 10..11)
+    }
+
+    @Test
+    fun urgentWithSoundOffAndVibrationOffRunsTheDefaults() = runTest {
+        alertSettings = AlertSettings(urgentSound = AlertSoundChoice.Off, urgentVibration = AlertVibration.OFF)
+        val rig = rig()
+        rig.engine.start(urgent)
+        runCurrent()
+        assertEquals(listOf(AlertSoundChoice.Default to AlertSoundUsage.ALARM), phone.tones)
+        assertEquals(listOf(AlertVibration.LONG.pattern.toList()), phone.patterns)
+    }
+
+    @Test
+    fun urgentWithSoundOffOnlyVibrates() = runTest {
+        alertSettings = AlertSettings(urgentSound = AlertSoundChoice.Off, urgentVibration = AlertVibration.SHORT)
+        val rig = rig()
+        rig.engine.start(urgent)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, phone.log.count("tone"))
+        assertEquals(1, phone.log.count("vibrate"))
     }
 
     @Test

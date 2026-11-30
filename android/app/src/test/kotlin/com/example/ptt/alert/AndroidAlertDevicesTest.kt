@@ -4,6 +4,9 @@ import android.app.Application
 import android.app.NotificationManager
 import android.media.AudioManager
 import androidx.test.core.app.ApplicationProvider
+import com.example.ptt.data.AlertSoundChoice
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -76,6 +79,18 @@ class AndroidAlertDevicesTest {
         )) {
             manager.setInterruptionFilter(filter)
             assertTrue("filter $filter", ringer.quiet())
+        }
+    }
+
+    @Test
+    fun aBadPickedSoundFallsBackWithoutThrowingAndOffPlaysNothing() = runBlocking {
+        val sound = AndroidAlertSound(app)
+        val bad = AlertSoundChoice.Custom("content://example.invalid/missing/1")
+        // Neither the unopenable pick nor the (unregistered in Robolectric) default may throw or hang.
+        withTimeout(5_000) {
+            sound.playOnce(bad, AlertSoundUsage.NOTIFICATION)
+            sound.playOnce(bad, AlertSoundUsage.ALARM)
+            sound.playOnce(AlertSoundChoice.Off, AlertSoundUsage.ALARM)
         }
     }
 }

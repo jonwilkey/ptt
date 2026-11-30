@@ -6,54 +6,82 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import com.example.ptt.R
+import com.example.ptt.data.AlertSoundChoice
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 private const val TAG = "AlertDevices"
 
-/** Loops of the urgent tone: one [playOnce] plays the bundled clip through `MediaPlayer` on the alarm stream. */
+/**
+ * Plays one round of a page sound through `MediaPlayer` on the notification or alarm stream. A chosen sound
+ * that cannot be opened or prepared falls back to the level's default (the system notification sound, or the
+ * bundled urgent tone).
+ */
 class AndroidAlertSound(private val context: Context) : AlertSound {
-    override suspend fun playOnce() = suspendCancellableCoroutine<Unit> { continuation ->
+    override suspend fun playOnce(sound: AlertSoundChoice, usage: AlertSoundUsage) {
+        if (sound == AlertSoundChoice.Off) return
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setUsage(
+                if (usage == AlertSoundUsage.ALARM) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION
+            )
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
-        val player = MediaPlayer.create(context, R.raw.urgent_tone, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE)
-        if (player == null) {
-            Log.w(TAG, "urgent tone could not be created")
-            continuation.resume(Unit) { _, _, _ -> }
-            return@suspendCancellableCoroutine
+        if (sound is AlertSoundChoice.Custom && play(create(sound.uri.toUri(), attributes))) return
+        if (sound is AlertSoundChoice.Custom) Log.w(TAG, "chosen $usage sound failed; using the default")
+        play(
+            when (usage) {
+                AlertSoundUsage.ALARM ->
+                    MediaPlayer.create(context, R.raw.urgent_tone, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE)
+
+                AlertSoundUsage.NOTIFICATION -> create(Settings.System.DEFAULT_NOTIFICATION_URI, attributes)
+            }
+        )
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun create(uri: Uri, attributes: AudioAttributes): MediaPlayer? = try {
+        MediaPlayer.create(context, uri, null, attributes, AudioManager.AUDIO_SESSION_ID_GENERATE)
+    } catch (e: Exception) {
+        Log.w(TAG, "sound could not be opened: ${e.javaClass.simpleName}")
+        null
+    }
+
+    /** Plays [player] to its end; false when there is no player or it errors before finishing. */
+    private suspend fun play(player: MediaPlayer?): Boolean {
+        if (player == null) return false
+        return suspendCancellableCoroutine { continuation ->
+            val finish = { ok: Boolean ->
+                player.release()
+                if (continuation.isActive) continuation.resume(ok) { _, _, _ -> }
+            }
+            player.setOnCompletionListener { finish(true) }
+            player.setOnErrorListener { _, _, _ ->
+                finish(false)
+                true
+            }
+            continuation.invokeOnCancellation { player.release() }
+            player.start()
         }
-        val finish = {
-            player.release()
-            if (continuation.isActive) continuation.resume(Unit) { _, _, _ -> }
-        }
-        player.setOnCompletionListener { finish() }
-        player.setOnErrorListener { _, _, _ ->
-            finish()
-            true
-        }
-        continuation.invokeOnCancellation { player.release() }
-        player.start()
     }
 }
 
-/** The long, strong pattern, repeated until [stop], on the alarm usage so it is not muted by silent mode. */
+/** Page vibration on the alarm usage, so silent mode does not mute it. */
 class AndroidAlertVibrator(context: Context) : AlertVibrator {
     private val vibrator: Vibrator? = context.getSystemService(Vibrator::class.java)
+    private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
 
     @Suppress("DEPRECATION")
-    override fun start() {
-        val effect = VibrationEffect.createWaveform(AlertChannels.URGENT_VIBRATION, 0)
-        vibrator?.vibrate(
-            effect,
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
-        )
+    override fun start(pattern: LongArray) {
+        if (pattern.isEmpty()) return
+        vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0), attributes)
     }
 
     override fun stop() {
@@ -61,11 +89,9 @@ class AndroidAlertVibrator(context: Context) : AlertVibrator {
     }
 
     @Suppress("DEPRECATION")
-    override fun pulse() {
-        vibrator?.vibrate(
-            VibrationEffect.createWaveform(AlertChannels.NORMAL_VIBRATION, -1),
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
-        )
+    override fun pulse(pattern: LongArray) {
+        if (pattern.isEmpty()) return
+        vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1), attributes)
     }
 }
 
