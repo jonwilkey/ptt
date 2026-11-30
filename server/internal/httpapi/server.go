@@ -9,7 +9,7 @@ import (
 // NewServer wraps h in an http.Server with timeouts suited to a small JSON API.
 //
 // The WebSocket route needs longer-lived connections; it clears these deadlines per connection
-// with http.ResponseController (see ws.go) rather than loosening them here.
+// with http.ResponseController (see internal/ws/ws.go) rather than loosening them here.
 func NewServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr:              addr,

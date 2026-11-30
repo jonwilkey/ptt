@@ -1015,7 +1015,7 @@ func mustB64(s string) []byte {
 	}
 	b, err := wire.B64u.DecodeString(s)
 	if err != nil {
-		panic(err)
+		panic(fmt.Errorf("bad b64u %q: %w", s, err))
 	}
 	return b
 }

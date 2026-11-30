@@ -10,7 +10,7 @@ import (
 )
 
 // Vectors for docs/protocol.md section 13 (clip fallback, protocol 2). They live in their own
-// section, clip_fallback, so a protocol 1 receiver's checks of audio_frames stay valid.
+// section, clip_fallback, so the audio_frames vectors predate the clip fallback and stay unchanged.
 
 // ClipResume is a talker-side resume case (section 13.6): after resume_from with ResumeFrom, the
 // talker sends exactly Resend, the stored frames of Transmission (a name in clip_fallback's
