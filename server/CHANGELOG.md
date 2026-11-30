@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/jonwilkey/ptt/compare/server-v0.5.2...server-v0.6.0) (2026-11-30)
+
+
+### Code Refactoring
+
+* **server:** drop talk protocol 1 (ADR 0016) ([#111](https://github.com/jonwilkey/ptt/issues/111)) ([95915e7](https://github.com/jonwilkey/ptt/commit/95915e7f2dac6cff8e99b51e1cc0c083e8ab6da5))
+
 ## [0.5.2](https://github.com/jonwilkey/ptt/compare/server-v0.5.1...server-v0.5.2) (2026-11-28)
 
 
