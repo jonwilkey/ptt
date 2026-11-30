@@ -17,7 +17,7 @@ const (
 	// FirstRepush and SecondRepush are measured from creation.
 	FirstRepush  = 30 * time.Second
 	SecondRepush = 2 * time.Minute
-	// MissedAfter: normal pages only.
+	// MissedAfter applies to normal pages; urgent pages never time out.
 	MissedAfter = 15 * time.Minute
 	// AnsweredTTL applies only until both participants join (protocol section 11.5, Notifier.Held).
 	AnsweredTTL = 15 * time.Minute
@@ -177,8 +177,8 @@ func (s *Service) runStep(ctx context.Context, id string) (bool, error) {
 		p   sqlcdb.ActivePage
 	)
 	// Do not start a step once shutting down: a re-push counted but dropped by dispatch is
-	// lost. A Close between this check and dispatch can still drop one step's pushes; at worst
-	// the sender misses one not_delivered.
+	// lost (it is not repeated after restart). A Close between this check and dispatch can still
+	// drop one step's pushes; at worst the sender misses one not_delivered.
 	if s.isClosed() {
 		return false, nil
 	}

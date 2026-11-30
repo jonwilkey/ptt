@@ -204,7 +204,7 @@ func (h *Hub) maxLengthFired(s *session, gen uint64) {
 }
 
 // onFloorRequest handles floor_request. The order of the checks is part of the contract
-// (protocol section 11.6).
+// (protocol section 11.6): revoked, malformed id, no_peer, reused id, current talker, busy.
 func (c *conn) onFloorRequest(transmissionID string, clip bool) {
 	h := c.h
 	ctx, cancel := context.WithTimeout(c.ctx, dbTimeout)

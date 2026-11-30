@@ -41,7 +41,7 @@ const (
 	writeTimeout   = 10 * time.Second // one frame to a peer that does not read
 	dbTimeout      = 5 * time.Second  // one lookup on behalf of a message
 
-	// restartGrace: see protocol section 11.5.
+	// restartGrace: see Held.
 	restartGrace = idleTimeout
 	// idleRetry is the wait before retrying an idle end that failed.
 	idleRetry = 5 * time.Second
