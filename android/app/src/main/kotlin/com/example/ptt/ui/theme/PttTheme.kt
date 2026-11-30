@@ -4,7 +4,6 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +39,7 @@ fun PttTheme(insets: Boolean = true, dark: Boolean = isSystemInDarkTheme(), cont
     MaterialTheme(colorScheme = pttColorScheme(dark)) {
         if (insets) {
             Surface(Modifier.fillMaxSize()) {
-                Box(Modifier.safeDrawingPadding().imePadding()) { content() }
+                Box(Modifier.safeDrawingPadding()) { content() }
             }
         } else {
             content()

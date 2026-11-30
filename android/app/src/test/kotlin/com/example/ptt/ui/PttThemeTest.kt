@@ -8,32 +8,52 @@ import com.example.ptt.MainActivity
 import com.example.ptt.ui.theme.PttTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 class PttThemeTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    private fun background(dark: Boolean): Color {
+    /** The background of [PttTheme]; with [dark] null the theme uses its default, the system setting. */
+    private fun background(dark: Boolean?): Color {
         var color = Color.Unspecified
         compose.runOnUiThread {
             compose.activity.setContent {
-                PttTheme(dark = dark) { color = MaterialTheme.colorScheme.background }
+                if (dark == null) {
+                    PttTheme { color = MaterialTheme.colorScheme.background }
+                } else {
+                    PttTheme(dark = dark) { color = MaterialTheme.colorScheme.background }
+                }
             }
         }
         compose.waitForIdle()
         return color
     }
 
+    private fun Color.brightness() = red + green + blue
+
     @Test
     fun darkAndLightSchemesDiffer() {
         val light = background(dark = false)
         val dark = background(dark = true)
         assertNotEquals(light, dark)
-        assertEquals(true, dark.red + dark.green + dark.blue < light.red + light.green + light.blue)
+        assertTrue(dark.brightness() < light.brightness())
+    }
+
+    @Test
+    fun followsDaytimeSystemSetting() {
+        assertEquals(background(dark = false), background(dark = null))
+    }
+
+    @Test
+    @Config(qualifiers = "night")
+    fun followsNightSystemSetting() {
+        assertEquals(background(dark = true), background(dark = null))
     }
 }

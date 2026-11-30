@@ -14,7 +14,6 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,13 +47,11 @@ private const val POLL_INTERVAL_MS = 5_000L
 @Composable
 fun SetupApp(viewModel: SetupViewModel, onSecureScreen: (Boolean) -> Unit = {}) {
     val route by viewModel.route.collectAsState()
-    Surface(modifier = Modifier.fillMaxSize()) {
-        when (val r = route) {
-            null -> Centered { Text(stringResource(R.string.loading)) }
-            is Route.Enroll -> EnrollmentScreen(viewModel, r.explain)
-            Route.Waiting -> WaitingScreen(viewModel)
-            Route.Home -> HomeOrUpdateRequired(viewModel, onSecureScreen)
-        }
+    when (val r = route) {
+        null -> Centered { Text(stringResource(R.string.loading)) }
+        is Route.Enroll -> EnrollmentScreen(viewModel, r.explain)
+        Route.Waiting -> WaitingScreen(viewModel)
+        Route.Home -> HomeOrUpdateRequired(viewModel, onSecureScreen)
     }
 }
 
