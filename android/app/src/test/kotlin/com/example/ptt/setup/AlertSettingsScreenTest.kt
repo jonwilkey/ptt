@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -49,11 +50,11 @@ class AlertSettingsScreenTest {
 
     private fun str(id: Int, vararg args: Any) = compose.activity.getString(id, *args)
 
-    private lateinit var repoOf: SettingsRepository
+    private lateinit var repo: SettingsRepository
 
     private fun start(reader: FakeSoundReader = FakeSoundReader()) {
-        repoOf = SettingsRepository(PreferenceDataStoreFactory.create { tmp.newFile("s.preferences_pb") })
-        val vm = AlertSettingsViewModel(repoOf, reader)
+        repo = SettingsRepository(PreferenceDataStoreFactory.create { tmp.newFile("s.preferences_pb") })
+        val vm = AlertSettingsViewModel(repo, reader)
         compose.activity.setContent { AlertSettingsScreen(onBack = {}, viewModel = vm) }
     }
 
@@ -62,7 +63,7 @@ class AlertSettingsScreenTest {
 
     private fun awaitStored(what: String, condition: (AlertSettings) -> Boolean) {
         val deadline = System.nanoTime() + 10_000_000_000L
-        while (!condition(runBlocking { repoOf.alertSettings.first() })) {
+        while (!condition(runBlocking { repo.alertSettings.first() })) {
             check(System.nanoTime() < deadline) { "$what was not stored" }
             compose.waitForIdle()
             Thread.sleep(50)
@@ -72,7 +73,6 @@ class AlertSettingsScreenTest {
     @Test
     fun showsTheDefaultsAndAVibrationChangePersists() {
         start()
-        val repo = repoOf
 
         compose.onNodeWithText(str(R.string.alerts_normal_heading)).assertExists()
         compose.onNodeWithText(str(R.string.alerts_urgent_heading)).assertExists()
@@ -105,9 +105,12 @@ class AlertSettingsScreenTest {
         click(str(R.string.alerts_cd_normal_sound, default))
         awaitStored("normal default") { it.normalSound == AlertSoundChoice.Default }
 
-        runBlocking { repoOf.setNormalSound(AlertSoundChoice.Custom("content://media/external/audio/7")) }
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription(str(R.string.alerts_cd_normal_sound, choose)).assertIsSelected()
+        runBlocking { repo.setNormalSound(AlertSoundChoice.Custom("content://media/external/audio/7")) }
+        val chooseNormal = str(R.string.alerts_cd_normal_sound, choose)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription(chooseNormal).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription(chooseNormal).assertIsSelected()
         compose.onNodeWithContentDescription(str(R.string.alerts_cd_urgent_sound, default)).assertIsSelected()
     }
 
@@ -118,8 +121,10 @@ class AlertSettingsScreenTest {
         awaitStored("urgent vibration") { it.urgentVibration == AlertVibration.OFF }
 
         click(str(R.string.alerts_cd_urgent_sound, str(R.string.alerts_sound_off)))
-        compose.waitForIdle()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(str(R.string.alerts_urgent_silent)).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText(str(R.string.alerts_urgent_silent)).performScrollTo().assertExists()
-        assertEquals(AlertSoundChoice.Default, runBlocking { repoOf.alertSettings.first().urgentSound })
+        assertEquals(AlertSoundChoice.Default, runBlocking { repo.alertSettings.first().urgentSound })
     }
 }

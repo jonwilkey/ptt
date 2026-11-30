@@ -31,6 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -193,12 +194,15 @@ private fun SoundRow(
         is AlertSoundChoice.Custom -> {
             val uri = choice.uri
             // The title is a ContentResolver query: off the main thread, once per URI.
-            val resolved by produceState<String?>(null, uri) {
-                value = withContext(Dispatchers.IO) {
-                    if (isReadable(uri)) soundTitle(context, uri) ?: custom else unavailable
+            // key(uri) resets the holder so the previous title does not linger.
+            key(uri) {
+                val resolved by produceState<String?>(null, uri) {
+                    value = withContext(Dispatchers.IO) {
+                        if (isReadable(uri)) soundTitle(context, uri) ?: custom else unavailable
+                    }
                 }
+                resolved ?: custom
             }
-            resolved ?: custom
         }
     }
     Text(stringResource(R.string.alerts_sound, title), style = MaterialTheme.typography.bodyLarge)

@@ -163,7 +163,7 @@ class AlertSettingsViewModelTest {
     }
 
     @Test
-    fun leavingTheScreenClearsTheMessageAndAPendingPick() {
+    fun leavingTheScreenClearsTheMessageAndThePermissionRequest() {
         vm.setUrgentVibration(AlertVibration.OFF)
         waitFor("vibration off") { stored().urgentVibration == AlertVibration.OFF }
         vm.soundPicked(AlertLevel.URGENT, AlertSoundChoice.Off)
@@ -177,9 +177,19 @@ class AlertSettingsViewModelTest {
         waitFor("request") { vm.ui.value.permissionRequest != null }
         vm.clearUi()
         assertNull(vm.ui.value.permissionRequest)
+    }
+
+    @Test
+    fun aPendingPickSurvivesRecreationWhileThePermissionDialogIsUp() {
+        val uri = "content://media/external/audio/5"
+        reader.answers[uri] = SoundAccess.NEEDS_PERMISSION
+        vm.soundPicked(AlertLevel.NORMAL, AlertSoundChoice.Custom(uri))
+        waitFor("request") { vm.ui.value.permissionRequest != null }
+        vm.permissionRequested()
+        vm.clearUi() // the old composition is disposed on rotation
+        reader.answers[uri] = SoundAccess.READABLE
         vm.permissionResult(true)
-        assertEquals(AlertSoundChoice.Default, stored().normalSound)
-        assertNull(vm.ui.value.message)
+        waitFor("stored") { stored().normalSound == AlertSoundChoice.Custom(uri) }
     }
 
     @Test

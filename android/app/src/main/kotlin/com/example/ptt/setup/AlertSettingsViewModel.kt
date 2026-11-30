@@ -147,9 +147,12 @@ class AlertSettingsViewModel @Inject constructor(
         }
     }
 
-    /** The screen was entered or left: drop any refusal message and a half-finished permission request. */
+    /**
+     * The screen was entered or left: drop any refusal message. `pending` is kept: the activity can be
+     * recreated while the permission dialog is up, and its result must still find the pick. A stale
+     * value is harmless (only the permission launcher calls [permissionResult]; the next pick overwrites it).
+     */
     fun clearUi() {
-        pending = null
         _ui.value = AlertUi()
     }
 
