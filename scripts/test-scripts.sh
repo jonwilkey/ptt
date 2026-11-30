@@ -14,7 +14,7 @@ fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
-scripts=(stop-daemons.sh check.sh refresh-locks.sh pr-status.sh test-scripts.sh gh-secrets-sync.sh test-gh-secrets-sync.sh secrets-fill-local.sh new-release-keystore.sh test-secrets-fill-local.sh sops-prompt.sh test-sops-prompt.sh rotate-deploy-key.sh test-rotate-deploy-key.sh github-configure.sh test-github-configure.sh doctor.sh test-doctor.sh healthchecks-sync.sh test-healthchecks-sync.sh tailscale-policy-sync.sh test-tailscale-policy-sync.sh rollback-drill.sh test-rollback-drill.sh restore-drill.sh test-restore-drill.sh)
+scripts=(stop-daemons.sh check.sh refresh-locks.sh pr-status.sh test-scripts.sh gh-secrets-sync.sh test-gh-secrets-sync.sh secrets-fill-local.sh new-release-keystore.sh test-secrets-fill-local.sh sops-prompt.sh test-sops-prompt.sh rotate-deploy-key.sh test-rotate-deploy-key.sh github-configure.sh test-github-configure.sh doctor.sh test-doctor.sh healthchecks-sync.sh test-healthchecks-sync.sh tailscale-policy-sync.sh test-tailscale-policy-sync.sh rollback-drill.sh test-rollback-drill.sh restore-drill.sh test-restore-drill.sh emulator.sh dev-server.sh emulator-smoke.sh)
 for s in "${scripts[@]}"; do
   if bash -n "$here/$s"; then ok "bash -n $s"; else bad "bash -n $s"; fi
 done

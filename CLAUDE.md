@@ -62,6 +62,8 @@ Large tool outputs are the main token cost. Keep them small.
   default: give them a long timeout or run_in_background (a killed process group skips EXIT traps).
 - Edit files with the editor tool, not ad-hoc python/sed replace scripts. When a procedure recurs,
   write a reusable script in scripts/.
+- To verify an app change on the emulator, use docs/runbooks/emulator.md (`scripts/emulator.sh`,
+  `scripts/dev-server.sh`); stop the emulator (`scripts/emulator.sh stop`) when done.
 - The shell environment (JDK, Android SDK, ~/.local/bin) is preset; don't source profiles.
 
 ## Public repo hygiene
