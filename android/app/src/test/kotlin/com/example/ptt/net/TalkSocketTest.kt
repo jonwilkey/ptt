@@ -245,6 +245,7 @@ class TalkSocketTest {
         val ws = ready(s, protocol = 2)
         advanceTimeBy(TalkSocket.CLIP_DEAD_AFTER_MS + 1)
         runCurrent()
+        // Still on the unjoined ping interval.
         assertEquals(1, ws.pings())
         assertTrue(s.events.tryReceive().isFailure)
     }

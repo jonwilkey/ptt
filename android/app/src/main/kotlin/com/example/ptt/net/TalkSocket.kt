@@ -133,7 +133,7 @@ class DeviceTalkAuth(private val tokens: DeviceTokenStore, private val state: En
 
 /** What a [TalkSocket] reports, in socket order, on [TalkSocket.events]. */
 sealed interface SocketEvent {
-    /** `hello` was answered: the socket is authenticated. */
+    /** `hello` was answered with a supported protocol: the socket is authenticated. */
     data class Ready(val deviceId: String) : SocketEvent
 
     data class Message(val message: ServerMessage) : SocketEvent
