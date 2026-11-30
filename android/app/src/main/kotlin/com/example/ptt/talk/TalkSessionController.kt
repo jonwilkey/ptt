@@ -115,8 +115,8 @@ enum class OwnNotice {
 }
 
 /**
- * Everything 14f (audio) and 14g (talk screen) observe. [pageProgress] is the last page state the WebSocket
- * reported (sender only; the active-page row and `PageEvent`s stay the source of truth for the screen).
+ * What the audio and the talk screen observe. [pageProgress] is the last page state the WebSocket reported
+ * (sender only; the active-page row and `PageEvent`s stay the source of truth for the screen).
  */
 data class TalkSessionState(
     val pageId: String? = null,
@@ -155,12 +155,12 @@ class IncomingOpus(val transmissionId: String, val seq: Int, val opus: ByteArray
 data class LiveEnded(val transmissionId: String) : Incoming
 
 /**
- * An accepted `clip` (protocol 2, section 13.8): the frames of [transmissionId] up to [lastSeq] that follow are a
- * replay, played after what is already waiting. [acceptedBefore] holds the seqs accepted before it.
+ * An accepted `clip` (section 13.8): the frames of [transmissionId] up to [lastSeq] that follow are a replay, played
+ * after what is already waiting. [acceptedBefore] holds the seqs accepted before it.
  */
 class ClipStarted(val transmissionId: String, val lastSeq: Int, val acceptedBefore: BitSet) : Incoming
 
-/** One-shot happenings, for chirps and buzzes (14g). */
+/** One-shot happenings, for chirps and buzzes. */
 sealed interface TalkEvent {
     data object PeerJoined : TalkEvent
 
@@ -260,8 +260,8 @@ class TalkSessionController(
     /**
      * For the player, in socket order: decrypted Opus packets of the peer's transmissions (only frames the
      * [AudioSession] accepted; packets can be missing or out of order), the end of the peer's live transmissions,
-     * and accepted clips (protocol 2). Nothing is dropped: a replay arrives faster than real time and its frames
-     * were already reported `heard` (section 13.5); the server bounds what a replay holds (section 13.10).
+     * and accepted clips. Nothing is dropped: a replay arrives faster than real time and its frames were already
+     * reported `heard` (section 13.5); the server bounds what a replay holds (section 13.10).
      */
     val incoming: SharedFlow<Incoming> = playback.asSharedFlow()
 
@@ -1084,9 +1084,9 @@ class TalkSessionController(
         }
 
         /**
-         * Hands the own transmission's frames to the socket in seq order, as section 13.6 allows: at most 200 in any
-         * second, a backlog frame only while under 16 KB are queued unsent; then `floor_release` once capture is
-         * over and every frame was handed. Waits are retried by a drain coroutine. Under [audioLock].
+         * Hands the own transmission's frames to the socket in seq order, within the pacing of section 13.6; then
+         * `floor_release` once capture is over and every frame was handed. Waits are retried by a drain coroutine.
+         * Under [audioLock].
          */
         @Suppress("ReturnCount")
         private fun sendBacklog() {

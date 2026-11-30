@@ -33,13 +33,13 @@ sealed interface ClientMessage {
 
     data object SessionEnd : ClientMessage
 
-    /** `sender_key` (protocol 2, section 13.2): the sender's signed copy of the session key. */
+    /** `sender_key` (section 13.2): the sender's signed copy of the session key. */
     class SenderKey(val key: SignedObject) : ClientMessage
 
-    /** `heard` (protocol 2, section 13.5): every frame 0 .. [lastSeq] of [transmissionId] was accepted. */
+    /** `heard` (section 13.5): every frame 0 .. [lastSeq] of [transmissionId] was accepted. */
     data class Heard(val transmissionId: String, val lastSeq: Int) : ClientMessage
 
-    /** `resume` (protocol 2, section 13.6): where to continue the talker's unfinished transmission. */
+    /** `resume` (section 13.6): where to continue the talker's unfinished transmission. */
     data class Resume(val transmissionId: String) : ClientMessage
 
     data class Ping(val t: Long) : ClientMessage
@@ -119,13 +119,13 @@ sealed interface ServerMessage {
 
     data class Pong(val t: Long, val serverTime: Long) : ServerMessage
 
-    /** Protocol 2 (section 13.2): the frames of [transmissionId] that follow are a replay, ending at [lastSeq]. */
+    /** Section 13.2: the frames of [transmissionId] that follow are a replay, ending at [lastSeq]. */
     data class Clip(val talker: String, val transmissionId: String, val lastSeq: Int) : ServerMessage
 
-    /** Protocol 2, to the talker only: the listener did not get [transmissionId] live (section 13.4). */
+    /** To the talker only: the listener did not get [transmissionId] live (section 13.4). */
     data class ListenerGap(val transmissionId: String) : ServerMessage
 
-    /** Protocol 2, the reply to `resume`: the highest seq the server holds, -1 for none (section 13.6). */
+    /** The reply to `resume`: the highest seq the server holds, -1 for none (section 13.6). */
     data class ResumeFrom(val lastSeq: Int) : ServerMessage
 }
 

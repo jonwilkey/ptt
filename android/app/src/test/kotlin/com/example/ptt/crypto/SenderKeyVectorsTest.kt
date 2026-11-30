@@ -1,5 +1,6 @@
 package com.example.ptt.crypto
 
+import com.example.ptt.crypto.VectorFile.b64
 import java.util.UUID
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -9,8 +10,6 @@ import org.junit.Test
 
 /** The `sender_keys` section of testdata/protocol-vectors.json, and the Kotlin side of the sender key. */
 class SenderKeyVectorsTest {
-    private fun b64(v: JsonValue.Obj, key: String) = VectorFile.b64(v, key)
-
     private fun section(name: String) = VectorFile.root.obj("sender_keys").array(name).map { it.asObject(name) }
 
     private fun hpkeKeys(privateKey: ByteArray, publicKey: ByteArray) = DeviceKeys.create(

@@ -7,7 +7,6 @@ import java.util.BitSet
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -195,7 +194,7 @@ class PlayerTest {
 
     @Test(timeout = 60_000)
     fun aClipReplayFasterThanPlayoutLosesNoFrameAndNoBoundary() {
-        val now = AtomicLong()
+        val now = FakeClock()
         val real = Player(
             decoderFactory = { FakeDecoder(log).also { decoders += it } },
             sinkFactory = { FakeSink(it).also { s -> sinks += s } },
@@ -208,7 +207,7 @@ class PlayerTest {
         real.start()
         val expected = (0..399).map { it % 100 } + (100..109)
         await("both clips to play") {
-            now.addAndGet(AudioSpec.FRAME_MS.toLong())
+            now.advance(AudioSpec.FRAME_MS.toLong())
             played().size >= expected.size
         }
         real.close()

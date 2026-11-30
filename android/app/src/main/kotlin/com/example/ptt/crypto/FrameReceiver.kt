@@ -48,8 +48,8 @@ sealed interface ClipVerdict {
 }
 
 /**
- * Listener side, one per session (docs/protocol.md sections 11.6, 12.4 rules 4 and 5, 12.5, and for protocol 2
- * sections 13.5 and 13.8). For every transmission id seen in the session it keeps the talker, the set of accepted
+ * Listener side, one per session (docs/protocol.md sections 11.6, 12.4 rules 4 and 5, 12.5, 13.5 and
+ * 13.8). For every transmission id seen in the session it keeps the talker, the set of accepted
  * seqs (recorded only after the tag verifies), the status (current, suspended or released) and the `last_seq` of
  * an accepted clip. Rule 4 judges every grant, the phone's own ones too ([onOwnGranted]), so a transmission of
  * this phone holds the floor like the peer's; its frames are never opened and it never gets a `heard`.

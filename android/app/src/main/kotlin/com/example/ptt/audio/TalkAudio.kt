@@ -84,7 +84,7 @@ class ControllerLink(private val controller: TalkSessionController) : TalkLink {
  *   section 13.8). In clip mode a live transmission that starts is held and played whole (section 13.9);
  * - routing ([AudioRouting]): active from the start of the conversation until the session ends.
  *
- * 14g wires the hold-to-talk button to [press] and [release]. Both are cheap and safe from the main thread.
+ * The hold-to-talk button calls [press] and [release]. Both are cheap and safe from the main thread.
  *
  * All session observation runs on [dispatcher], which must be single-threaded so frames and floor changes are
  * handled in the order the controller emitted them.

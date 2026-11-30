@@ -133,7 +133,7 @@ class DeviceTalkAuth(private val tokens: DeviceTokenStore, private val state: En
 
 /** What a [TalkSocket] reports, in socket order, on [TalkSocket.events]. */
 sealed interface SocketEvent {
-    /** `hello` was answered with protocol 2 or higher: the socket is authenticated. */
+    /** `hello` was answered: the socket is authenticated. */
     data class Ready(val deviceId: String) : SocketEvent
 
     data class Message(val message: ServerMessage) : SocketEvent
@@ -141,7 +141,7 @@ sealed interface SocketEvent {
     class Frame(val bytes: ByteArray) : SocketEvent
 
     /**
-     * One RTT sample (section 13.9): a `pong`, or on a joined protocol-2 socket a `ping` left unanswered for 800 ms.
+     * One RTT sample (section 13.9): a `pong`, or on a joined socket a `ping` left unanswered for 800 ms.
      * A `pong` that comes after its ping's timeout is no sample; every `pong` is also delivered as a [Message].
      */
     data class Rtt(val sample: RttSample) : SocketEvent

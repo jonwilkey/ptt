@@ -1,5 +1,6 @@
 package com.example.ptt.crypto
 
+import com.example.ptt.crypto.VectorFile.b64
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -13,8 +14,6 @@ import org.junit.Test
 class ClipVectorsTest {
     private fun section(name: String): List<JsonValue.Obj> =
         VectorFile.root.obj("clip_fallback").array(name).map { it.asObject(name) }
-
-    private fun b64(v: JsonValue.Obj, key: String) = VectorFile.b64(v, key)
 
     @Test(timeout = 60_000)
     fun transmissionFramesOpenAsAClip() {

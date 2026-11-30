@@ -169,7 +169,7 @@ class TalkViewModel @Inject constructor(
     }
         .stateIn(viewModelScope, SharingStarted.Eagerly, TalkLive())
 
-    /** The one-shot events, for the chirps and the busy buzz (14h). Durable UI never reads these. */
+    /** The one-shot events, for the chirps and the busy buzz. Durable UI never reads these. */
     val talkEvents: SharedFlow<TalkEvent> get() = talk.events
 
     private val answered: MutableSet<String> = ConcurrentHashMap.newKeySet()

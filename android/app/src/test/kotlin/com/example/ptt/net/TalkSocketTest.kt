@@ -240,7 +240,7 @@ class TalkSocketTest {
     }
 
     @Test(timeout = 60_000)
-    fun anUnjoinedProtocolTwoSocketKeepsTheMilestoneFourTimers() = runTest {
+    fun anUnjoinedSocketIsNotClosedAtTheClipDeadAfterTime() = runTest {
         val s = socket()
         val ws = ready(s, protocol = 2)
         advanceTimeBy(TalkSocket.CLIP_DEAD_AFTER_MS + 1)

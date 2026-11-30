@@ -13,7 +13,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -104,7 +103,7 @@ class TalkAudioTest {
     private val sources = CopyOnWriteArrayList<FakeSource>()
     private val decoders = CopyOnWriteArrayList<TaDecoder>()
     private val sinks = CopyOnWriteArrayList<TaSink>()
-    private val fastClock = AtomicLong()
+    private val fastClock = FakeClock()
     private var useFastClock = false
     private val audio = TalkAudio(
         pageId = PAGE,
