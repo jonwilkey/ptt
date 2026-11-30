@@ -14,6 +14,7 @@ import com.example.ptt.net.DeviceTokenStore
 import com.example.ptt.net.PttApi
 import com.example.ptt.outbox.Outbox
 import com.example.ptt.setup.AddDeviceFlow
+import com.example.ptt.setup.AndroidSoundReader
 import com.example.ptt.setup.AndroidSystemProbe
 import com.example.ptt.setup.AppStartup
 import com.example.ptt.setup.DeviceLockState
@@ -26,6 +27,7 @@ import com.example.ptt.setup.KeyguardLockState
 import com.example.ptt.setup.LocalStateWiper
 import com.example.ptt.setup.RosterSync
 import com.example.ptt.setup.SetupChecklist
+import com.example.ptt.setup.SoundReader
 import com.example.ptt.setup.SystemProbe
 import dagger.Module
 import dagger.Provides
@@ -43,6 +45,9 @@ object SetupModule {
     @Provides
     @Singleton
     fun deviceKeyStore(@ApplicationContext context: Context): DeviceKeyStore = AndroidDeviceKeyStore(context)
+
+    @Provides
+    fun soundReader(@ApplicationContext context: Context): SoundReader = AndroidSoundReader(context)
 
     @Provides
     @Singleton

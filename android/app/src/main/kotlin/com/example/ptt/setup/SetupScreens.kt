@@ -163,7 +163,7 @@ private fun WaitingScreen(viewModel: SetupViewModel) {
     }
 }
 
-private enum class HomePage { HOME, FAMILY, SETUP, ADD_DEVICE, DEVICES }
+private enum class HomePage { HOME, FAMILY, SETUP, ALERTS, ADD_DEVICE, DEVICES }
 
 /**
  * Home and the screens reachable from it. The current page is saved across recreation (it is only an
@@ -189,6 +189,8 @@ private fun HomeHost(viewModel: SetupViewModel, onSecureScreen: (Boolean) -> Uni
         HomePage.FAMILY -> FamilyHost { page = HomePage.HOME }
 
         HomePage.SETUP -> ChecklistScreen(viewModel) { page = HomePage.HOME }
+
+        HomePage.ALERTS -> AlertSettingsScreen(onBack = { page = HomePage.HOME })
 
         HomePage.ADD_DEVICE ->
             if (isAdmin) AddDeviceScreen(onSecureScreen) { page = HomePage.HOME }
@@ -217,6 +219,7 @@ private fun HomeScreen(viewModel: SetupViewModel, info: HomeInfo?, open: (HomePa
                 Text(stringResource(if (checklist.hasFailures) R.string.home_setup_attention else R.string.home_setup))
             }
         }
+        Button(onClick = { open(HomePage.ALERTS) }) { Text(stringResource(R.string.home_alerts)) }
         if (info?.isAdmin == true) {
             Button(onClick = { open(HomePage.ADD_DEVICE) }) { Text(stringResource(R.string.home_add_device)) }
             Button(onClick = { open(HomePage.DEVICES) }) { Text(stringResource(R.string.home_devices)) }

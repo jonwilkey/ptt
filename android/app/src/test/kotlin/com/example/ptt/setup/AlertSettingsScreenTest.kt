@@ -1,0 +1,79 @@
+package com.example.ptt.setup
+
+import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.example.ptt.MainActivity
+import com.example.ptt.R
+import com.example.ptt.data.AlertSettings
+import com.example.ptt.data.AlertVibration
+import com.example.ptt.data.SettingsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class AlertSettingsScreenTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun unconfinedMain() = Dispatchers.setMain(Dispatchers.Unconfined)
+
+    @After
+    fun resetMain() = Dispatchers.resetMain()
+
+    private fun str(id: Int, vararg args: Any) = compose.activity.getString(id, *args)
+
+    @Test
+    fun showsTheDefaultsAndAVibrationChangePersists() {
+        val repo = SettingsRepository(PreferenceDataStoreFactory.create { tmp.newFile("s.preferences_pb") })
+        val vm = AlertSettingsViewModel(repo, FakeSoundReader())
+        compose.activity.setContent { AlertSettingsScreen(onBack = {}, viewModel = vm) }
+
+        compose.onNodeWithText(str(R.string.alerts_normal_heading)).assertExists()
+        compose.onNodeWithText(str(R.string.alerts_urgent_heading)).assertExists()
+        // Both levels start on their default sound.
+        compose.onAllNodesWithText(str(R.string.alerts_sound, str(R.string.alerts_sound_default)))
+            .assertCountEquals(2)
+        compose.onNodeWithText(str(R.string.alerts_change_normal_sound)).assertExists()
+        compose.onNodeWithText(str(R.string.alerts_repeat_30)).assertExists()
+        compose.onNodeWithText(str(R.string.alerts_gap_3)).assertExists()
+        compose.onNodeWithText(str(R.string.alerts_reset)).performScrollTo().assertExists()
+        compose.onNodeWithText(str(R.string.back)).performScrollTo().assertExists()
+
+        // The first "Off" segment is the normal page's vibration.
+        compose.onAllNodesWithText(str(R.string.alerts_vibration_off))[0]
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (runBlocking { repo.alertSettings.first().normalVibration } != AlertVibration.OFF) {
+            check(System.nanoTime() < deadline) { "vibration was not stored" }
+            compose.waitForIdle()
+            Thread.sleep(50)
+        }
+        assertEquals(AlertVibration.LONG, runBlocking { repo.alertSettings.first().urgentVibration })
+        assertEquals(AlertSettings().urgentGap, runBlocking { repo.alertSettings.first().urgentGap })
+    }
+}
