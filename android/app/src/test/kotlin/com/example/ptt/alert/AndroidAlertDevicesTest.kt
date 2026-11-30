@@ -3,7 +3,11 @@ package com.example.ptt.alert
 import android.app.Application
 import android.app.NotificationManager
 import android.media.AudioManager
+import android.media.MediaPlayer
 import androidx.test.core.app.ApplicationProvider
+import com.example.ptt.data.AlertSoundChoice
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowMediaPlayer
 
 @RunWith(RobolectricTestRunner::class)
 class AndroidAlertDevicesTest {
@@ -78,4 +83,37 @@ class AndroidAlertDevicesTest {
             assertTrue("filter $filter", ringer.quiet())
         }
     }
+
+    @Test
+    fun aBadPickedSoundFallsBackWithoutThrowingAndOffPlaysNothing() = runBlocking {
+        val sound = AndroidAlertSound(app)
+        val bad = AlertSoundChoice.Custom("content://example.invalid/missing/1")
+        // Neither the unopenable pick nor the (unregistered in Robolectric) default may throw or hang.
+        withTimeout(5_000) {
+            sound.playOnce(bad, AlertSoundUsage.NOTIFICATION)
+            sound.playOnce(bad, AlertSoundUsage.ALARM)
+            sound.playOnce(AlertSoundChoice.Off, AlertSoundUsage.ALARM)
+        }
+    }
+
+    @Test
+    fun theDefaultIsAttemptedAfterThePickedSoundFails() = runBlocking {
+        val created = mutableListOf<MediaPlayer>()
+        ShadowMediaPlayer.setCreateListener { player, _ -> created += player }
+        try {
+            val bad = AlertSoundChoice.Custom("content://example.invalid/missing/1")
+            withTimeout(5_000) { AndroidAlertSound(app).playOnce(bad, AlertSoundUsage.ALARM) }
+            // One player for the unopenable pick, a second for the bundled default.
+            assertEquals(2, created.size)
+            created.clear()
+            withTimeout(5_000) { AndroidAlertSound(app).playOnce(AlertSoundChoice.Off, AlertSoundUsage.ALARM) }
+            assertEquals(0, created.size)
+        } finally {
+            ShadowMediaPlayer.setCreateListener(null)
+        }
+    }
+
+    // A round cancelled while MediaPlayer.create is still preparing (the path guarded by `isActive` before
+    // `start()` in AndroidAlertSound.play) is not testable here: ShadowMediaPlayer prepares synchronously inside
+    // create(), with no suspension point at which a test could cancel the coroutine in between.
 }

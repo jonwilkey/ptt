@@ -2,8 +2,8 @@ package com.example.ptt.alert
 
 import android.app.Application
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.media.AudioAttributes
 import androidx.test.core.app.ApplicationProvider
 import com.example.ptt.talk.TalkActivity
 import com.example.ptt.talk.TalkIntents
@@ -47,7 +47,7 @@ class PageNotifierTest {
     fun theFourChannelsExistWithTheirIds() {
         val ids = manager.notificationChannels.map { it.id }.toSet()
         assertEquals(
-            setOf("page_normal", "page_urgent", "page_status", "page_quiet", "alert_service", "app_update"),
+            setOf("page_normal_v2", "page_urgent_v2", "page_status", "page_quiet", "alert_service", "app_update"),
             ids
         )
         // Creating them again (every app start, and the service) changes nothing.
@@ -56,30 +56,40 @@ class PageNotifierTest {
     }
 
     @Test
-    fun normalChannelIsHighImportanceOnTheNotificationStreamAndPublicOnTheLockScreen() {
+    fun normalChannelIsSilentHighImportanceAndPublicOnTheLockScreen() {
         val channel = manager.getNotificationChannel(AlertChannels.PAGE_NORMAL)
+        assertEquals("page_normal_v2", channel.id)
         assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
         assertFalse(channel.canBypassDnd())
-        assertEquals(AudioAttributes.USAGE_NOTIFICATION, channel.audioAttributes.usage)
-        assertNotNull(channel.sound)
-        assertTrue(channel.shouldVibrate())
-        assertEquals(AlertChannels.NORMAL_VIBRATION.toList(), channel.vibrationPattern.toList())
+        // The engine plays the chosen sound and vibration itself; a channel's are frozen at creation.
+        assertNull(channel.sound)
+        assertFalse(channel.shouldVibrate())
+        assertFalse(channel.canShowBadge())
         assertEquals(Notification.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
     }
 
     @Test
-    fun urgentChannelBypassesDoNotDisturbWithAlarmAttributesAndALongVibration() {
+    fun urgentChannelIsSilentButBypassesDoNotDisturb() {
         val channel = manager.getNotificationChannel(AlertChannels.PAGE_URGENT)
+        assertEquals("page_urgent_v2", channel.id)
         assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
         assertTrue(channel.canBypassDnd())
-        assertEquals(AudioAttributes.USAGE_ALARM, channel.audioAttributes.usage)
-        // The looping tone belongs to AlertService; a channel sound would play on top of it.
         assertNull(channel.sound)
-        assertTrue(channel.shouldVibrate())
-        assertEquals(AlertChannels.URGENT_VIBRATION.toList(), channel.vibrationPattern.toList())
+        assertFalse(channel.shouldVibrate())
+        assertFalse(channel.canShowBadge())
         assertEquals(Notification.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
-        val short = AlertChannels.NORMAL_VIBRATION.sum()
-        assertTrue(AlertChannels.URGENT_VIBRATION.sum() > 3 * short)
+    }
+
+    @Test
+    fun theOldPageChannelsAreDeletedOnCreate() {
+        for (id in listOf("page_normal", "page_urgent")) {
+            manager.createNotificationChannel(NotificationChannel(id, "old", NotificationManager.IMPORTANCE_HIGH))
+        }
+        AlertChannels.create(app)
+        val ids = manager.notificationChannels.map { it.id }.toSet()
+        assertFalse("page_normal" in ids)
+        assertFalse("page_urgent" in ids)
+        assertTrue("page_normal_v2" in ids && "page_urgent_v2" in ids)
     }
 
     @Test

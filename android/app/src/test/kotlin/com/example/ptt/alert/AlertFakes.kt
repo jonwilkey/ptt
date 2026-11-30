@@ -19,6 +19,13 @@ class FakeDevices(val log: DeviceLog = DeviceLog(), startVolume: Int = 3, val ma
     var tonePlaying = false
     var acquires = 0
 
+    /** Every sound round started (what, on which usage) and every vibration pattern, in order. */
+    val tones = mutableListOf<Pair<com.example.ptt.data.AlertSoundChoice, AlertSoundUsage>>()
+    val patterns = mutableListOf<List<Long>>()
+
+    /** How long one round of sound takes; set to 0 to simulate a sound that fails at once. */
+    var toneMs = TONE_MS
+
     /** What [RingerState] reports: true for a silent ringer or Do Not Disturb. */
     var quiet = false
 
@@ -26,26 +33,29 @@ class FakeDevices(val log: DeviceLog = DeviceLog(), startVolume: Int = 3, val ma
     var pendingVolume: Int? = null
 
     val devices = AlertDevices(
-        sound = {
+        sound = { sound, usage ->
             log.events += "tone"
+            tones += sound to usage
             tonePlaying = true
             try {
-                delay(TONE_MS)
+                delay(toneMs)
             } finally {
                 tonePlaying = false
             }
         },
         vibrator = object : AlertVibrator {
-            override fun start() {
+            override fun start(pattern: LongArray) {
                 log.events += "vibrate"
+                patterns += pattern.toList()
             }
 
             override fun stop() {
                 log.events += "vibrate-stop"
             }
 
-            override fun pulse() {
+            override fun pulse(pattern: LongArray) {
                 log.events += "pulse"
+                patterns += pattern.toList()
             }
         },
         volume = object : AlarmVolume {

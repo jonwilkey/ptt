@@ -1,6 +1,8 @@
 package com.example.ptt.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.ptt.crypto.TrustedAdmin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -91,5 +93,80 @@ class SettingsRepositoryTest {
         assertTrue(s.checklistRegressed.first())
         s.setChecklistRegressed(false)
         assertFalse(s.checklistRegressed.first())
+    }
+
+    @Test
+    fun alertSettingsDefaultToTodaysBehaviour() = runBlocking {
+        val d = repo().alertSettings.first()
+        assertEquals(AlertSoundChoice.Default, d.normalSound)
+        assertEquals(AlertVibration.SHORT, d.normalVibration)
+        assertEquals(NormalRepeat.EVERY_30_S, d.normalRepeat)
+        assertEquals(30_000L, d.normalRepeat.intervalMs)
+        assertEquals(AlertSoundChoice.Default, d.urgentSound)
+        assertEquals(AlertVibration.LONG, d.urgentVibration)
+        assertEquals(3_000L, d.urgentGap.ms)
+        assertEquals(longArrayOf(0, 200, 120, 200).toList(), d.normalVibration.pattern.toList())
+        assertEquals(longArrayOf(0, 900, 300, 900, 300, 900).toList(), d.urgentVibration.pattern.toList())
+    }
+
+    @Test
+    fun alertSettingsRoundTrip() = runBlocking {
+        val s = repo()
+        val picked = AlertSoundChoice.Custom("content://media/internal/audio/media/42")
+        s.setNormalSound(picked)
+        s.setNormalVibration(AlertVibration.LONG)
+        s.setNormalRepeat(NormalRepeat.ONCE)
+        s.setUrgentSound(AlertSoundChoice.Off)
+        s.setUrgentVibration(AlertVibration.SHORT)
+        s.setUrgentGap(UrgentGap.S10)
+        assertEquals(
+            AlertSettings(
+                picked,
+                AlertVibration.LONG,
+                NormalRepeat.ONCE,
+                AlertSoundChoice.Off,
+                AlertVibration.SHORT,
+                UrgentGap.S10
+            ),
+            s.alertSettings.first()
+        )
+        s.setNormalSound(AlertSoundChoice.Off)
+        assertEquals(AlertSoundChoice.Off, s.alertSettings.first().normalSound)
+    }
+
+    @Test
+    fun corruptAlertSettingsReadAsDefaults() = runBlocking {
+        val store = PreferenceDataStoreFactory.create { tmp.newFile("c${System.nanoTime()}.preferences_pb") }
+        store.edit {
+            it[stringPreferencesKey("alert_normal_sound")] = "uri:"
+            it[stringPreferencesKey("alert_normal_vibration")] = "BUZZ"
+            it[stringPreferencesKey("alert_normal_repeat")] = ""
+            it[stringPreferencesKey("alert_urgent_sound")] = "garbage"
+            it[stringPreferencesKey("alert_urgent_vibration")] = "long"
+            it[stringPreferencesKey("alert_urgent_gap")] = "S99"
+        }
+        assertEquals(AlertSettings(), SettingsRepository(store).alertSettings.first())
+    }
+
+    @Test
+    fun urgentSoundOffWithVibrationOffIsSanitisedToTheUrgentDefaults() {
+        val silent = AlertSettings(
+            normalSound = AlertSoundChoice.Off,
+            normalVibration = AlertVibration.OFF,
+            urgentSound = AlertSoundChoice.Off,
+            urgentVibration = AlertVibration.OFF,
+            urgentGap = UrgentGap.NONE
+        )
+        val e = silent.effective()
+        assertEquals(AlertSoundChoice.Default, e.urgentSound)
+        assertEquals(AlertVibration.LONG, e.urgentVibration)
+        // Only the urgent sound/vibration are repaired; everything else is as chosen.
+        assertEquals(AlertSoundChoice.Off, e.normalSound)
+        assertEquals(UrgentGap.NONE, e.urgentGap)
+        // Either one on is a valid urgent alert and is left alone.
+        val soundOnly = silent.copy(urgentSound = AlertSoundChoice.Default)
+        assertEquals(soundOnly, soundOnly.effective())
+        val vibrationOnly = silent.copy(urgentVibration = AlertVibration.SHORT)
+        assertEquals(vibrationOnly, vibrationOnly.effective())
     }
 }

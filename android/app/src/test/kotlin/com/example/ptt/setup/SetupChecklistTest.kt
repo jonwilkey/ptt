@@ -153,12 +153,12 @@ class SetupChecklistTest {
 
     @Test
     fun theRealProbeReadsTheUrgentChannelsBypassFlag() {
-        notifications.deleteNotificationChannel("page_urgent")
+        notifications.deleteNotificationChannel("page_urgent_v2")
         assertEquals(null, probe().urgentChannelBypassesDnd())
         com.example.ptt.alert.AlertChannels.create(app)
         assertEquals(true, probe().urgentChannelBypassesDnd())
         // What Android does when the flag was dropped at creation: the stored channel no longer bypasses.
-        notifications.getNotificationChannel("page_urgent").setBypassDnd(false)
+        notifications.getNotificationChannel("page_urgent_v2").setBypassDnd(false)
         assertEquals(false, probe().urgentChannelBypassesDnd())
     }
 
@@ -179,7 +179,7 @@ class SetupChecklistTest {
     fun theUrgentChannelRowLinksToThatChannelsSettings() {
         val intent = ChecklistLinks.intentFor(ChecklistItem.URGENT_CHANNEL, "com.example.ptt")
         assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, intent.action)
-        assertEquals("page_urgent", intent.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+        assertEquals("page_urgent_v2", intent.getStringExtra(Settings.EXTRA_CHANNEL_ID))
         assertEquals("com.example.ptt", intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
     }
 

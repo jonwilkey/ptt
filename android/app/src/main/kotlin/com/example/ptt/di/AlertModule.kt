@@ -117,7 +117,8 @@ object AlertModule {
         activePage,
         sessionKeys,
         // A quick local read, taken once each time an urgent page starts ringing.
-        maxVolumeEnabled = { runBlocking { settings.urgentAlertMaxVolume.first() } }
+        maxVolumeEnabled = { runBlocking { settings.urgentAlertMaxVolume.first() } },
+        settings = { runBlocking { settings.alertSettings.first() } }
     )
 
     @Provides

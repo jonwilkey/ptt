@@ -195,7 +195,52 @@ class SettingsRepository(private val store: DataStore<Preferences>) : Enrollment
         store.edit { it[URGENT_MAX_VOLUME] = value }
     }
 
+    /** The stored alert settings as the user chose them; unknown or corrupt values read as the defaults. */
+    val alertSettings: Flow<AlertSettings> = store.data.map { it.toAlertSettings() }
+
+    suspend fun setNormalSound(value: AlertSoundChoice) {
+        store.edit { it[NORMAL_SOUND] = value.encode() }
+    }
+
+    suspend fun setNormalVibration(value: AlertVibration) {
+        store.edit { it[NORMAL_VIBRATION] = value.name }
+    }
+
+    suspend fun setNormalRepeat(value: NormalRepeat) {
+        store.edit { it[NORMAL_REPEAT] = value.name }
+    }
+
+    suspend fun setUrgentSound(value: AlertSoundChoice) {
+        store.edit { it[URGENT_SOUND] = value.encode() }
+    }
+
+    suspend fun setUrgentVibration(value: AlertVibration) {
+        store.edit { it[URGENT_VIBRATION] = value.name }
+    }
+
+    suspend fun setUrgentGap(value: UrgentGap) {
+        store.edit { it[URGENT_GAP] = value.name }
+    }
+
+    private fun Preferences.toAlertSettings(): AlertSettings {
+        val defaults = AlertSettings()
+        return AlertSettings(
+            normalSound = decodeSound(this[NORMAL_SOUND]),
+            normalVibration = decodeEnum(this[NORMAL_VIBRATION], defaults.normalVibration),
+            normalRepeat = decodeEnum(this[NORMAL_REPEAT], defaults.normalRepeat),
+            urgentSound = decodeSound(this[URGENT_SOUND]),
+            urgentVibration = decodeEnum(this[URGENT_VIBRATION], defaults.urgentVibration),
+            urgentGap = decodeEnum(this[URGENT_GAP], defaults.urgentGap)
+        )
+    }
+
     private companion object {
+        val NORMAL_SOUND = stringPreferencesKey("alert_normal_sound")
+        val NORMAL_VIBRATION = stringPreferencesKey("alert_normal_vibration")
+        val NORMAL_REPEAT = stringPreferencesKey("alert_normal_repeat")
+        val URGENT_SOUND = stringPreferencesKey("alert_urgent_sound")
+        val URGENT_VIBRATION = stringPreferencesKey("alert_urgent_vibration")
+        val URGENT_GAP = stringPreferencesKey("alert_urgent_gap")
         val SERVER_URL = stringPreferencesKey("server_url")
         val ENROLLED = booleanPreferencesKey("enrolled")
         val NEEDS_REENROLLMENT = booleanPreferencesKey("needs_reenrollment")

@@ -1,6 +1,7 @@
 package com.example.ptt.alert
 
 import com.example.ptt.crypto.EnvelopePayload
+import com.example.ptt.data.AlertSoundChoice
 
 /** A page that reached this phone. [fromName] comes from the verified roster, never from the push. */
 data class IncomingPage(
@@ -68,19 +69,27 @@ interface AlertServiceControl {
     fun refresh(top: IncomingPage?) {}
 }
 
-/** Sound that plays once and returns when it has finished; cancelling the caller stops it. */
+/** Which audio stream a page sound plays on: normal pages on notifications, urgent pages on the alarm stream. */
+enum class AlertSoundUsage { NOTIFICATION, ALARM }
+
+/**
+ * Sound that plays once and returns when it has finished; cancelling the caller stops it. [AlertSoundChoice.Default]
+ * is the level's default: the system notification sound for [AlertSoundUsage.NOTIFICATION], the bundled urgent tone
+ * for [AlertSoundUsage.ALARM]. A chosen sound that cannot be played falls back to that default; [AlertSoundChoice.Off]
+ * returns at once.
+ */
 fun interface AlertSound {
-    suspend fun playOnce()
+    suspend fun playOnce(sound: AlertSoundChoice, usage: AlertSoundUsage)
 }
 
 interface AlertVibrator {
-    /** Starts the repeating long pattern. */
-    fun start()
+    /** Repeats [pattern] until [stop]; nothing for an empty pattern. */
+    fun start(pattern: LongArray)
 
     fun stop()
 
-    /** One short pattern with alarm-class attributes, for a normal page the notification itself cannot vibrate. */
-    fun pulse()
+    /** [pattern] once with alarm-class attributes (not muted by silent mode); nothing for an empty pattern. */
+    fun pulse(pattern: LongArray)
 }
 
 /** Whether the phone is in a mode where a normal page's notification is silent and does not vibrate. */
