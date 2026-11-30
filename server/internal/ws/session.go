@@ -21,31 +21,25 @@ const (
 	roleAnswerer
 )
 
-// session is the in-memory state of one page's live talk (protocol section 11.5): who is
-// joined and the idle timer. The page row is the only durable part. All fields are guarded by
-// the hub's mu.
+// session is the in-memory state of one page's live talk (protocol section 11.5). All fields
+// are guarded by the hub's mu.
 type session struct {
 	h         *Hub
 	pageID    string
 	sessionID string
 	sender    string
-	// answerer is the answering device, once known (it joined, or Answered said so). For a
-	// self page it equals sender.
+	// answerer is empty until known; for a self page it equals sender.
 	answerer string
-	// members are the sockets attached to the session, by device id: joined ones, and one that
-	// is partway through its join (not joined yet).
+	// members includes a socket partway through its join (not joined yet).
 	members map[string]*conn
-	// everBoth is set the first time both participants are joined together. It arms the idle
-	// timer and releases the 15-minute answered-page cap.
+	// everBoth is set the first time both participants are joined together.
 	everBoth bool
 	idle     timer
-	// idleGen numbers the idle timer's armings: a firing carries the number it was armed with
-	// and is stale if the timer was re-armed since. ending is set while EndIdle is in flight.
-	// See idleFired.
+	// idleGen and ending: see idleFired.
 	idleGen uint64
 	ending  bool
 	floor   floorState
-	// buf holds the session's transmissions (section 13.3).
+	// buf holds the session's transmissions (protocol section 13.3).
 	buf *txBuffer
 }
 
@@ -90,9 +84,7 @@ func (s *session) discardLocked() {
 	s.buf.clear()
 }
 
-// resetIdleLocked restarts the 2-minute idle timer if it is running. Task 14c calls it, with
-// the hub lock held, on every floor_granted and floor_released; pings, frames and joins do not
-// reset it (protocol section 11.5).
+// resetIdleLocked restarts the idle timer if it is running (protocol section 11.5).
 func (s *session) resetIdleLocked() {
 	if s.everBoth && !s.ending {
 		s.armIdleTimerLocked(idleTimeout)
@@ -108,7 +100,7 @@ func (s *session) armIdleTimerLocked(d time.Duration) {
 	s.idle.reset(d, func() { s.h.idleFired(s, gen) })
 }
 
-// armIdleLocked arms the idle timer when both participants are joined for the first time.
+// armIdleLocked arms the idle timer the first time both participants are joined.
 func (s *session) armIdleLocked() {
 	if !s.everBoth && s.bothJoined() {
 		s.everBoth = true
@@ -116,15 +108,13 @@ func (s *session) armIdleLocked() {
 	}
 }
 
-// idleFired ends the session after 2 minutes without floor activity.
+// idleFired ends the session on idle timeout (protocol section 11.5).
 //
 // A grant or release can race the firing in two places, and both must win over the end:
-// between the timer firing and this function taking the lock (the timer's cancellation is not
-// atomic with the firing), which gen detects because the activity re-armed the timer; and while
-// EndIdle is in flight in the database, which the ending flag covers: it is set under the same
-// hold of the lock that validated gen, and floor_request answers no_peer while it is set. So
-// every floor_granted that was sent happened before the decision to end, and none is lost with
-// the session. (A generation alone cannot cover the second window; a flag alone, the first.)
+// between the timer firing and this function taking the lock (cancellation is not atomic with
+// firing), which gen detects; and while EndIdle is in flight, which the ending flag covers: it
+// is set under the same hold of the lock that validated gen, and floor_request answers no_peer
+// while it is set. (A generation alone cannot cover the second window; a flag alone, the first.)
 func (h *Hub) idleFired(s *session, gen uint64) {
 	h.mu.Lock()
 	if h.rooms[s.pageID] != s || s.idleGen != gen || s.ending || h.ender == nil {
@@ -146,9 +136,8 @@ func (h *Hub) idleFired(s *session, gen uint64) {
 		}
 		return
 	}
-	// EndIdle reports the end to Ended itself. If the session is still here, the page was gone
-	// or not answered (a row removed behind the server's back): do not leave the sockets and the
-	// session behind.
+	// EndIdle reports the end to Ended itself. If the session is still here, the page row was
+	// removed behind the server's back: do not leave the sockets and session behind.
 	h.Ended(pages.Ending{
 		PageID: s.pageID, SessionID: s.sessionID, Sender: s.sender, Answerer: s.answerer,
 		Reason: pages.ReasonIdle,
@@ -156,7 +145,7 @@ func (h *Hub) idleFired(s *session, gen uint64) {
 }
 
 // timer is a restartable one-shot timer on the injectable clock. reset registers with the
-// clock before it returns, so tests that advance a fake clock right after see it.
+// clock before it returns, so a fake clock advanced right after sees it.
 type timer struct {
 	clk clock.Clock
 	mu  sync.Mutex
@@ -221,7 +210,7 @@ func (c *conn) onJoin(sessionID string) {
 	}
 
 	// Attach provisionally (not joined yet), so an end that commits from here on reaches this
-	// socket. Progress is not offered to a socket that is still joining; it goes by FCM.
+	// socket.
 	h.mu.Lock()
 	if c.sess != nil || h.closed || c.authed && h.socks[c.deviceID] != c {
 		h.mu.Unlock()
@@ -277,8 +266,7 @@ func (c *conn) onJoin(sessionID string) {
 	s.listenerJoinedLocked(c) // clips follow the snapshot (section 13.4)
 }
 
-// roleIn is the device's part in the active page: the sender at any time, the answering device
-// once it has answered. Any other device is not a participant; a self page is sender-only.
+// roleIn is the device's part in the active page; any other device is not a participant.
 func roleIn(p sqlcdb.ActivePage, deviceID string) (role, bool) {
 	switch {
 	case p.FromDevice == deviceID:
@@ -326,8 +314,7 @@ func (h *Hub) leaveLocked(c *conn, s *session) {
 }
 
 // forgetEmptyLocked drops a session nobody is attached to, unless its idle timer is running
-// or it holds transmissions: those outlive their sockets, so a rejoin within the window keeps
-// the session, and clips wait for a listener that has not joined yet (section 13.7).
+// or it holds transmissions, which outlive their sockets (protocol section 13.7).
 func (h *Hub) forgetEmptyLocked(s *session) {
 	if len(s.members) == 0 && !s.everBoth && len(s.buf.txs) == 0 && h.rooms[s.pageID] == s {
 		delete(h.rooms, s.pageID)
@@ -335,8 +322,7 @@ func (h *Hub) forgetEmptyLocked(s *session) {
 	}
 }
 
-// detachLocked is the socket going away (closed, dropped or replaced): its participation
-// ends and the peer sees peer_left. The session itself continues (protocol section 11.5).
+// detachLocked is the socket going away: the peer sees peer_left and the session continues.
 func (h *Hub) detachLocked(c *conn) {
 	s := c.sess
 	if s == nil {
@@ -374,8 +360,8 @@ func (h *Hub) drop(c *conn) {
 
 // ---- session end -------------------------------------------------------------------------
 
-// onSessionEnd is a client's session_end: the same Cancel call as REST cancel (section 11.11).
-// The sockets hear about it, this one included, through Ended once the deletion has committed.
+// onSessionEnd is a client's session_end (protocol section 11.11). Every socket, this one
+// included, hears about it through Ended once the deletion has committed.
 func (c *conn) onSessionEnd() {
 	h := c.h
 	h.mu.Lock()
@@ -395,10 +381,9 @@ func (c *conn) onSessionEnd() {
 	}
 }
 
-// Ended implements pages.Notifier: the page's row is deleted, so every attached socket hears
-// session_end and is closed 1000 after it is written (protocol section 11.5), and the session's
-// state is discarded. It reports who was live, which tells the page lifecycle whether FCM must
-// still cover a participant.
+// Ended implements pages.Notifier: the page row is deleted, so the sockets get session_end and
+// close, and the session is discarded (protocol section 11.5). The result tells the page
+// lifecycle whether FCM must still cover a participant.
 func (h *Hub) Ended(e pages.Ending) pages.Liveness {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -464,7 +449,7 @@ func (h *Hub) Held(pageID string) bool {
 	}
 	// Session state is memory only: just after a restart every answered page looks unjoined
 	// although its participants are about to rejoin, and the 15-minute cap must not end it first.
-	// If they do rejoin, everBoth takes over; if not, the cap applies once the grace is over.
+	// If they rejoin, everBoth takes over; if not, the cap applies once the grace is over.
 	return h.clk.Now().Before(h.started.Add(restartGrace))
 }
 

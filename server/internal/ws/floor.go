@@ -11,22 +11,19 @@ import (
 
 // Floor control and frame relay (protocol sections 11.6 and 11.7).
 //
-// All floor state lives on the session and is guarded by the hub's mu, like everything else a
-// message handler decides on: a decision (grant, busy, release) and the control messages it
-// produces are made and enqueued under one hold of mu, so decisions are serialized per session
-// and each socket's ordered queue sees them in the order they were taken. Relayed frames are
-// enqueued under mu too, which is what puts floor_released behind the last frame of its
-// transmission. Enqueueing only takes the socket's leaf mutex; nothing under mu touches the
-// database or the network.
+// A decision (grant, busy, release) and the control messages it produces are made and enqueued
+// under one hold of the hub's mu, so each socket's queue sees decisions in the order taken.
+// Relayed frames are enqueued under mu too, which puts floor_released behind the last frame of
+// its transmission.
 
-// Floor timers of section 11.6.
+// Floor timers of protocol section 11.6.
 const (
 	silenceAfterFrame = time.Second      // no accepted frame for this long since the last one
 	silenceBeforeData = 3 * time.Second  // ... or, before the first frame, since the grant
 	maxTransmission   = 60 * time.Second // from the grant
 )
 
-// Release reasons (the closed set of section 11.6).
+// Release reasons (protocol section 11.6).
 const (
 	reasonReleased     = "released"
 	reasonSilence      = "silence"
@@ -53,32 +50,29 @@ type floorReleasedMsg struct {
 
 // floorState is the floor of one session. Guarded by the hub's mu.
 type floorState struct {
-	// talker is the socket holding the floor, nil when it is free. It is always a joined member
-	// of the session: a detaching talker releases the floor first.
+	// talker is the socket holding the floor, nil when free. It is always a joined member: a
+	// detaching talker releases the floor first.
 	talker *conn
-	// txID is the current transmission id in canonical form (echoed to clients) and txRaw the
-	// same as the 16 bytes a frame header carries.
+	// txID is the transmission id in canonical form, txRaw the 16 bytes a frame header carries.
 	txID  string
 	txRaw [audioframe.IDSize]byte
 	// clip is the clip flag of the granting floor_request.
 	clip bool
-	// tx is the buffered transmission of the grant (section 13.3).
+	// tx is the buffered transmission of the grant (protocol section 13.3).
 	tx *transmission
 	// gen counts grants. A timer callback carries the generation it was armed for and does
-	// nothing if the floor has moved on, so a firing that was already past its timer's
-	// cancellation when the floor was released or re-granted is harmless.
+	// nothing if the floor has moved on, so a firing already past its timer's cancellation is
+	// harmless.
 	gen uint64
-	// grantedAt and lastFrame are on the hub's clock; hasFrame is set by the first accepted
-	// frame of the transmission. The silence timer is not reset per frame (50 a second): it
-	// reads lastFrame when it fires and re-arms itself if a frame arrived since.
+	// The silence timer is not reset per frame (50 a second): it reads lastFrame when it fires
+	// and re-arms itself if a frame arrived since.
 	grantedAt time.Time
 	lastFrame time.Time
 	hasFrame  bool
 
 	silence, maxLen timer
 
-	// used holds every transmission id granted in this session, for the session's whole life
-	// (across rejoins, until the session ends).
+	// used holds every transmission id granted in this session, until the session ends.
 	used map[[audioframe.IDSize]byte]struct{}
 }
 
@@ -87,26 +81,24 @@ func (f *floorState) stop() {
 	f.maxLen.stop()
 }
 
-// floorSnapshotLocked sends the joiner floor_granted when the floor is held (section 11.4,
-// step 3). Called with the hub lock held, right after peer_joined.
+// floorSnapshotLocked sends the joiner floor_granted when the floor is held (protocol section
+// 11.4), right after peer_joined.
 func (s *session) floorSnapshotLocked(c *conn) {
 	if f := &s.floor; f.talker != nil {
 		c.send(floorGrantedMsg{Type: "floor_granted", Talker: f.talker.deviceID, TransmissionID: f.txID})
 	}
 }
 
-// floorDetachLocked is called, hub lock held, when a joined socket goes away (closed, replaced
-// or revoked), before it is removed from the session: if it held the floor, the peer is told
-// with reason "disconnected", ahead of peer_left.
+// floorDetachLocked runs before a joined socket is removed from the session, so that the peer
+// hears floor_released "disconnected" ahead of peer_left.
 func (s *session) floorDetachLocked(c *conn) {
 	if s.floor.talker == c {
 		s.releaseLocked(reasonDisconnected)
 	}
 }
 
-// grantLocked gives the floor to c under tx. The caller has checked everything. A grant on a
-// grant starts a buffered transmission (section 13.3), gapped from the grant when
-// the listener is not joined or it is a clip transmission (section 13.4).
+// grantLocked gives the floor to c under tx; the caller has checked everything. It starts the
+// buffered transmission (protocol sections 13.3, 13.4).
 func (s *session) grantLocked(c *conn, tx string, raw [audioframe.IDSize]byte, clip bool) {
 	f := &s.floor
 	now := s.h.clk.Now()
@@ -135,7 +127,7 @@ func (s *session) grantLocked(c *conn, tx string, raw [audioframe.IDSize]byte, c
 	s.resetIdleLocked()
 }
 
-// The silence allowances of section 11.6; a clip transmission gets 5 s for both (section 13.9).
+// The silence allowances (protocol sections 11.6 and 13.9).
 func (f *floorState) firstFrameAllowance() time.Duration {
 	if f.clip {
 		return clipSilenceLimit
@@ -150,9 +142,8 @@ func (f *floorState) nextFrameAllowance() time.Duration {
 	return silenceAfterFrame
 }
 
-// releaseLocked frees the floor and tells the participants still connected: both, except for
-// "disconnected", which goes to the peer only (the talker's socket is going away). A buffered
-// transmission closes on released and is left open otherwise (section 13.3).
+// releaseLocked frees the floor and tells the participants still connected (protocol sections
+// 11.6, 13.3). "disconnected" goes to the peer only: the talker's socket is going away.
 func (s *session) releaseLocked(reason string) {
 	f := &s.floor
 	talker := f.talker
@@ -183,9 +174,8 @@ func (h *Hub) currentFloorLocked(s *session, gen uint64) bool {
 	return h.rooms[s.pageID] == s && s.floor.talker != nil && s.floor.gen == gen
 }
 
-// silenceFired runs when the silence timer elapses: it releases the floor if the allowance
-// (1 s after the last accepted frame, 3 s after the grant before the first) is used up, and
-// otherwise sleeps until it would be.
+// silenceFired releases the floor if the silence allowance is used up, and otherwise re-arms
+// for the remainder.
 func (h *Hub) silenceFired(s *session, gen uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -204,7 +194,7 @@ func (h *Hub) silenceFired(s *session, gen uint64) {
 	s.releaseLocked(reasonSilence)
 }
 
-// maxLengthFired releases a transmission 60 s after its grant.
+// maxLengthFired releases a transmission that reached maxTransmission.
 func (h *Hub) maxLengthFired(s *session, gen uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -213,9 +203,8 @@ func (h *Hub) maxLengthFired(s *session, gen uint64) {
 	}
 }
 
-// onFloorRequest handles floor_request. The order of the checks is part of the contract: a
-// revoked device is closed first, a bad id is bad_transmission_id, an absent peer (or a self
-// page) is no_peer; only then is the floor considered.
+// onFloorRequest handles floor_request. The order of the checks is part of the contract
+// (protocol section 11.6): revoked, malformed id, no_peer, reused id, current talker, busy.
 func (c *conn) onFloorRequest(transmissionID string, clip bool) {
 	h := c.h
 	ctx, cancel := context.WithTimeout(c.ctx, dbTimeout)
@@ -236,8 +225,7 @@ func (c *conn) onFloorRequest(transmissionID string, clip bool) {
 	}
 	raw := uuid.MustParse(transmissionID) // validated above
 	// A session whose idle end is under way takes no new floor: the grant would be lost with
-	// the session (see idleFired). With the peer away only a requester in an answered
-	// session is granted (section 13.7).
+	// the session (see idleFired). Peer away: protocol section 13.7.
 	if s.ending || s.self() || s.peerOf(c) == nil && s.answerer == "" {
 		c.send(errorMsg{Type: "error", Code: errNoPeer})
 		return
@@ -257,9 +245,8 @@ func (c *conn) onFloorRequest(transmissionID string, clip bool) {
 	}
 }
 
-// onFloorRelease handles floor_release: the current talker with the current id frees the
-// floor, and the talker of an open transmission closes it (rule 1 of section 13.3); anything
-// else (a stale message that crossed the server's own release) is ignored.
+// onFloorRelease handles floor_release (protocol sections 11.6, 13.3). Anything else, such as
+// a stale message that crossed the server's own release, is ignored.
 func (c *conn) onFloorRelease(transmissionID string) {
 	h := c.h
 	h.mu.Lock()
@@ -279,10 +266,9 @@ func (c *conn) onFloorRelease(transmissionID string) {
 	}
 }
 
-// relayFrame receives a parsed audio frame from a joined socket. A frame of a live or open
-// transmission of the socket's device goes to the buffer (section 13.3); every other frame is
-// dropped silently (section 11.7). The ciphertext is never looked at. frame is the slice the
-// reader allocated for this one message, so it can be queued as it is.
+// relayFrame receives a parsed audio frame from a joined socket (protocol sections 11.7,
+// 13.3). The ciphertext is never looked at. frame is the slice the reader allocated for this
+// one message, so it can be queued as it is.
 func (h *Hub) relayFrame(c *conn, hdr audioframe.Header, frame []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -298,19 +284,17 @@ func (h *Hub) relayFrame(c *conn, hdr audioframe.Header, frame []byte) {
 	h.dropped.Add(1)
 }
 
-// floorFrameLocked counts an accepted frame of the current transmission for the silence timer.
+// floorFrameLocked counts an accepted frame for the silence timer.
 func (s *session) floorFrameLocked() {
 	fl := &s.floor
 	fl.lastFrame = s.h.clk.Now()
 	if !fl.hasFrame {
-		// The allowance of the grant is over with the first frame: from here on it runs from
-		// the latest frame, so re-arm once (later frames only move lastFrame).
+		// Re-arm once for the shorter between-frames allowance; later frames only move lastFrame.
 		fl.hasFrame = true
 		gen := fl.gen
 		fl.silence.reset(fl.nextFrameAllowance(), func() { s.h.silenceFired(s, gen) })
 	}
 }
 
-// FrameCounts is the number of audio frames relayed and dropped so far, for the aggregate
-// counters.
+// FrameCounts returns the aggregate counts of audio frames relayed and dropped.
 func (h *Hub) FrameCounts() (relayed, dropped uint64) { return h.relayed.Load(), h.dropped.Load() }

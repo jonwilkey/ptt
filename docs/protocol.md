@@ -950,8 +950,14 @@ request processed wins**. The **talker mints the `transmission_id`** (§12.4).
   nothing else); the id of a request answered `floor_busy` or `error` was never granted, but a
   client MUST still use a **new** id for its next request. A `floor_request` while the peer is not
   joined is granted to the requester alone (§13.7); one before the `answer` or on a self page →
-  `error no_peer`. A `floor_request` from the current talker is ignored. A revoked
-  device's request is refused with close `4403` (§11.9).
+  `error no_peer`. A `floor_request` processed while the server is ending the session (the idle
+  timer has fired) is also answered `error no_peer`; `session_end {reason: "idle"}` normally
+  follows. A `floor_request` from the current talker is ignored. A revoked device's request is
+  refused with close `4403` (§11.9).
+- The server checks a `floor_request` in this order and answers with the first that applies:
+  revoked device (close `4403`), malformed id (`bad_transmission_id`), `no_peer`, an id already
+  granted in this session (`bad_transmission_id`), a request from the current talker (ignored),
+  floor held (`floor_busy`). Otherwise it grants the floor.
 - `floor_release {transmission_id}`: from the current talker with the current id, it frees the
   floor and the server sends `floor_released {talker, transmission_id, reason: "released"}` to
   **both**. A release from anyone else, or with another id (a stale message that crossed the

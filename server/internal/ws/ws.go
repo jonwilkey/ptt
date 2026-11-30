@@ -1,20 +1,12 @@
-// Package ws serves the live-talk WebSocket of docs/protocol.md section 11: authentication
-// (hello), joining the session of a page, the session lifecycle with its timers, ping/pong,
-// revocation and the per-socket ordered send queue.
+// Package ws serves the live-talk WebSocket specified in docs/protocol.md sections 11 and 13.
 //
-// A Hub owns every socket. Its state (sockets by device, sessions by page) is guarded by one
-// mutex, mu; a socket's outbound queue has its own, leaf mutex, so the hub may enqueue while it
-// holds mu and nothing ever waits on a network write or the database under mu. The page
-// lifecycle (internal/pages) and the hub reach each other through two small interfaces:
-// pages.Notifier (page transitions into the hub, implemented by *Hub) and Ender (session ends
-// out of the hub, implemented by *pages.Service), so the two packages do not import each other.
-//
-// Floor control and frame relay (protocol sections 11.6 and 11.7) live in floor.go, the
-// transmission buffer (section 13.3) in buffer.go and its delivery to the listener
-// (sections 13.4 and 13.5) in delivery.go; this file authenticates, joins, queues and ends.
+// Locking: Hub.mu guards the hub's maps and every session. A socket's send queue has its own
+// leaf mutex, so the hub may enqueue while holding mu, and nothing waits on a network write or
+// the database under mu. The hub and internal/pages reach each other through pages.Notifier
+// and Ender, so the packages do not import each other.
 //
 // Privacy (protocol section 1): nothing here logs, labels a metric with, or audits a page id,
-// session id or device id. The metrics are unlabelled gauges and frame counters.
+// session id or device id.
 package ws
 
 import (
@@ -49,10 +41,9 @@ const (
 	writeTimeout   = 10 * time.Second // one frame to a peer that does not read
 	dbTimeout      = 5 * time.Second  // one lookup on behalf of a message
 
-	// restartGrace is how long after startup a page the hub knows nothing about is presumed to
-	// have a session about to be rebuilt by its participants rejoining (protocol section 11.5).
+	// restartGrace: see Held.
 	restartGrace = idleTimeout
-	// idleRetry is the wait before trying again to end an idle session whose end failed.
+	// idleRetry is the wait before retrying an idle end that failed.
 	idleRetry = 5 * time.Second
 
 	notDeliveredAfter = 30 * time.Second // snapshot: undelivered this long after created_at
@@ -62,10 +53,9 @@ const (
 	maxBinaryBytes  = audioframe.MaxFrameSize
 	maxUnauth       = 64
 
-	// maxQueue is the total entries (control messages and frames) a socket may have queued.
+	// maxQueue counts every queued entry, control messages included.
 	maxQueue = 256
-	// maxQueuedFrames is the frame cap of protocol section 11.7 (500 ms of audio). Frames are
-	// enqueued by the relay (14c); control messages are never dropped.
+	// maxQueuedFrames is the frame cap of protocol section 11.7; control messages are never dropped.
 	maxQueuedFrames = 25
 
 	textRate, textBurst     = 20, 40
@@ -111,15 +101,14 @@ func reasonOf(c websocket.StatusCode) string {
 	}
 }
 
-// Ender ends sessions through the page lifecycle, which owns the database. *pages.Service
-// implements it. A WebSocket session_end and REST cancel are the same Cancel call
-// (protocol section 11.11).
+// Ender ends sessions through the page lifecycle, which owns the database; *pages.Service
+// implements it.
 type Ender interface {
-	// Cancel is REST cancel / the answerer's End / a WebSocket session_end, by deviceID.
+	// Cancel is REST cancel and WebSocket session_end alike (protocol section 11.11).
 	Cancel(ctx context.Context, deviceID, pageID string) error
 	// EndIdle ends an answered page whose session idled out.
 	EndIdle(ctx context.Context, pageID string) error
-	// EndRevoked ends an answered page because deviceID, a participant, was revoked.
+	// EndRevoked ends an answered page because participant deviceID was revoked.
 	EndRevoked(ctx context.Context, deviceID, pageID string) error
 }
 
@@ -153,9 +142,9 @@ type Hub struct {
 	rooms  map[string]*session // page id -> session
 	unauth int                 // sockets that have not completed hello yet
 
-	// relayed and dropped count audio frames from talkers: aggregate only, never labelled.
+	// relayed and dropped count talker frames: aggregate only, never labelled.
 	relayed, dropped atomic.Uint64
-	// clips is the process-wide side of the transmission buffers (buffer.go).
+	// clips is the process-wide side of the transmission buffers.
 	clips *clipStore
 }
 
@@ -190,9 +179,7 @@ func (h *Hub) Sockets() int {
 	return len(h.conns)
 }
 
-// Sessions is the number of live talk sessions, for the active-sessions gauge: answered pages
-// (not a self page) that have a session in memory, which exists while a participant is
-// joined or the idle timer is running.
+// Sessions is the number of live talk sessions (answered, not self pages), for the gauge.
 func (h *Hub) Sessions() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -214,8 +201,8 @@ func (h *Hub) Start() {
 	}()
 }
 
-// Shutdown stops accepting upgrades, closes every socket with 4503 (the clients reconnect and
-// join again, protocol section 11.5) and waits for them until ctx ends.
+// Shutdown stops accepting upgrades, closes every socket with 4503 (protocol section 11.5)
+// and waits for them until ctx ends.
 func (h *Hub) Shutdown(ctx context.Context) {
 	h.mu.Lock()
 	h.closed = true
@@ -238,9 +225,8 @@ func (h *Hub) Shutdown(ctx context.Context) {
 	}
 }
 
-// ServeHTTP upgrades GET /v1/ws. The per-IP upgrade rate limit is applied before it (in
-// httpapi); this applies the cap on unauthenticated sockets. Credentials are never in the
-// upgrade: the token arrives in the first frame (protocol section 11.1).
+// ServeHTTP upgrades GET /v1/ws (protocol section 11.1). httpapi applies the per-IP upgrade
+// rate limit before it; this applies the cap on unauthenticated sockets.
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	if h.closed || h.unauth >= maxUnauth {

@@ -7,11 +7,9 @@ import (
 	"github.com/jonwilkey/ptt/server/internal/audioframe"
 )
 
-// The server's transmission buffer of protocol section 13.3: every transmission granted, held
-// in memory only, until its listener has heard it, it is evicted, or
-// the session ends. This file is the data and its accounting (the caps and eviction); delivery
-// to the listener, which needs the sockets, is in delivery.go. Everything here is guarded by the
-// hub's mu, except the metric counters, which are atomics so the metrics scrape takes no lock.
+// The transmission buffer of protocol section 13.3: data and accounting (caps, eviction).
+// Delivery is in delivery.go. Guarded by the hub's mu, except the metric counters, which are
+// atomics so the metrics scrape takes no lock.
 
 // Bounds of protocol sections 13.3 and 13.10.
 const (
@@ -123,9 +121,9 @@ func (b *txBuffer) grant(id [audioframe.IDSize]byte, idStr, talker, listener str
 	return t
 }
 
-// hold keeps frame as t's next one (the caller checked seq == next and the 3000 bound, and
-// counts it in next), evicting oldest first until it fits under the session and process caps. It reports false,
-// holding nothing, when it cannot fit; the caller then closes t (section 13.3, Caps).
+// hold keeps frame as t's next one (the caller checked seq and counts it in next), evicting
+// oldest first to fit the caps. It reports false, holding nothing, when it cannot fit (protocol
+// section 13.3, Caps).
 func (b *txBuffer) hold(t *transmission, frame []byte) bool {
 	n := int64(len(frame))
 	for b.charged+n > sessionCapBytes {

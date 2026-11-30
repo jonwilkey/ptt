@@ -1,10 +1,7 @@
-// Package pages implements the page lifecycle of docs/protocol.md sections 6 to 9: creating a
-// page, the delivered / acknowledge / answer / cancel transitions, the timers that re-push and
-// miss pages, and the FCM fan-out each transition produces.
+// Package pages implements the page lifecycle of docs/protocol.md sections 6 to 9.
 //
-// The state machine lives in SQLite (the active_pages row), so a restart loses nothing: the
-// scheduler derives every deadline from the rows. Pushes go out after the transaction commits,
-// on background goroutines with bounded concurrency, and never delay an HTTP response.
+// State lives in SQLite (the active_pages row). Pushes go out after the transaction commits, on
+// background goroutines with bounded concurrency, and never delay an HTTP response.
 //
 // Privacy (protocol section 1): nothing here logs, labels a metric with, or audits a page id,
 // session id, sender or recipient.
@@ -233,10 +230,8 @@ func (s *Service) Create(ctx context.Context, caller Caller, req CreateRequest) 
 		if err != nil {
 			return err
 		}
-		// A session id is unique among active pages (protocol section 11.4): the WebSocket join
-		// finds the page by it. The retry of this very page returned above; a tombstoned page
-		// holds nothing. The unique index is the backstop; the write lock of this transaction
-		// makes the check exact.
+		// Session id uniqueness (protocol section 11.4). The unique index is the backstop; this
+		// transaction's write lock makes the check exact.
 		if _, err := q.GetActivePageBySession(ctx, req.SessionID); err == nil {
 			return ErrConflict
 		} else if !errors.Is(err, sql.ErrNoRows) {
@@ -284,9 +279,8 @@ func (s *Service) Create(ctx context.Context, caller Caller, req CreateRequest) 
 	return res, nil
 }
 
-// checkRequest applies the request-only checks of protocol section 7: field formats, and that
-// the envelope matches the request and the caller. The server does not verify the signature
-// (protocol section 7): receivers do, against their own verified roster.
+// checkRequest applies the request-only checks of protocol section 7. It does not verify the
+// signature; receivers do.
 func (s *Service) checkRequest(caller Caller, req CreateRequest) (signed.Object, Envelope, error) {
 	if !wire.ValidUUID(req.ID) || !wire.ValidUUID(req.To) || !wire.ValidUUID(req.SessionID) ||
 		(req.Level != LevelNormal && req.Level != LevelUrgent) {
@@ -307,9 +301,8 @@ func (s *Service) checkRequest(caller Caller, req CreateRequest) (signed.Object,
 	return obj, env, nil
 }
 
-// liveRecipients resolves the envelope's keys: every id must be a device of the addressed user
-// (else the request is invalid) with the same is_test as the sender, so a page never crosses
-// the test/real boundary; revoked devices are dropped.
+// liveRecipients resolves the envelope's keys (protocol section 7). A page never crosses the
+// is_test boundary; revoked devices are dropped.
 func liveRecipients(ctx context.Context, q *sqlcdb.Queries, env Envelope, senderID string) ([]string, error) {
 	sender, err := q.GetDeviceForRoster(ctx, senderID)
 	if err != nil {
@@ -349,8 +342,8 @@ func (s *Service) endPage(ctx context.Context, q *sqlcdb.Queries, id string, now
 	})
 }
 
-// failPage ends a page whose every initial push failed permanently and tells the sender. It
-// does nothing if the page moved on in the meantime (a device reported it, or it has ended).
+// failPage ends a page whose every initial push failed permanently. It does nothing if the page
+// moved on meanwhile.
 func (s *Service) failPage(ctx context.Context, id, sender string) {
 	now := s.clk.Now()
 	failed := false

@@ -14,15 +14,12 @@ import (
 
 // Timers of protocol section 8.
 const (
-	// FirstRepush and SecondRepush are measured from creation: an undelivered page is pushed
-	// again, and the sender told not_delivered, at each.
+	// FirstRepush and SecondRepush are measured from creation.
 	FirstRepush  = 30 * time.Second
 	SecondRepush = 2 * time.Minute
-	// MissedAfter is how long a normal page may go unanswered. Urgent pages never time out.
+	// MissedAfter applies to normal pages; urgent pages never time out.
 	MissedAfter = 15 * time.Minute
-	// AnsweredTTL is the 15-minute cap on an answered page whose two participants never joined
-	// its session together (protocol sections 8 and 11.5). Once they have, the WebSocket idle
-	// timer bounds the session instead and the scheduler leaves the page alone (Notifier.Held).
+	// AnsweredTTL applies only until both participants join (protocol section 11.5, Notifier.Held).
 	AnsweredTTL = 15 * time.Minute
 
 	// maxTick caps the scheduler's sleep, so it also notices pages created while it sleeps.
@@ -40,9 +37,8 @@ const (
 	stepExpire      // an answered page reached its time limit
 )
 
-// timers is the part of a page row every deadline is derived from. There is no stored
-// "next deadline": it is a pure function of these columns, so a restart (or a row changed by an
-// API call) can never leave a stale one behind.
+// timers is the part of a page row every deadline is derived from. No deadline is stored, so a
+// restart or an API change cannot leave a stale one.
 type timers struct {
 	level        string
 	state        string
@@ -52,10 +48,9 @@ type timers struct {
 	answeredAt   sql.NullInt64
 }
 
-// nextStep returns the earliest step still ahead of (or due for) the page and when it is due.
-// push_attempts counts the page pushes sent so far, the initial one included. If the page's
-// end (missed, expiry) is already due at now, it wins over any re-push that is also due, so a
-// server that was down for a long time does not re-ring a page it is about to drop.
+// nextStep returns the earliest step due or ahead (protocol section 8). push_attempts includes
+// the initial push. An end already due wins over a due re-push, so a long outage does not
+// re-ring a page about to be dropped.
 func nextStep(t timers, now time.Time) (step, time.Time) {
 	var (
 		push, end     step
@@ -114,8 +109,7 @@ func (s *Service) Start() {
 }
 
 // Run processes due timers, then sleeps until the next deadline (at most maxTick), until ctx
-// ends. The first pass runs at once, so pages already in the database when the process starts
-// are picked up, including ones whose deadlines passed while it was down.
+// ends. The first pass runs at once, so deadlines that passed during downtime are handled.
 func (s *Service) Run(ctx context.Context) {
 	for {
 		next, ok, err := s.RunDue(ctx)
@@ -136,8 +130,7 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 // RunDue performs every step that is due now and reports the earliest deadline still ahead.
-// A step can make another due (a restart after a long outage owes several), so it repeats
-// until a pass does nothing.
+// It repeats until a pass does nothing, since a step can make another due.
 func (s *Service) RunDue(ctx context.Context) (next time.Time, ok bool, err error) {
 	for {
 		pages, err := s.q.ListPageTimers(ctx)
@@ -183,11 +176,9 @@ func (s *Service) runStep(ctx context.Context, id string) (bool, error) {
 		st  step
 		p   sqlcdb.ActivePage
 	)
-	// Do not start a step once shutting down: a re-push counted in the database but dropped by
-	// dispatch would be lost. A Close that lands between this check and dispatch below can
-	// still drop one step's pushes; the page stays in the database, and after the restart the
-	// scheduler's first pass handles whatever is then due (a dropped re-push is not repeated,
-	// at worst the sender misses one not_delivered).
+	// Do not start a step once shutting down: a re-push counted but dropped by dispatch is
+	// lost (it is not repeated after restart). A Close between this check and dispatch can still
+	// drop one step's pushes; at worst the sender misses one not_delivered.
 	if s.isClosed() {
 		return false, nil
 	}
@@ -208,7 +199,7 @@ func (s *Service) runStep(ctx context.Context, id string) (bool, error) {
 		}
 		did = true
 		if st == stepRepush {
-			// Past both deadlines (an outage): one re-ring covers both.
+			// Past both deadlines: one re-push covers both (protocol section 8).
 			attempts := p.PushAttempts + 1
 			if p.PushAttempts == 1 && !now.Before(time.UnixMilli(p.CreatedAt).Add(SecondRepush)) {
 				attempts = 3
@@ -239,9 +230,8 @@ func (s *Service) runStep(ctx context.Context, id string) (bool, error) {
 	return true, nil
 }
 
-// repush sends the page to its recipients again and tells the sender it was not delivered. It
-// re-reads the page first and does nothing unless it is still ringing and undelivered. If
-// nobody could be reached the page fails, as after a failed initial push.
+// repush re-sends the page (protocol section 8). It re-reads the page first and does nothing
+// unless it is still ringing and undelivered.
 func (s *Service) repush(ctx context.Context, id string) {
 	p, err := s.q.GetActivePage(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
