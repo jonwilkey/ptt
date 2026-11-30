@@ -158,8 +158,28 @@ class AlertSettingsViewModelTest {
         waitFor("request") { vm.ui.value.permissionRequest != null }
         vm.permissionRequested()
         vm.permissionResult(false)
-        waitFor("message") { vm.ui.value.message == AlertMessage.SOUND_UNUSABLE }
+        waitFor("message") { vm.ui.value.message == AlertMessage.PERMISSION_DENIED }
         assertEquals(AlertSoundChoice.Default, stored().normalSound)
+    }
+
+    @Test
+    fun leavingTheScreenClearsTheMessageAndAPendingPick() {
+        vm.setUrgentVibration(AlertVibration.OFF)
+        waitFor("vibration off") { stored().urgentVibration == AlertVibration.OFF }
+        vm.soundPicked(AlertLevel.URGENT, AlertSoundChoice.Off)
+        waitFor("message") { vm.ui.value.message == AlertMessage.URGENT_SILENT }
+        vm.clearUi()
+        assertNull(vm.ui.value.message)
+
+        val uri = "content://media/external/audio/5"
+        reader.answers[uri] = SoundAccess.NEEDS_PERMISSION
+        vm.soundPicked(AlertLevel.NORMAL, AlertSoundChoice.Custom(uri))
+        waitFor("request") { vm.ui.value.permissionRequest != null }
+        vm.clearUi()
+        assertNull(vm.ui.value.permissionRequest)
+        vm.permissionResult(true)
+        assertEquals(AlertSoundChoice.Default, stored().normalSound)
+        assertNull(vm.ui.value.message)
     }
 
     @Test

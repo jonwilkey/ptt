@@ -15,7 +15,6 @@ import com.example.ptt.data.NormalRepeat
 import com.example.ptt.data.SettingsRepository
 import com.example.ptt.data.UrgentGap
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +29,7 @@ import kotlinx.coroutines.withContext
 enum class AlertLevel { NORMAL, URGENT }
 
 /** Why a settings change was refused; shown inline on the screen. */
-enum class AlertMessage { URGENT_SILENT, SOUND_UNUSABLE }
+enum class AlertMessage { URGENT_SILENT, SOUND_UNUSABLE, PERMISSION_DENIED }
 
 /** Whether the app can open a picked sound's URI. */
 enum class SoundAccess { READABLE, NEEDS_PERMISSION, UNUSABLE }
@@ -47,7 +46,7 @@ interface SoundReader {
  * Test-opens the URI the way the alert service will. Built-in sounds open without a permission; sounds the
  * user added need the media-read permission.
  */
-class AndroidSoundReader @Inject constructor(@ApplicationContext private val context: Context) : SoundReader {
+class AndroidSoundReader(private val context: Context) : SoundReader {
     override val permission: String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_AUDIO
@@ -75,6 +74,7 @@ class AndroidSoundReader @Inject constructor(@ApplicationContext private val con
 data class AlertUi(val message: AlertMessage? = null, val permissionRequest: String? = null)
 
 /** Drives Settings: Alerts (ADR 0017). Urgent sound Off together with vibration Off is never stored. */
+@Suppress("TooManyFunctions")
 @HiltViewModel
 class AlertSettingsViewModel @Inject constructor(
     private val repository: SettingsRepository,
@@ -125,6 +125,10 @@ class AlertSettingsViewModel @Inject constructor(
         }
     }
 
+    /** True when the app can open [uri] now; runs the check off the main thread. */
+    suspend fun isReadable(uri: String): Boolean =
+        withContext(Dispatchers.IO) { reader.check(uri) } == SoundAccess.READABLE
+
     /** The screen has started the permission request. */
     fun permissionRequested() = _ui.update { it.copy(permissionRequest = null) }
 
@@ -133,13 +137,20 @@ class AlertSettingsViewModel @Inject constructor(
         val (level, uri) = pending ?: return
         pending = null
         viewModelScope.launch {
-            val readable = granted && withContext(Dispatchers.IO) { reader.check(uri) } == SoundAccess.READABLE
-            if (readable) {
+            if (!granted) {
+                _ui.value = AlertUi(AlertMessage.PERMISSION_DENIED)
+            } else if (withContext(Dispatchers.IO) { reader.check(uri) } == SoundAccess.READABLE) {
                 store(level, AlertSoundChoice.Custom(uri))
             } else {
                 _ui.value = AlertUi(AlertMessage.SOUND_UNUSABLE)
             }
         }
+    }
+
+    /** The screen was entered or left: drop any refusal message and a half-finished permission request. */
+    fun clearUi() {
+        pending = null
+        _ui.value = AlertUi()
     }
 
     fun resetToDefaults() {

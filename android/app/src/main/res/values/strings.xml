@@ -48,8 +48,15 @@
     <string name="alerts_sound_off">Off</string>
     <string name="alerts_sound_default">Default</string>
     <string name="alerts_sound_custom">Chosen sound</string>
-    <string name="alerts_change_normal_sound">Change normal sound</string>
-    <string name="alerts_change_urgent_sound">Change urgent sound</string>
+    <string name="alerts_sound_choose">Choose…</string>
+    <string name="alerts_sound_unavailable">Default (chosen sound unavailable)</string>
+    <string name="alerts_permission_denied">Allow access to audio files to use your own sounds.</string>
+    <string name="alerts_cd_normal_sound">Normal sound: %1$s</string>
+    <string name="alerts_cd_urgent_sound">Urgent sound: %1$s</string>
+    <string name="alerts_cd_normal_vibration">Normal vibration: %1$s</string>
+    <string name="alerts_cd_urgent_vibration">Urgent vibration: %1$s</string>
+    <string name="alerts_cd_normal_repeat">Normal repeat: %1$s</string>
+    <string name="alerts_cd_urgent_gap">Urgent pause: %1$s</string>
     <string name="alerts_picker_normal_title">Normal page sound</string>
     <string name="alerts_picker_urgent_title">Urgent page sound</string>
     <string name="alerts_vibration">Vibration</string>
