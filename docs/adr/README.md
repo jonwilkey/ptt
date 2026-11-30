@@ -40,3 +40,4 @@ ADR that supersedes the old one.
 - [0014 — nightly-security opens issues only for findings a release gate would fail](0014-nightly-security-reports-release-gate-findings.md)
 - [0015 — Every GitHub secret and variable value lives in one sops file](0015-github-secrets-in-sops.md)
 - [0016 — Retire talk protocol 1](0016-retire-talk-protocol-1.md)
+- [0017 — Per-phone alert settings; the app plays page sounds and vibration itself](0017-per-phone-alert-settings.md)
