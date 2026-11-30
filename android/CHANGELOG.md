@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/jonwilkey/ptt/compare/android-v0.6.0...android-v0.6.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **android:** check_in retries when the device token is unavailable ([#106](https://github.com/jonwilkey/ptt/issues/106)) ([423d3df](https://github.com/jonwilkey/ptt/commit/423d3dfa045dfcbed2c04e31ef1e1cf40563202f))
+
 ## [0.6.0](https://github.com/jonwilkey/ptt/compare/android-v0.5.0...android-v0.6.0) (2026-11-29)
 
 
