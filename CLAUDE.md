@@ -21,6 +21,9 @@ an implementer or reviewer.
 Keep `server/` and `android/` changes in separate PRs. release-please lists a squash commit under
 every package whose path it touches, so a mixed PR puts the same entry in both release notes.
 
+Before an android release that touches alerting, answering or audio, run the release device tests in
+docs/runbooks/phones.md.
+
 ## Build daemons
 
 Gradle and Kotlin daemons outlive the builds that start them, and leftovers from several agents

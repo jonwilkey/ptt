@@ -317,8 +317,9 @@ gh issue list --label security             # findings are issues, not alerts on 
 
 ## Android release
 
-1. Merge the android release PR (release-please). `android-release` starts: approve the `release`
-   environment (signs), then the `production` environment (publishes); two approvals.
+1. Close and reopen the android release PR (release-please) so `ci` runs (ADR 0005), then merge
+   it. `android-release` starts. Approve the `release` environment (signs), then the `production`
+   environment (publishes).
    `scripts/pr-status.sh <pr>` shows the PR's checks.
 2. Check: `dc exec pttd /pttd admin status` shows `app latest: <version>`, and a phone's
    self-update installs it within a day (or on the next app start).

@@ -8,7 +8,7 @@ Step-by-step operational runbooks, expanding the runbook table in `docs/spec.md`
 | [operations.md](operations.md) | When something breaks, for key rotation, and the maintenance calendar |
 | [rollback-drill.md](rollback-drill.md) | Yearly: break production on purpose and watch it roll back |
 | [restore-drill.md](restore-drill.md) | Yearly: restore a Vultr backup onto an isolated scratch VPS |
-| [family-rollout.md](family-rollout.md) | Once per rollout: reset, enroll every phone from the release APK, run the acceptance tests |
+| [phones.md](phones.md) | When a phone is added or replaced; before releases that touch alerting, answering or audio |
 | [../how-to-use.md](../how-to-use.md) | One printed page for the family: how to page, answer and talk |
 
 ## Scripts
