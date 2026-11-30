@@ -28,7 +28,7 @@ sealed interface GrantOutcome {
  * Take the key with `SessionKeys.copy(pageId)` (atomic with `clear`, never a zeroed key); an all-zero
  * or wrong-sized key is refused with [ProtocolException].
  *
- * Wiring (milestone 4, TalkService): on the PTT button down send `floor_request {requestFloor()}`;
+ * Wiring (TalkService): on the PTT button down send `floor_request {requestFloor()}`;
  * route `floor_granted` / `floor_released` / `floor_busy` / `error` / `peer_joined` to the matching
  * `on...` method; on [GrantOutcome.SendRelease] send `floor_release`; on [GrantOutcome.Transmit] seal
  * each 20 ms Opus packet with [FrameSealer.seal] and send it as a binary frame; on button up send

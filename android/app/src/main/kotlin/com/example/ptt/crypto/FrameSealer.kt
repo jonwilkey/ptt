@@ -4,7 +4,7 @@ package com.example.ptt.crypto
  * Talker side of one transmission (docs/protocol.md section 12.4 rules 2 and 3): seals Opus packets
  * with seq 0, 1, 2, ... under the key for (session, this device, transmission id). A seq is sealed
  * exactly once, never past [AudioFrame.MAX_SEQ]. Sealed frames are kept (ciphertext only; plaintext
- * is never retained) so milestone 5 can resend the stored frame instead of encrypting again.
+ * is never retained) so a resend can use the stored frame instead of encrypting again.
  *
  * Obtain one from [AudioSession.onFloorGranted]; do not construct it before the grant.
  */
@@ -36,7 +36,7 @@ class FrameSealer internal constructor(val transmissionId: String, private var k
         return frame
     }
 
-    /** The stored wire frame for [seq], for a milestone-5 resend (never re-encrypted), or null. */
+    /** The stored wire frame for [seq], for a resend (never re-encrypted), or null. */
     @Synchronized
     fun stored(seq: Int): ByteArray? = frames.getOrNull(seq)?.copyOf()
 

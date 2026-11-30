@@ -375,7 +375,7 @@ class AlertEngineTest {
         assertEquals(1, notices.count("clear:$NORMAL"))
         assertEquals(listOf(OutboxKind.ANSWER), db.outboxDao().all().map { it.kind })
         assertEquals("answered", rig.repo.current()?.state)
-        // The session key stays for the live session (milestone 4).
+        // The session key stays for the live session.
         assertTrue(keys.has(NORMAL))
         assertNotNull(rig.repo.current())
     }

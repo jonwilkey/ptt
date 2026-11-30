@@ -6,7 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Session keys of pages this phone received, by page id. Memory only: a key is never written to Room or
  * DataStore (spec, Security), and it is cleared and zeroed when its page ends. The live audio session
- * (milestone 4) reads it from here.
+ * reads it from here.
  */
 class SessionKeys {
     private val keys = ConcurrentHashMap<String, ByteArray>()

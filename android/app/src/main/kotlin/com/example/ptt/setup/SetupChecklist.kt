@@ -73,7 +73,7 @@ fun interface ChecklistSource {
 
 /**
  * Evaluates the checklist on demand ([refresh]) and exposes the latest result as [state] (the widget badge
- * of milestone 3 collects it). Call [refresh] on every app start and resume.
+ * collects it). Call [refresh] on every app start and resume.
  */
 class SetupChecklist(
     private val probe: SystemProbe,
