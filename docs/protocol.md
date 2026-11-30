@@ -1,17 +1,15 @@
-# Wire protocol — milestones 2, 4, 5 and 6 (enrollment, paging, live talk, clip fallback and app updates)
+# Wire protocol (enrollment, paging, live talk, clip fallback and app updates)
 
-This is the wire-format contract shared by the Go server (`pttd`) and the Android app for
-milestone 2 (enrollment and paging), milestone 4 (live talk), milestone 5 (clip fallback) and
-milestone 6 (check-in and app updates). It covers the REST API, the page state machine, the FCM
-data messages (§1-§10), the WebSocket control protocol and the end-to-end-encrypted audio frames
-of live talk (§11-§12), clip fallback, which is protocol 2 of the WebSocket (§13), and app
-updates (§14). Where this document lists more than
+This is the wire-format contract shared by the Go server (`pttd`) and the Android app. It covers
+the REST API, the page state machine, the FCM data messages and the daily check-in (§1-§10), the
+WebSocket control protocol and the end-to-end-encrypted audio frames of live talk (§11-§12), clip
+fallback (§13), and app updates (§14). Where this document lists more than
 [`spec.md`](spec.md) (for example the FCM message list in §9), it **extends** the spec; the spec
 remains authoritative for everything this document does not cover.
 
 **Scope.** This document covers enrollment, paging, live talk, clip fallback, the daily
 `check_in` (§9) and the in-app-update endpoints (§14). How an APK reaches the server, the
-monitoring that consumes `check_in` replies, and the other operations of milestone 6 are in
+monitoring that consumes `check_in` replies, and the other operations are in
 [`operations.md`](operations.md).
 Test devices and two pre-provisioned test accounts are server-side details; they never appear in
 `GET /v1/contacts` or in the family roster, and this document does not give them a wire form.
@@ -556,13 +554,9 @@ key for its **own** device, in a separate signed object, the **sender key**, sig
 - The strict payload rules of §3 apply; every field is required, `format` is `1`, the three ids
   are canonical UUIDs and `key` decodes to exactly 80 bytes.
 - It is **not** part of the envelope. The envelope's format stays `1` and receivers never see the
-  sender key: a milestone-4 receiver parses the envelope strictly (exactly the fields above, format
-  1) and would drop a page whose envelope carried anything new, and a sender cannot know which app
-  version each recipient device runs. A separate field in `POST /v1/pages` would break paging on a
-  server rolled back to milestone 4 (its request parser is strict too). So the sender key travels
-  on the protocol-2 WebSocket (`sender_key`, §13.7), whose `hello` already negotiates; a server
-  that answers protocol 1 never gets one, and has no `GET /v1/pages/{id}` route, so the sender
-  simply cannot recover (as in milestone 4).
+  sender key. Receivers parse the envelope strictly (exactly the fields above, format 1), so a new
+  envelope field would need a new envelope format. The sender key travels on the WebSocket instead
+  (`sender_key`, §13.7).
 
 The server stores the sender key with the page row (it never decrypts or verifies it) and deletes
 it with the row; the tombstone keeps only the id (§8).
@@ -592,7 +586,7 @@ A page is then **deleted** ("ended") on cancel, on missed, on failed, or on answ
 | No `delivered` within | 30 s → re-push and tell the sender `not_delivered`; re-push again at 2 min |
 | Normal page unanswered (acked or not) | 15 min → **missed** |
 | Urgent page | **never** times out |
-| Answered page, not yet joined by both devices (§11.5) | session ends `idle` **15 min** after the answer (the milestone-2 expiry, kept as the cap) |
+| Answered page, not yet joined by both devices (§11.5) | session ends `idle` **15 min** after the answer (the cap of §11.5) |
 | Answered page, both devices have joined | session ends `idle` after **2 min** with no floor activity (§11.5) |
 
 - Ended pages leave a **tombstone** (id only) for **24 h**, so a late idempotent `POST /v1/pages`
@@ -650,7 +644,7 @@ fields listed below. Field names never use FCM reserved keys (`from`, `message_t
 | `page_state` | sender device | normal | `page_id`, `state`: `delivered` \| `acknowledged` \| `not_delivered` \| `missed` \| `failed` \| `ended` |
 | `roster` | all non-revoked devices | normal | `version` |
 | `test` | one device (`pttd admin test-push`) | high | — (a "Test push" notification) |
-| `check_in` | all non-revoked, non-test devices with an FCM token (milestone 6) | normal | — (see "`check_in`" below) |
+| `check_in` | all non-revoked, non-test devices with an FCM token | normal | — (see "`check_in`" below) |
 
 - **Every high-priority message must lead to a visible notification change.**
 - **`page_cancel` still shows something:** the phone replaces the page notification with a short
@@ -743,9 +737,14 @@ session is active. The upgrade is on the same TLS origin as the REST API (`wss:/
   socket starts with no session; the old socket's participation ends (the peer sees `peer_left`)
   and the device must `join` again. A client that gets `4409` must not reconnect on its own.
 
-**Versioning.** `hello` carries an integer `protocol` in both directions; **`1` is milestone 4
-(§11-§12) and `2` is milestone 5, which adds clip fallback (§13)**. The client sends the highest it
-speaks; the server replies with
+**Versioning.** `hello` carries an integer `protocol` in both directions. **The current protocol
+is `2`**, live talk (§11-§12) with clip fallback (§13), and it is also the minimum. Protocol 1
+(live talk without clip fallback) is retired
+([ADR 0016](adr/0016-retire-talk-protocol-1.md)). A server MUST close a `hello` whose `protocol`
+is below 2 with `4400`, and a client MUST treat a server `hello` whose `protocol` is below 2 as a
+protocol error and close the socket.
+
+The client sends the highest protocol it speaks; the server replies with
 `min(client's, its own highest)`, and from then on:
 
 - the server never sends a message `type`, field, or enum value (a `state`, `reason` or `code`)
@@ -756,12 +755,12 @@ speaks; the server replies with
   generic end of the session (the same as `ended_by_peer`), an unknown `floor_released.reason` as
   `released`, an unknown `error.code` as non-fatal, and an unknown `page_state.state` as no change.
 
-Milestone 5 therefore ships as `protocol` 2: its new types (§13.2) are sent only to clients that
-announced 2. **Rollback and the 30-day rule:** a server rolled back to the previous release answers
-a newer app with its lower `protocol` and the app falls back; and for 30 days after any protocol
-bump the new server must still serve the previous protocol and the new app must still speak it, so
-that a rollback of either side (or a phone that has not updated yet) keeps working. Remove support
-for a protocol only after that window.
+These rules exist for the next protocol bump. **Rollback and the 30-day rule:** a server rolled
+back to the previous release answers a newer app with its lower `protocol` and the app falls back;
+and for 30 days after any protocol bump the new server must still serve the previous protocol and
+the new app must still speak it, so that a rollback of either side (or a phone that has not
+updated yet) keeps working. Remove support for a protocol only after that window, and record the
+new minimum by ADR.
 
 **Close codes.** The server closes with a code and a short fixed reason token (the name in the
 table), never with text derived from client input. After a `session_end` (§11.5) it closes with
@@ -770,7 +769,7 @@ table), never with text derived from client input. After a `session_end` (§11.5
 | Code | Name | Meaning | Client reaction |
 | --- | --- | --- | --- |
 | `1000` | `normal` | Normal closure (after `session_end`, or a client closing) | — |
-| `4400` | `protocol_error` | Malformed JSON or shape (including a malformed `hello`), unknown or out-of-state message, malformed binary frame (§12.1) | Fix the bug; reconnect with backoff only if the session is still active |
+| `4400` | `protocol_error` | Malformed JSON or shape (including a malformed `hello`, or one whose `protocol` is below 2), unknown or out-of-state message, malformed binary frame (§12.1) | Fix the bug; reconnect with backoff only if the session is still active |
 | `4401` | `unauthorized` | `hello` token not a valid 43-character b64u, or unknown, or revoked (one code for all three) | Stop; treat like REST `401` |
 | `4403` | `revoked` | The device was revoked while connected (§11.9) | Stop; treat like REST `401` |
 | `4408` | `timeout` | No `hello` within 10 s, no successful `join` within 30 s of `hello`, no message at all for 30 s, or a peer not reading its socket (§11.7) | Reconnect with backoff if the session is still active |
@@ -784,7 +783,7 @@ table), never with text derived from client input. After a `session_end` (§11.5
 
 IDs are canonical UUIDs; `server_time` is an integer in unix milliseconds; `t` is an opaque client
 clock value (an integer, 0 to 2^53−1; monotonic milliseconds on Android) that the server echoes
-unchanged and never interprets; `protocol` is an integer of at least 1.
+unchanged and never interprets; `protocol` is an integer of at least 2 (§11.1).
 
 **Client → server**
 
@@ -813,15 +812,13 @@ unchanged and never interprets; `protocol` is an integer of at least 1.
 | `pong` | `t`, `server_time` | Answer to `ping` |
 
 `error.code` is one of `not_found` (a `join` for a page that does not exist, has ended, or is not
-yours to join — one code for all three), `no_peer` (`floor_request` while the other participant has
-not joined, or on a self page, §11.4; narrower in protocol 2, §13.7) or `bad_transmission_id`
+yours to join — one code for all three), `no_peer` (`floor_request` before the `answer` or on a self
+page, §11.4, §11.5, §13.7) or `bad_transmission_id`
 (`floor_request` with a `transmission_id` that is not a canonical lowercase version-4 UUID, or one
-already used in this session, §11.6; in protocol 2 also a `resume` with no open transmission to
-resume, §13.6).
+already used in this session, §11.6; also a `resume` with no open transmission to resume, §13.6).
 
-**Protocol 2** adds `heard`, `resume`, `sender_key` (client → server), `listener_gap`, `clip`, `resume_from`
-(server → client) and a `clip` field on `floor_request`; they exist only on protocol-2 sockets
-(§13.2). A protocol-1 server treats the new client types as unknown (`4400`).
+**Clip fallback** adds `heard`, `resume`, `sender_key` (client → server), `listener_gap`, `clip`,
+`resume_from` (server → client) and a required `clip` field on `floor_request` (§13.2).
 
 ### 11.3 Authentication (`hello`)
 
@@ -829,7 +826,7 @@ resume, §13.6).
    server closes with `4408` otherwise. Before `hello` the server accepts nothing else, at most 512
    bytes, and caps unauthenticated sockets at 64 (more upgrades → `503 unavailable`, §1). A binary frame before
    `hello` is `4400`.
-2. **Not valid strict JSON, wrong keys or types, `protocol` not an integer ≥ 1, or an invalid
+2. **Not valid strict JSON, wrong keys or types, `protocol` not an integer ≥ 2 (§11.1), or an invalid
    `app_version` → close `4400`, no audit row.**
 3. **`token` not a valid strict b64u of exactly 32 bytes (43 characters) → close `4401`, no audit
    row.**
@@ -874,8 +871,7 @@ On success the server sends the joiner, in order:
 
 and sends the other participant `peer_joined {device_id}` (the joiner).
 
-On a protocol-2 socket, clips of what the joiner missed follow the snapshot (§13.4); they are not
-part of it.
+Clips of what the joiner missed follow the snapshot (§13.4); they are not part of it.
 
 The server processes a
 socket's messages in order, so a client may send `floor_request` right behind `join`;
@@ -887,7 +883,7 @@ The server treats a `join` there as sender-only; there is no second participant,
 the sense of §11.5 and no floor (`floor_request` → `error no_peer`). The app does not open the talk
 screen for a self page, so in practice it never joins.
 
-**Server changes for 14b.** The `answered_by` column already exists (migration `00003`), so the
+**Server storage of the answer.** The `answered_by` column already exists (migration `00003`), so the
 answering device needs no schema change. `session_id` is only indexed, not unique: it must be
 **unique among all active pages**. `POST /v1/pages` returns `409 conflict` when a *different* page
 id, still active, already uses the `session_id` (a retry with the same page id is the idempotent
@@ -919,15 +915,15 @@ joined — and the recipients' devices are told by FCM `page_cancel`, §8.)
 same time, for the first time) and is reset to 2 minutes by every `floor_granted` and every
 `floor_released`. Pings, frames, and joins do not reset it. If a participant's socket drops
 afterwards the timer keeps running; a rejoin within it keeps the session. **The 15-minute cap**
-(the milestone-2 answered-page expiry, kept because it is the only bound while a participant never
+(the same 15 minutes as an unanswered page's expiry; it is the only bound while a participant never
 shows up, for example a sender who swiped the app away and ignores `page_answered`) runs from the
 `answer` and is cancelled the first time both participants are joined together. There is no
 absolute maximum session length while the floor keeps changing hands.
 
 **On end** the server, in this order: **commits** the deletion of the page row (leaving the 24 h
 tombstone, §8), so a crash after this point cannot resurrect the session; then writes `session_end`
-to each joined socket; discards all in-memory session state (floor, timers, send queues, and in
-protocol 2 the transmission buffers, §13.11); and
+to each joined socket; discards all in-memory session state (floor, timers, send queues and the
+transmission buffers, §13.11); and
 closes the sockets with `1000`. The server therefore owns closing; a client that receives
 `session_end` stops sending, discards its session key, and closes if the server has not.
 
@@ -936,7 +932,7 @@ closes the sockets with `1000`. The server therefore owns closing; a client that
 rebuilds the session (the idle timer starts over, an in-progress transmission is lost, and the
 server's record of used transmission ids is gone, which is why nonce safety does not rest on it,
 §12.4). Session keys on the phones are not persisted either, but a phone can unwrap the same
-session key again from its envelope (for example after its process died; in protocol 2 the sender
+session key again from its envelope (for example after its process died; the sender recovers it
 from its sender key, §13.7), so a phone's own state
 cannot be assumed to survive either.
 
@@ -953,7 +949,8 @@ request processed wins**. The **talker mints the `transmission_id`** (§12.4).
   `transmission_id` echoed unchanged. If the floor is held, the requester gets `floor_busy` (and
   nothing else); the id of a request answered `floor_busy` or `error` was never granted, but a
   client MUST still use a **new** id for its next request. A `floor_request` while the peer is not
-  joined → `error no_peer` (a protocol-2 requester is granted instead, §13.7). A `floor_request` from the current talker is ignored. A revoked
+  joined is granted to the requester alone (§13.7); one before the `answer` or on a self page →
+  `error no_peer`. A `floor_request` from the current talker is ignored. A revoked
   device's request is refused with close `4403` (§11.9).
 - `floor_release {transmission_id}`: from the current talker with the current id, it frees the
   floor and the server sends `floor_released {talker, transmission_id, reason: "released"}` to
@@ -966,8 +963,8 @@ request processed wins**. The **talker mints the `transmission_id`** (§12.4).
   clip transmission gets 5 s for both, §13.9),
   **`max_length`** (60 s after the grant), **`disconnected`** (the talker's socket closed or was
   replaced; sent to the peer only).
-- Releasing the floor never ends the session. In protocol 2 a release other than `released` leaves
-  the transmission **open** for its talker to finish (§13.3).
+- Releasing the floor never ends the session. A release other than `released` leaves the
+  transmission **open** for its talker to finish (§13.3).
 - The server does **not** enforce the first-talker rule (the receiver speaks first); that is the
   sender app's concern (spec, "Sending a page").
 
@@ -975,8 +972,8 @@ request processed wins**. The **talker mints the `transmission_id`** (§12.4).
 
 - The **answering device** accepts a `talker` only if it is its own device id or the envelope's
   `from_device`. The **sender** accepts only its own id or the device id of the `peer_joined` that
-  it received, which must be a device in its envelope's `keys` (in protocol 2, its peer, which an
-  accepted `clip` can also set, §13.7). Any other grant is ignored.
+  it received, which must be a device in its envelope's `keys` (its peer, which an accepted `clip`
+  can also set, §13.7). Any other grant is ignored.
 - It plays frames only when `talker` is the **peer**. It sends audio only under the rules of §12.4
   (the grant must answer its own outstanding `floor_request`).
 - A `floor_granted` that names the phone itself **without an outstanding `floor_request` of its
@@ -988,39 +985,34 @@ request processed wins**. The **talker mints the `transmission_id`** (§12.4).
 
 ### 11.7 Frame relay and the send queue
 
-Only the participant holding the floor may send audio. This section is the relay of a
-transmission granted on a protocol-1 socket; a protocol-2 transmission is buffered and delivered
-as §13.3-§13.4 describe, which replace the first bullet below for it, and the 25-frame drop for
-it except toward a protocol-1 listener (§13.1). For
-each binary frame from a joined socket
-the server runs `audioframe.Parse` (§12.1) — a frame that fails it closes the socket with `4400` —
-and then:
+Only a talker granted the floor may send audio, and it sends only the frames of its own
+transmission. For each binary frame from a joined socket the server runs `audioframe.Parse`
+(§12.1) (a frame that fails it closes the socket with `4400`) and then:
 
-- if the sender is the **current talker** and the header's `transmission_id` is the **current**
-  one, it counts as activity for the silence timer (even if the peer has left) and is relayed
-  **byte for byte** to the other participant if that participant is joined;
+- if the header's `transmission_id` names a `live` or `open` transmission of the sender's device,
+  the server accepts the frame as §13.3 describes (it counts as activity for the silence timer
+  while the transmission is `live`, even if the peer has left) and delivers it **byte for byte**
+  to the other participant as §13.4 describes, live or later as a clip;
 - otherwise (not the talker, a stale or unknown `transmission_id`, a socket that has not joined, a
-  floor already released) the frame is **dropped silently**. No `error` is sent: late frames after
-  a `silence` or `max_length` release are normal, and the talker learns of the release from
-  `floor_released`.
+  `closed` transmission) the frame is **dropped silently**. No `error` is sent: late frames are
+  normal, and the talker learns that its transmission is closed from `floor_released` (§13.3).
 
-The server does not look at `seq` beyond `Parse`'s bound: it does not order, deduplicate or
-authenticate frames (it cannot — §12.6), so reordering, delay and replay by the server are possible
+The server reads `seq` only to append a transmission's frames in order (§13.3). It does not
+authenticate frames (it cannot, §12.6), so reordering, delay and replay by the server are possible
 and are handled by the receiver (§12.5).
 
 **One ordered outbound queue per socket** carries control messages and relayed frames alike, in the
 order the server produced them, so `floor_granted` always precedes the frames of its
 transmission and `floor_released` follows the last frame relayed for it. **The limit counts frames
-only:** when **25 frames (500 ms)** are already queued the next frame is dropped (the
-latency target is under 700 ms, so a longer queue would only deliver stale audio; for a
-protocol-2 transmission toward a protocol-2 listener an overflow stops its live relay instead,
-and the listener gets it as a clip, §13.4). **Control messages are never dropped.** A socket
+only:** when **25 frames (500 ms)** are already queued the next frame is not relayed live. The
+latency target is under 700 ms, so a longer queue would only deliver stale audio. The overflow
+stops the transmission's live relay instead, and the listener gets the rest as a clip (§13.4).
+**Control messages are never dropped.** A socket
 whose queue grows past 256 entries in total (a peer that is not reading) is closed `4408`.
 
 ### 11.8 `ping` / `pong`, timeouts
 
-The client sends `ping {t}` every **10 s** while connected (every 2 s while joined on a protocol-2
-socket, §13.9) (and may send one right after `hello`).
+The client sends `ping {t}` every **10 s** while connected (every 2 s while joined, §13.9) (and may send one right after `hello`).
 The server answers at once with `pong {t, server_time}`, echoing `t` unchanged; the client computes
 RTT as `now − t` on the same clock it took `t` from; `t` is never compared with `server_time`. The
 `pong` is queued in order with the socket's other messages (§11.7), so a `ping` sent right behind
@@ -1038,8 +1030,9 @@ count as messages.
   a `hello`, a `join`, and every `floor_request` re-check `revoked_at` first. A revoked device can
   therefore not start a new transmission, and may finish one in progress for up to 5 s.
 - Closing a participant's socket for revocation also ends its session: the other participant gets
-  `session_end ended_by_peer` (§11.5). Whether M2's revoke already ends the revoked device's
-  ringing pages is unchanged by this document.
+  `session_end ended_by_peer` (§11.5).
+- Revoking a device does not end a page that is not yet answered. It ends only a session the
+  device takes part in.
 
 ### 11.10 Limits
 
@@ -1059,13 +1052,10 @@ count as messages.
 - A phone has one page or session at a time (spec); a new session needs a new socket (the old one
   is closed by `1000` after `session_end`).
 
-### 11.12 Milestone 5
+### 11.12 Clip fallback
 
-Clip fallback is protocol 2 and is specified in §13. Milestone 4 prepared for it: it keeps all
-state per `transmission_id`; its talker keeps each sealed frame (never the plaintext) of the
-current transmission in memory, so a resend is a resend of bytes (§12.4); it rejects unknown
-binary types and client message types with `4400`; and it negotiates `protocol` (§11.1), so
-protocol-2 messages reach only clients that announced 2.
+Protocol 1 is retired ([ADR 0016](adr/0016-retire-talk-protocol-1.md)). Clip fallback is specified
+in §13.
 
 ## 12. Audio frames and per-frame encryption
 
@@ -1088,8 +1078,8 @@ offset  size  field
   (`audioframe.MinFrameSize` .. `MaxFrameSize`). An empty packet is never sent.
 - `seq` is at most **4095** (`audioframe.MaxSeq`): a transmission lasts at most 60 s, which is 3000
   frames; the bound limits a receiver's replay state.
-- Type `0x02` is **reserved** and is rejected like any unknown type. Protocol 2 does not use it:
-  a clip is the original `0x01` frames, announced by a `clip` message, because the type byte is
+- Type `0x02` is **reserved** and is rejected like any unknown type. Clip fallback does not use
+  it: a clip is the original `0x01` frames, announced by a `clip` message, because the type byte is
   authenticated and cannot be changed after sealing (§13.2).
 - The server's parser (`server/internal/audioframe`, fuzzed) accepts a frame only if its length is
   in range, its type is `0x01` and `seq ≤ 4095`; a receiver applies the same checks first (§12.5).
@@ -1138,14 +1128,13 @@ session key from the envelope). These rules are normative; every implementation 
 2. **Sending.** A talker MUST NOT send audio unless a `floor_granted` names its own device id as
    `talker` **and** carries the `transmission_id` of its outstanding `floor_request`; every frame
    carries that id. A grant naming it without a matching outstanding request is answered with
-   `floor_release` and no audio (§11.6). In protocol 2 a talker may seal frames before the grant
+   `floor_release` and no audio (§11.6). A talker may seal frames before the grant
    (clip mode, §13.9) but still sends none before it; and after a `resume_from` answering its own
    `resume` it sends the rest of that granted transmission on its new socket (§13.6).
 3. **A (`transmission_id`, `seq`) pair MUST be encrypted at most once.** The talker numbers frames
    from 0 with no gaps and never reuses a `seq`; it MUST NOT encrypt a different plaintext under a
-   pair it has used. In protocol 1 a talker whose socket drops loses the floor (`disconnected`,
-   §11.6) and must send a new `floor_request` with a **new** id. In protocol 2 it can finish the
-   transmission (`resume`, §13.6), and then: it seals each `seq` **exactly once, at capture**, keeps
+   pair it has used. A talker whose socket drops can finish the transmission (`resume`, §13.6), so
+   it seals each `seq` **exactly once, at capture**, keeps
    the sealed bytes, and every send of that `seq` (the first, and any resend after `resume_from`)
    sends **those bytes**, never a fresh encryption. A `resume_from` naming a lower `seq` than the
    talker expects (a server that lost frames, or lies) only makes it send the same bytes again. A
@@ -1159,7 +1148,7 @@ session key from the envelope). These rules are normative; every implementation 
    receiver keeps its existing set of accepted `seq`s for it. An id for which it has seen
    `floor_released` is refused forever, for every talker. A grant naming another talker for an id in
    use, or a grant while another transmission is current and not released, is refused. (This is
-   defence in depth against a lying server; rule 1 is what protects the nonce.) In protocol 2 a
+   defence in depth against a lying server; rule 1 is what protects the nonce.) A
    `clip` for a released id from the **same talker** is accepted and keeps that id's accepted-`seq`
    set, so the seqs it never accepted can still play and the ones it did are replays (§13.8); a
    `floor_granted` for a released id is still refused forever.
@@ -1186,7 +1175,7 @@ the first failure:
 1. length 38 to 1312 (`bad_length`);
 2. `type == 0x01` (`bad_type`);
 3. `seq ≤ 4095` (`bad_seq`);
-4. `transmission_id` equals the current one from `floor_granted`, or, in protocol 2, an id with an
+4. `transmission_id` equals the current one from `floor_granted`, or an id with an
    accepted `clip` and `seq` ≤ its `last_seq` (§13.8) (`wrong_transmission`);
 5. derive the key (§12.2) with the talker from `floor_granted` (or recorded for the clip); AES-256-GCM open with the nonce of
    §12.3 and AAD = the 21-byte header; a tag failure → `decrypt_failed`;
@@ -1214,7 +1203,7 @@ or forge audio, and a family-sized deployment accepts this.
 
 The session key arrives wrapped in the envelope (§7) and stays in memory only (spec: no
 persistence). There is no ratchet in v1 (spec): a stolen device key later decrypts that device's
-captured past sessions. This is accepted by the spec. In protocol 2 the sender also wraps the key
+captured past sessions. This is accepted by the spec. The sender also wraps the key
 for itself (§7, §13.7), so a stolen sender key also decrypts the sessions that device started
 ([ADR 0010](adr/0010-sender-wraps-session-key-for-itself.md)); the copy lives on the server only
 while the page does.
@@ -1232,7 +1221,7 @@ released by a later grant) and the same `seq` under a new transmission id (rule 
 
 ## 13. Clip fallback (protocol 2)
 
-Milestone 5 keeps talk working when live streaming can't keep up (spec, decisions table, "Bad
+Clip fallback keeps talk working when live streaming can't keep up (spec, decisions table, "Bad
 signal"). The server keeps each transmission's frames in memory until the listener confirms
 them, replays what the listener missed as a **clip** when it is back, and lets a talker whose
 socket dropped finish its transmission from where the server's copy ends. No audio is written to
@@ -1243,41 +1232,22 @@ A clip and a resend are made of the §12 frames, **byte for byte**: the bytes th
 once, at capture. Nothing in this section encrypts anything a second time (§12.4 rule 3), and the
 binary frame format is unchanged.
 
-### 13.1 Negotiation and mixed sessions
+### 13.1 Negotiation
 
-Everything in this section applies only on a socket whose `hello` reply carried `protocol` 2, a
-**protocol-2 socket** (§11.1). A protocol-1 socket keeps the milestone-4 behaviour exactly; the
-client types of §13.2 on it are still unknown types (`4400`).
-
-A session can have one participant on each protocol (one phone updated, the other not), and a
-participant can rejoin on a socket with a different protocol. The server therefore decides per
-transmission and per delivery, never per session:
-
-| Situation | Behaviour |
-| --- | --- |
-| The talker was granted on a protocol-1 socket | A milestone-4 transmission end to end: not buffered, never **open** (§13.3), no `listener_gap`, relayed as §11.7 to any listener. Its `floor_request` while the peer is away is `error no_peer`. |
-| The talker was granted on a protocol-2 socket, and the listener is joined on a protocol-1 socket | Relayed live as §11.7 (frames past the 25-frame queue are dropped, no `listener_gap`, no clip). The server frees the transmission when it closes. The `clip` flag of the request does not stop the live relay, and the 5 s silence allowance of §13.9 still applies. |
-| The talker is on protocol 2 and the listener is not joined | Buffered (§13.3, §13.4). If the listener next joins on a protocol-2 socket it gets the clips. If it joins on a protocol-1 socket, the `closed` transmissions held for it are removed unplayed, and a `live` or `open` one loses its held frames and is relayed as §11.7 for the rest of its life (§13.3, **unbuffered**). |
-| Both on protocol 2 | All of §13. |
-
-A transmission's protocol is the protocol of the socket it was granted on. "The listener's
-protocol" is that of the listener's current joined socket.
-
-The 30-day rule of §11.1 applies: for 30 days after protocol 2 ships, the server still serves
-protocol 1 and the app still speaks it. A protocol-2 app talking to a server that answers
-`protocol` 1 (a rollback) sends only protocol-1 messages and behaves as milestone 4: no buffer
-beyond its own sealed frames, no resume, no clip mode on the wire.
+Clip fallback is part of protocol 2, the minimum protocol (§11.1), so this section applies to
+every socket, every transmission and every session. A server never answers `hello` with a `protocol`
+below 2, and a client closes a socket whose server does (§11.1).
 
 ### 13.2 Messages
 
-New and changed messages. They are sent and accepted only on protocol-2 sockets. The strict-JSON
-rules of §11.1 apply to every client message; `last_seq` is a JSON integer.
+New and changed messages, relative to §11.2. The strict-JSON rules of §11.1 apply to every client
+message; `last_seq` is a JSON integer.
 
 **Client → server**
 
 | `type` | Other fields | Meaning |
 | --- | --- | --- |
-| `floor_request` | `transmission_id`, `clip` (boolean) | As §11.6. `clip: true` asks for a clip transmission (§13.9). In protocol 2 `clip` is required; on a protocol-1 socket the key is not allowed (`4400`). |
+| `floor_request` | `transmission_id`, `clip` (boolean) | As §11.6. `clip: true` asks for a clip transmission (§13.9). `clip` is required; a `floor_request` without it is `4400`. |
 | `heard` | `transmission_id`, `last_seq` (0 to 4095) | The listener has accepted every frame 0 … `last_seq` of that transmission (§13.5) |
 | `resume` | `transmission_id` | The talker asks where to continue its unfinished transmission (§13.6) |
 | `sender_key` | `key` (a signed object, §3, whose payload is the sender key of §7) | From the page's sender: the session key wrapped for itself, kept by the server for `GET /v1/pages/{id}` (§13.7) |
@@ -1286,7 +1256,7 @@ rules of §11.1 apply to every client message; `last_seq` is a JSON integer.
 
 | `type` | Other fields | Meaning |
 | --- | --- | --- |
-| `listener_gap` | `transmission_id` | To the talker only: the listener did not get this transmission live; the server holds it and the listener will get it as a clip if it joins again on protocol 2 within the session. Sent only while the listener's last joined socket was protocol 2, or it has not joined yet (§13.4) |
+| `listener_gap` | `transmission_id` | To the talker only: the listener did not get this transmission live; the server holds it and the listener will get it as a clip if it joins again within the session (§13.4) |
 | `clip` | `talker` (device id), `transmission_id`, `last_seq` (0 to 2999) | To the listener only: the frames of this finished transmission that follow are a replay; `last_seq` is its final frame (§13.4, §13.8) |
 | `resume_from` | `last_seq` (−1 to 2999) | Reply to `resume`: the highest seq the server holds for that transmission, −1 for none (§13.6) |
 
@@ -1295,15 +1265,15 @@ rules of §11.1 apply to every client message; `last_seq` is a JSON integer.
 The `key` object of `sender_key` is parsed as strictly as the message: exactly `payload`, `signer`
 and `sig` (§3).
 
-**Changed meanings in protocol 2.**
+**Meanings that extend §11.**
 
 - `error {code: "bad_transmission_id"}` also answers a `resume` that names no transmission of the
   caller that the server still holds (§13.6). The closed set of `error.code` is unchanged.
-- `floor_released` keeps its four reasons. For the **talker** of a protocol-2 transmission,
-  `released` now means "closed: free your buffer", and `silence`, `max_length` mean "the floor is
+- `floor_released` keeps its four reasons. For the **talker** of a transmission,
+  `released` means "closed: free your buffer", and `silence`, `max_length` mean "the floor is
   gone, but the transmission is still open: finish sending" (§13.6). The talker may therefore get
   two `floor_released` for one id (`silence`, then `released`). The listener still gets one.
-- `no_peer` is narrower: a protocol-2 talker is granted the floor while the peer is away (§13.7).
+- `no_peer` is narrow: a talker is granted the floor while the peer is away (§13.7).
 
 **Why `clip` carries more than §11.2 reserved.** The reserved shape was `clip {transmission_id}`.
 A listener that was away for the whole transmission never saw its `floor_granted`, so it needs
@@ -1320,7 +1290,7 @@ reserved and rejected (§12.1).
 
 ### 13.3 The server's transmission buffer
 
-For every transmission granted on a protocol-2 socket the server keeps, in memory only:
+For every transmission the server keeps, in memory only:
 
 | Field | Meaning |
 | --- | --- |
@@ -1354,10 +1324,10 @@ For every transmission granted on a protocol-2 socket the server keeps, in memor
 
 When an `open` transmission closes and its talker is joined, the server sends the talker
 `floor_released {talker, transmission_id, reason: "released"}`. The listener got its
-`floor_released` when the floor was released and gets nothing more. So a protocol-2 talker
+`floor_released` when the floor was released and gets nothing more. So a talker
 receives `released` exactly when its transmission is closed.
 
-**Accepting a frame** of a protocol-2 transmission (instead of the first bullet of §11.7). A frame
+**Accepting a frame** (the first bullet of §11.7). A frame
 from a joined socket whose header `transmission_id` is a `live` or `open` transmission of that
 socket's device is appended if `seq == next` and `seq ≤ 2999`: `next` grows by one, it counts as
 activity for the silence timer if the transmission is `live`, and it is offered to the listener
@@ -1369,9 +1339,6 @@ device that is not its talker, is dropped silently, as §11.7.
 is removed:
 
 - when it is `closed` and `heard` reaches its last seq;
-- when it closes while the listener's current socket is protocol 1, or after it became
-  unbuffered (below);
-- when the listener joins on a protocol-1 socket, if it is `closed`;
 - when it is evicted (below);
 - at session end (§11.5, §13.11).
 
@@ -1380,18 +1347,6 @@ A transmission that closes with no frames is removed at once (it has nothing to 
 
 Removing frees its frames. The server still keeps the id in the session's set of granted ids
 (§11.6), so the id can never be granted again.
-
-**Unbuffered.** A transmission that is `live` or `open` when the listener joins on a protocol-1
-socket is not removed: the server frees the frames it holds, keeps the rest of its record, and
-marks it **unbuffered** for the rest of its life. Its frames are still accepted as above (so
-`next` keeps counting, the silence timer still sees them and the talker can still `resume`), but
-they are not held: each is relayed as §11.7 to the listener's joined socket, whatever its
-protocol, or dropped if the listener is not joined. It is never replayed and gets no
-`listener_gap`, a `heard` for it frees nothing, and it is removed when it closes, after the
-talker's `floor_released` `released` (States above, §13.6). It is charged only its 512 bytes.
-Removing it at the join instead would make its later frames unknown (Accepting a frame, above):
-the silence release would fire while the talker is still talking, and the talker would
-never get `released`.
 
 **Caps.** Each held transmission is **charged** its frame bytes plus a fixed **512 bytes** of
 overhead (its state, the index, the queue entry), from its grant until it is removed. A grant's
@@ -1436,30 +1391,19 @@ with `sent` below its last seq. Because a talker's `floor_request` closes its pr
 the newest transmission in the queue can be unfinished.
 
 **Live relay.** A frame appended to transmission T (§13.3) is queued at once to the listener, byte
-for byte, when all of these hold: the listener is joined on a protocol-2 socket; T is `live`, not
+for byte, when all of these hold: the listener is joined; T is `live`, not
 `gapped`, and the cursor; `seq == sent + 1`; and fewer than 25 frames are queued to that socket
 (§11.7). Then `sent` becomes `seq`. Otherwise the frame is only buffered and T becomes **`gapped`**:
 live relay of T stops for the rest of T, so the listener never hears T out of order. T is also
 `gapped` from its grant when the listener is not joined at that moment, or when T is a clip
 transmission (§13.9).
 
-With the listener joined on a **protocol-1** socket the frame is relayed as §11.7 instead (§13.1),
-whether or not T is already `gapped`: queued unless 25 frames are already queued, dropped
-otherwise; T never becomes `gapped` for it and `sent` is not tracked. An unbuffered T (§13.3) is
-relayed this way to any listener socket.
-
 **`listener_gap {transmission_id}`** goes to T's talker, once per transmission, at the first
 moment one of T's frames is appended without being relayed live, or at the grant when the
-listener is not joined (queued right after the requester's `floor_granted`). It is sent only when
-the listener's most recent joined socket in this session was protocol 2, or the listener has not
-joined the session yet. It is not sent for a clip transmission (the talker asked for it), nor for
-an unbuffered one. A listener whose last socket was protocol 1 runs an app that will rejoin on
-protocol 1, and then the clip is removed unplayed (§13.3), so "it will play when they're back"
-would be false. A listener that has never joined may still turn out to be on protocol 1; the
-message says only that the server holds the transmission for a protocol-2 return. It is advice
-for the talker's screen only (§13.6).
+listener is not joined (queued right after the requester's `floor_granted`). It is not sent for a
+clip transmission (the talker asked for it). It is advice for the talker's screen only (§13.6).
 
-**Clip replay.** When the listener is joined on a protocol-2 socket and the cursor T is `closed`
+**Clip replay.** When the listener is joined and the cursor T is `closed`
 with `sent` below T's last seq L, the server queues to that socket `clip {talker, transmission_id,
 last_seq: L}` and then T's frames `sent + 1` … L, in seq order, byte for byte as received from the
 talker. Because `sent ≥ heard` (§13.3), a replay never reads below `heard + 1`, so it never needs a
@@ -1505,18 +1449,18 @@ minute after it is fully heard. It sends `heard`:
 It never sends `heard` for its own transmission, before it has accepted seq 0, or with a k lower
 than one it already sent for that id. `heard` is cumulative: a later one covers every earlier one.
 
-On a `heard` from a joined protocol-2 socket for a transmission the server holds whose listener is
+On a `heard` from a joined socket for a transmission the server holds whose listener is
 the caller, the server sets `heard` to the larger of its value and `min(last_seq, next − 1)`,
 sets `sent = max(sent, heard)`, frees the frames up to `heard`, and removes the transmission if it
 is `closed` and fully heard (§13.3). `heard` can run ahead of `sent` when the listener accepted
 frames on an earlier socket; raising `sent` keeps the server from queuing them again, and the
 replay and live relay of §13.4 never read below `heard + 1`. Any other `heard` (an unknown or
-removed id, the caller's own transmission, a protocol-1 transmission) is ignored silently. The server never forwards `heard` to the talker.
+removed id, the caller's own transmission) is ignored silently. The server never forwards `heard` to the talker.
 
 ### 13.6 The talker: buffer, ending, resume
 
 The talker keeps every frame it sealed for its current transmission, as the **sealed bytes**,
-never the plaintext (§11.12 already required this). That is the in-memory transmission buffer of
+never the plaintext (§12.4 rule 3). That is the in-memory transmission buffer of
 the spec: at most 3000 frames (60 s, a few hundred KB). It stops capturing at seq 2999. It sends
 its frames in seq order, from seq 0, with no gaps, and paces them to at most **200 frames in any
 1 s** (§13.10): in live mode they go out as captured (50 / s); after a clip-mode grant or a
@@ -1534,7 +1478,7 @@ the grant as usual. The server's close rule 2 (§13.3) is only a backstop.
 | --- | --- |
 | `floor_granted` for its outstanding `floor_request` | Starts sending from seq 0 |
 | `floor_busy` or `error` for its request | Discards the buffer unsent; the id is never used again (§12.4 rule 1) |
-| `listener_gap` | Screen only, for example "<name> didn't hear this live. It will play when they're back." (the peer was last on protocol 2, or has not joined yet, §13.4). The buffer is unchanged |
+| `listener_gap` | Screen only, for example "<name> didn't hear this live. It will play when they're back." (§13.4). The buffer is unchanged |
 | The user lets go, or seq 2999 is captured | Stops capturing. Once every frame is sent, sends `floor_release {transmission_id}` |
 | `floor_released`, reason `released` | The transmission is closed: frees the buffer and stops capturing; a press still held needs a new `floor_request` |
 | `floor_released`, reason `silence` or `max_length` | The floor is gone (the peer may now talk) but the transmission is open: keeps capturing while the user still presses, keeps sending, and ends with `floor_release` as above. Screen: "Sending as a clip" |
@@ -1543,7 +1487,7 @@ the grant as usual. The server's close rule 2 (§13.3) is only a backstop.
 | `error bad_transmission_id` after `resume` | The server no longer holds that transmission (it was removed, or the server restarted): frees the buffer. Screen: "Not sent" if it had frames the server may lack |
 | `session_end`, or a close it must not reconnect after (`4401`, `4403`, `4409`) | Frees the buffer |
 
-**`resume` at the server.** `resume {transmission_id}` from a joined protocol-2 socket is accepted
+**`resume` at the server.** `resume {transmission_id}` from a joined socket is accepted
 when the caller is the talker of an `open` transmission with that id in this session. The server
 replies `resume_from {last_seq: next − 1}`, restarts the resume window and resets the idle timer
 (§11.5, §13.4); the transmission stays `open`, and frames from `next` on are appended as §13.3 describes.
@@ -1557,7 +1501,7 @@ transmission cannot be resumed: by the time a new socket of the talker has joine
 was closed or replaced (`4409`), which released the floor with `disconnected` and made the
 transmission `open`.
 
-**The floor does not wait for a resume.** The milestone-4 rules release it: `disconnected` when
+**The floor does not wait for a resume.** The rules of §11.6 release it: `disconnected` when
 the server sees the talker's socket close, and `silence` 1 s after the last frame when the socket
 stalls without closing. Only the transmission survives, for the resume window, and the listener
 gets its rest as a clip. Holding the floor for a talker the server cannot reach would block the
@@ -1566,11 +1510,11 @@ belong to a different transmission.
 
 ### 13.7 The floor with the peer away; an answer to a disconnected sender
 
-**Grant with the peer away.** In protocol 2, a `floor_request` from a protocol-2 socket while the
-session exists (after `answer`, §11.5) and the peer is not joined is granted: `floor_granted` goes
-to the requester only, and the transmission is `gapped` from its grant, so `listener_gap` follows
-when §13.4 allows it. `no_peer` remains only for a `floor_request` before the
-`answer`, on a self page, or from a protocol-1 socket. The floor timers of §11.6 apply unchanged.
+**Grant with the peer away.** A `floor_request` while the session exists (after `answer`, §11.5)
+and the peer is not joined is granted: `floor_granted` goes to the requester only, and the
+transmission is `gapped` from its grant, so `listener_gap` follows (§13.4). `no_peer` remains only
+for a `floor_request` before the `answer` or on a self page. The floor timers of §11.6 apply
+unchanged.
 
 **An answer to a disconnected sender** (spec, page lifecycle step 5). The answering device joins
 and talks first while the sender is not connected; its transmissions are buffered and `gapped`.
@@ -1582,7 +1526,7 @@ once).
 
 **The sender key** ([ADR 0010](adr/0010-sender-wraps-session-key-for-itself.md)). To play those
 clips the sender needs the session key, and a sender whose process died (swiped away) has lost it.
-So on a protocol-2 socket the sender sends `sender_key {key}` (§13.2), where `key` is its signed
+So the sender sends `sender_key {key}` (§13.2), where `key` is its signed
 sender key (§7), after **every** successful `join` of its page. The server checks that the caller
 is the page's sender, that `key.signer` is the caller, and that the payload parses strictly (§7)
 with `page_id` and `session_id` equal to the joined page's and `from_device` equal to the caller;
@@ -1620,7 +1564,7 @@ the phone itself is refused (§13.8 step 1).
 
 ### 13.8 Receiving clips
 
-This amends §12.4 rule 4 and §12.5 for protocol 2.
+This extends §12.4 rule 4 and §12.5.
 
 The receiver keeps, for each transmission id it has seen in the session: its talker, its set of
 accepted seqs, its status (`current`, `suspended` or `released`, as §12.4), and, once a clip for
@@ -1682,7 +1626,7 @@ playing and never written to disk.
 
 Clip mode is decided by each phone for itself; the server does not know a phone's mode.
 
-**Measuring.** In protocol 2, while joined to a session, the client sends `ping` every **2 s**
+**Measuring.** While joined to a session, the client sends `ping` every **2 s**
 (10 s otherwise, §11.8). Each `pong` gives one RTT sample; a `ping` with no `pong` after 800 ms
 counts as one sample above 800 ms at that moment, and its `pong`, if it arrives later, is not a
 second sample. A **joined** socket with no message at all from the server for **6 s** is dead:
@@ -1715,7 +1659,7 @@ between frames, instead of 3 s and 1 s (§11.6), because a slow uplink delivers 
 transmission with a playout delay deep enough not to drop late frames; it may hold the whole
 transmission until its `floor_released` and play it as one clip.
 
-In live mode a protocol-2 talker sends `clip: false`, and everything else in this section (the
+In live mode a talker sends `clip: false`, and everything else in this section (the
 buffer, gaps, clips, resume) still applies.
 
 **Testing notes.** The debug build's network impairment setting (spec, Testing) is client-only,
@@ -1724,8 +1668,8 @@ WebSocket, and the simulated frame loss applies to **received** audio frames onl
 outgoing frames would not test anything real: the server appends only `seq == next` (§13.3), so a
 lost outgoing frame stalls the transmission until a resume, which a real network loss does not
 cause (TCP retransmits). Whether 300 ms of delay per direction takes the RTT over the 800 ms
-threshold on LTE is checked on a device in the milestone-5 device test (15e); if it does not, the
-thresholds or the test setting change then, by ADR, not here. The same test checks the 6 s
+threshold on LTE is checked on a device in the clip-mode device test (spec, Testing). If it does
+not, the thresholds or the test setting change by ADR, not here. The same test checks the 6 s
 dead-socket rule on a slow uplink: backlog frames that the talker already handed to the OS send
 buffer (the 16 KB rule of §13.6 bounds only the client's own queue) are sent before its next
 `ping`, so the `pong`, which may be the only server message while the peer is silent, can come
@@ -1736,7 +1680,7 @@ that test shows it misfiring.
 
 | What | Limit |
 | --- | --- |
-| Binary frames received, per socket (§11.10, now for every protocol) | **250 / s** sustained, burst **500**; over it, close `4429` |
+| Binary frames received, per socket (§11.10) | **250 / s** sustained, burst **500**; over it, close `4429` |
 | Talker send rate (client rule) | At most 200 frames in any 1 s, live frames and resends together; backlog frames only while under 16 KB are queued unsent (§13.6) |
 | Clip replay to a listener | Not rate limited; flow-controlled by the listener's queue (at most 25 frames queued, §13.4) |
 | Frames per transmission | 3000 (seq 0 to 2999) |
@@ -1745,10 +1689,10 @@ that test shows it misfiring.
 | Resume window | 30 s (§13.3) |
 | Silence allowance of a clip transmission | 5 s (§13.9) |
 
-The binary limit rises from 100 / s because a resend competes with nothing but its own talker's
+The binary limit is 250 / s because a resend competes with nothing but its own talker's
 frames, and pacing at 200 / s drains a full 60 s backlog in 15 s; the remaining 50 / s is
-headroom for timer jitter. The text-message limit (20 / s) is unchanged: `heard` adds about one
-message per 5 s of audio.
+headroom for timer jitter. The text-message limit of §11.10 (20 / s) leaves room for `heard`,
+which adds about one message per 5 s of audio.
 
 ### 13.11 Cleanup, privacy and metrics
 
@@ -1764,7 +1708,7 @@ message per 5 s of audio.
 
   | Metric | Type | Counts |
   | --- | --- | --- |
-  | `pttd_ws_transmissions_total` | counter | Transmissions granted, every protocol |
+  | `pttd_ws_transmissions_total` | counter | Transmissions granted |
   | `pttd_ws_clip_transmissions_total` | counter | Transmissions for which at least one `clip` was sent; with the line above it gives the clip-fallback rate |
   | `pttd_ws_listener_gaps_total` | counter | `listener_gap` messages sent |
   | `pttd_ws_resumes_total` | counter | `resume_from` replies sent |
@@ -1774,45 +1718,17 @@ message per 5 s of audio.
   A frame buffered instead of relayed live is not counted in `pttd_ws_frames_dropped_total`;
   replayed frames are not counted in `pttd_ws_frames_relayed_total`.
 
-### 13.12 Close codes, errors and changelog
+### 13.12 Close codes and errors
 
-No close code is added. `4400` also covers: `heard`, `resume` or `sender_key` before `join`; a
-protocol-2 `floor_request` without `clip`, or a protocol-1 one with it; a `last_seq` out of range;
-a `sender_key` from the answering device or one that fails the checks of §13.7. No
-`error.code` is added; `bad_transmission_id` also answers a `resume` (§13.6).
-
-**Protocol 1 → 2.**
-
-- New client messages `heard`, `resume`, `sender_key`; new server messages `listener_gap`, `clip`,
-  `resume_from` (§13.2).
-- The sender wraps the session key for itself in a separate signed sender key (context
-  `ptt-sender-key-v1`, §7), sends it after each join and gets it back from the new
-  `GET /v1/pages/{id}` after its process died (§13.7, ADR 0010). The envelope is unchanged
-  (format 1).
-- `floor_request` carries a required `clip` boolean (§13.9).
-- `clip` carries `talker` and `last_seq` besides the reserved `transmission_id` (§13.2).
-- The server buffers protocol-2 transmissions, replays what a listener missed, and accepts a
-  talker's remaining frames after the floor is released (`open`, §13.3); it buffers only frames
-  in seq order.
-- A protocol-2 talker is granted the floor with the peer away; `no_peer` is narrower (§13.7).
-- For a protocol-2 talker, `floor_released` `released` means closed, and it can follow an earlier
-  `silence` or `max_length` for the same id (§13.6).
-- The binary-frame limit is 250 / s, burst 500, for every protocol (§13.10).
-- Clients ping every 2 s while joined and treat 6 s without a server message as a dead socket
-  (§13.9).
-- Receiver rules: §12.4 rule 4 and §12.5 step 4 admit accepted clips (§13.8); which `clip.talker`
-  a phone accepts is §13.7.
-- Reaching 3000 frames while `live` also releases the floor (`released`); a `resume` of a
-  transmission that closed while the talker was away gets `resume_from` and then `floor_released`
-  `released` (§13.3, §13.6).
-- Buffer caps: 4 MiB charged and 64 held transmissions per session, 64 MiB per process; only
-  `closed` transmissions not in replay are evicted (§13.3).
-- Binary type `0x02` stays reserved and unused (§13.2).
+Clip fallback uses the close codes of §11.1. `4400` also covers `heard`, `resume` or `sender_key`
+before `join`, a `floor_request` without `clip`, a `last_seq` out of range, and a `sender_key`
+from the answering device or one that fails the checks of §13.7. `error.code` keeps the closed
+set of §11.2; `bad_transmission_id` also answers a `resume` (§13.6).
 
 ### Test vectors
 
-The `clip_fallback` section of `testdata/protocol-vectors.json` covers this section, apart from
-`audio_frames` so that a milestone-4 receiver's checks of that section stay valid. It holds a
+The `clip_fallback` section of `testdata/protocol-vectors.json` covers this section, kept apart
+from `audio_frames`, which covers §12 alone. It holds a
 contiguous transmission (seq 0 to 5); `resume` cases (given `resume_from`, the exact frames the
 talker sends next, which must be the stored bytes); and `sessions` with the steps of `audio_frames`
 plus `clip` (`talker`, `transmission_id`, `last_seq`; expect `accept` or `refuse`), `heard`
@@ -1835,10 +1751,6 @@ The app updates itself from our own server (spec, "App updates"): the network se
 trusts only ISRG Root X1 and X2, so it cannot download from GitHub. Both endpoints need a device
 token; there is no anonymous download. How a release APK gets onto the server is in
 [`operations.md`](operations.md#publishing-an-apk) ([ADR 0011](adr/0011-apk-published-over-the-deploy-path.md)).
-
-Names marked *(new)* do not exist in the app yet; the milestone 6 Android PR adds them under
-these names.
-
 ### 14.1 Versions
 
 `android/version.txt` (bumped by release-please) is the single source of both versions, and an
@@ -1898,7 +1810,7 @@ read `latest` just before a publish can still finish its download.
   `Content-Length` set, `Cache-Control: no-store`, `Last-Modified` from the file.
 - `Range` is supported (one range, `206`; `416` if unsatisfiable), with `If-Range` against
   `Last-Modified`, because Go's `http.ServeContent` does it for free. The app does not resume
-  downloads in milestone 6; it restarts a failed download on the next check.
+  downloads; it restarts a failed download on the next check.
 - Unknown or pruned version → `404 not_found`; `401 unauthorized` as usual.
 - The handler lifts the public listener's 30-second write timeout for this response (to 10
   minutes, with `http.ResponseController.SetWriteDeadline`), so a slow cellular download is not
@@ -1906,8 +1818,7 @@ read `latest` just before a publish can still finish its download.
 
 ### 14.4 The update check (phone)
 
-A periodic WorkManager job *(new)* runs once a day (network required); the `update` package
-*(new)* also runs it on app start at most once every 6 hours.
+A periodic WorkManager job runs once a day (network required); the `update` package also runs it on app start at most once every 6 hours.
 
 1. `GET /v1/app/latest`. On `404`, stop: nothing is offered and nothing is required.
 2. Check `min_supported_version_code` against the installed code (§14.5) and remember the result.
@@ -1943,7 +1854,7 @@ check at once (and the install prompt if needed). While it shows:
 - sending a page (from the app or the widget) opens the "Update required" screen instead;
 - `check_in` replies and registration continue as usual, so the heartbeat sees the old version.
 
-The minimum is set per release in `android/min-supported-version.txt` *(new)* (a version name; `0.0.0`
+The minimum is set per release in `android/min-supported-version.txt` (a version name; `0.0.0`
 means none) and published with the APK. Raising it is a deliberate PR. It never helps the server
 drop an old API sooner: the spec's compatibility rule (the server supports the previous app
 version's API for at least 30 days after a new app release) still applies.

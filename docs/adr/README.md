@@ -39,3 +39,4 @@ ADR that supersedes the old one.
 - [0013 — Healthchecks.io carries every alert, by email only](0013-healthchecks-carries-every-alert.md)
 - [0014 — nightly-security opens issues only for findings a release gate would fail](0014-nightly-security-reports-release-gate-findings.md)
 - [0015 — Every GitHub secret and variable value lives in one sops file](0015-github-secrets-in-sops.md)
+- [0016 — Retire talk protocol 1](0016-retire-talk-protocol-1.md)
