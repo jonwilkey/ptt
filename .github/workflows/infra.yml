@@ -294,7 +294,7 @@ jobs:
           SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
         run: ansible-playbook -i inventory/prod.yml site.yml -u deploy -e "@${RUNNER_TEMP}/site-vars.yml"
 
-      # Nothing is served before the first release.
+      # Skipped when no image is deployed yet.
       - name: Health check and smoke test
         if: steps.deployed.outputs.image != ''
         env:

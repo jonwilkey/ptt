@@ -1,8 +1,6 @@
 # .github/workflows/
 
-GitHub Actions workflows. Milestone 1 adds `ci`, `server-release`, `infra`, and `release-please`;
-milestone 6 adds `android-release`, `weekly-maintenance`, and `nightly-security`. Actions are
-pinned by commit digest (Renovate keeps them current).
+GitHub Actions workflows. Actions are pinned by commit digest (Renovate keeps them current).
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
@@ -16,14 +14,13 @@ pinned by commit digest (Renovate keeps them current).
 | `nightly-security` | Daily 13:00 UTC, or manual | Trivy on the `deployed` image, OSV-Scanner and `govulncheck` on `main`; opens, closes and reopens `security` issues for findings a release gate would fail ([ADR 0014](../../docs/adr/0014-nightly-security-reports-release-gate-findings.md)); pings `ptt-security` |
 | `infra` | Push to `main` touching `infra/` (or `deploy/compose.yaml`, `deploy/Caddyfile`), or manual | `tofu plan`, `tofu apply` after approval (only with changes), then `site.yml` after approval |
 
-Shared pieces: `.github/actions/docker-daemon-prod` and `.github/actions/compose-smoke`
-(the compose smoke test used by `ci` and `server-release`), and `.github/scripts/` (SSH to the
-server over Tailscale, the deployed image, the wait for no active sessions, the production
-health check and smoke test, the rollback (`rollback-prod.sh` on the runner, `rollback-host.sh` on
-the host, `rollback-host-test.sh` for its decisions), `publish-apk.sh` (the APK publish step, host mode tested by `publish-apk-test.sh`), masking the Ansible site vars, public-safe `tofu plan` and its
-summary). The scheduled workflows add `maintenance-gate.sh` (the 03:00 Pacific check),
-`deployed-release.sh`, `refresh-base-digests.sh`, `hc-ping.sh` (Healthchecks.io pings) and
-`nightly-security.py` (findings and issues); `scheduled-test.sh` tests them.
+Shared pieces:
+
+- `.github/actions/docker-daemon-prod` and `.github/actions/compose-smoke` (the compose smoke test
+  used by `ci` and `server-release`).
+- `.github/scripts/`, one script per job step (SSH over Tailscale, rollback, APK publish, health
+  check, scheduled-run gates, nightly findings). Each script's header says what it does and
+  `scheduled-test.sh`, `rollback-host-test.sh` and `publish-apk-test.sh` test the ones with logic.
 
 `weekly-maintenance`'s `build`, `scan`, `smoke` and `sign` jobs are copies of `server-release`'s.
 When one changes (a Trivy flag, the smoke steps, the signing commands), change the other in the

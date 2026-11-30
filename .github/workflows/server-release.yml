@@ -10,7 +10,7 @@ name: server-release
 #   - An admin pushes a server-v* tag.
 #   - workflow_dispatch with an existing tag: rebuilds and redeploys the tag as-is (same pinned
 #     base images, from the tag's Dockerfile). Base-image updates ship as a new release (Renovate
-#     PRs; weekly-maintenance in milestone 6). The rebuilt image gets a new digest, and the
+#     PRs and weekly-maintenance). The rebuilt image gets a new digest, and the
 #     version tag in GHCR moves to it. Redeploying an older tag also puts that tag's
 #     deploy/compose.yaml and deploy/Caddyfile back on the server.
 #
@@ -224,8 +224,6 @@ jobs:
           docker tag "$IMAGE" ptt/pttd:ci
           docker logout ghcr.io
 
-      # TODO(milestone 2): run pttd with the fake FCM sender and the two pre-provisioned test
-      # devices, and extend the smoke test to page, answer, and relay one audio frame.
       - uses: ./.github/actions/compose-smoke
 
       - name: The stack ran the pushed image

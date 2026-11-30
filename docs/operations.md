@@ -1,18 +1,14 @@
-# Operations — milestone 6 design
+# Operations design
 
 How the system keeps itself running: monitoring and alerts, the nightly snapshot, automatic
 deploy rollback, APK publishing, the scheduled workflows, the security gates, and the backup
 restore drill. [`spec.md`](spec.md) ("CI/CD and updates", "Operations") stays authoritative; this
-document fills in what the spec leaves open, and the implementation PRs of milestone 6 build
-against it. The wire format of `check_in` and the app-update endpoints is in
-[`protocol.md`](protocol.md) §9 and §14. For procedures (what to run when an alert fires, the
-maintenance calendar, key rotation) use [`runbooks/operations.md`](runbooks/operations.md); this document
-is the design reference.
+document fills in what the spec leaves open. The wire format of `check_in` and the app-update
+endpoints is in [`protocol.md`](protocol.md) §9 and §14. For procedures (what to run when an alert
+fires, the maintenance calendar, key rotation) use [`runbooks/operations.md`](runbooks/operations.md);
+this document is the design reference.
 
 The rule for every alert: it reaches **both admins**, and only when a person has to act.
-
-Names marked *(new)* do not exist in the code yet; the milestone 6 PRs add them under exactly
-these names.
 
 ## Monitoring
 
@@ -68,12 +64,12 @@ asks for at most 5 pings per minute per check, which these schedules stay far be
 ### Configuration
 
 The ping key lets anyone who holds it mark our checks up or down, so it is a secret like the FCM
-key: a sops file in `infra/secrets/` *(new: `healthchecks-ping-key.sops.txt`, a bare value that
-sops stores in its binary format; `infra/secrets/README.md` describes the naming)*, listed in prod
+key: a sops file in `infra/secrets/` (`healthchecks-ping-key.sops.txt`, a bare value that
+sops stores in its binary format; `infra/secrets/README.md` describes the naming), listed in prod
 `app_secrets` with `dest: healthchecks-ping-key`, decrypted by Ansible's `app` role to
 `/opt/ptt/secrets/healthchecks-ping-key` (0600, uid 65532). Its decrypted content is the bare key.
 
-| Variable *(new)* | Default | Meaning |
+| Variable | Default | Meaning |
 | --- | --- | --- |
 | `PTTD_HEALTHCHECKS_PING_KEY_FILE` | unset | File holding the project ping key (read with `config.ReadSecret`; setting `PTTD_HEALTHCHECKS_PING_KEY` directly is an error). Unset or empty: `pttd` logs one `info` line and sends no pings |
 | `PTTD_HEALTHCHECKS_URL` | `https://hc-ping.com` | Ping base URL (a plain setting, so tests can point it at a local fake) |
@@ -82,7 +78,7 @@ The `app` role writes `PTTD_HEALTHCHECKS_PING_KEY_FILE=/run/secrets/ptt/healthch
 `/opt/ptt/.env` when `app_secrets` lists the key, as it does for the FCM key, and `compose.yaml`
 passes it through with an empty default. CI (`compose.ci.yaml`, the `server-image` job) and local
 runs leave it unset and run without monitoring. The scheduled workflows read the same key from a
-repository secret `HC_PING_KEY` *(new)*; [`setup.md`](setup.md) and `scripts/gh-secrets-sync.sh` keep both copies in step.
+repository secret `HC_PING_KEY`; [`setup.md`](setup.md) and `scripts/gh-secrets-sync.sh` keep both copies in step.
 
 ### Uptime
 
@@ -172,17 +168,17 @@ and the check page still show it. No state is persisted for this.
 ## Nightly snapshot
 
 Spec: nightly at 02:00 Pacific, `VACUUM INTO` a consistent local copy, 7 kept, pinging its own
-check. It is Ansible's `snapshot` role *(new)*.
+check. It is Ansible's `snapshot` role.
 
 **How it runs.** The `pttd` image is distroless (no shell, no `sqlite3`), and installing `sqlite3`
 on the host would put a second SQLite version next to the one `pttd` links. So the snapshot is a
-new `pttd` subcommand run inside the running container:
+`pttd` subcommand run inside the running container:
 
 ```sh
 docker compose -f /opt/ptt/compose.yaml exec -T pttd /pttd admin snapshot
 ```
 
-`pttd admin snapshot` *(new)* opens `PTTD_DB_PATH` (existing database only), writes
+`pttd admin snapshot` opens `PTTD_DB_PATH` (existing database only), writes
 `$PTTD_SNAPSHOT_DIR/nightly-<UTC timestamp>-v<schema version>.db` with `db.Snapshot`
 (`VACUUM INTO`, the same timestamp format as the pre-migration snapshots), opens the copy and runs
 `PRAGMA quick_check`, deletes the copy and fails unless it says `ok`, then deletes all but the 7
@@ -224,8 +220,7 @@ and the pre-migration snapshot, then fails the job loudly."
 
 ### Where it lives
 
-The `deploy` job moves out of `server-release.yml` into a reusable workflow,
-`.github/workflows/deploy-prod.yml` *(new)*, called by `server-release`, `weekly-maintenance` and
+The deploy job is a reusable workflow, `.github/workflows/deploy-prod.yml`, called by `server-release`, `weekly-maintenance` and
 `rollback-drill`. Inputs: `image` (pinned by digest), `tag` (the release tag whose `deploy/` and
 `infra/ansible/` to use), `environment` (`production` or `maintenance`, see
 [weekly-maintenance](#weekly-maintenance)), and `drill` (boolean, default `false`). It keeps the
@@ -280,7 +275,7 @@ minutes, then `smoke.sh`) failed, **and** there is a previous image. A first dep
 roll back to and only fails. A cancelled or timed-out deploy job gets no rollback (intended: a
 person stopped it, or something is stuck); [Server down, VPS reachable](runbooks/operations.md#server-down-vps-reachable) covers it.
 
-`.github/scripts/rollback-prod.sh` *(new)* then:
+`.github/scripts/rollback-prod.sh` then:
 
 1. Reads `after_schema` from `/internal/status` if `pttd` answers, and stops `pttd`
    (`docker compose stop pttd`). If `after_schema` is still unknown, reads it with
@@ -326,7 +321,7 @@ person stopped it, or something is stuck); [Server down, VPS reachable](runbooks
 ### The `deployed` tag
 
 After a successful health check and smoke test, a small follow-up job (`needs: deploy`,
-`packages: write`, no environment secrets) moves the GHCR tag `deployed` *(new)* to the digest
+`packages: write`, no environment secrets) moves the GHCR tag `deployed` to the digest
 just deployed (`docker buildx imagetools create --tag ghcr.io/<owner>/<repo>/pttd:deployed
 <image@digest>`). The deploy job itself stays at `packages: read`, because its token is handed
 to the host for `docker login`. A rolled-back deploy never moves it, so after a
@@ -334,32 +329,29 @@ successful rollback it still names what production runs. Production itself still
 the tag is how `weekly-maintenance`, `nightly-security` and the drill find the running release
 without SSH.
 
-The tag first appears on the first successful deploy through `deploy-prod.yml`. The milestone 6
-rollout deploys a release right after that PR merges, before the scheduled workflows are
-enabled; if that has not happened, [`setup.md`](setup.md#notes) seeds the tag by hand from the digest
-`deployed-image.sh` prints. Until it exists, `weekly-maintenance` and the drill fail in their first
+The tag first appears on the first successful deploy through `deploy-prod.yml`. A host
+deployed another way gets it seeded by hand from the digest `deployed-image.sh` prints
+([`runbooks/operations.md`](runbooks/operations.md#notes)). Until it exists, `weekly-maintenance` and the drill fail in their first
 step (`weekly-maintenance` pings `ptt-weekly/fail`), and `nightly-security` scans the lockfiles
 only and pings `ptt-security/fail` with `no deployed tag`, so a missing tag is noticed.
 
 ### Proving it: the rollback drill
 
-The exit check "a deliberately broken release rolls back automatically" runs a dedicated
-workflow, `rollback-drill.yml` *(new)*. The procedure is [`runbooks/rollback-drill.md`](runbooks/rollback-drill.md)
-(`scripts/rollback-drill.sh pre`, `start`, `verify`); this is what the workflow does:
+A dedicated workflow, `rollback-drill.yml`, proves that a broken release rolls back by itself. The procedure is [`runbooks/rollback-drill.md`](runbooks/rollback-drill.md);
+this is what the workflow does:
 
 - `workflow_dispatch` only, from `main`, with a required input `confirm` that must equal
   `break production`; anything else fails the first step. No schedule, no tag trigger, no
   `workflow_call`. Its deploy job uses the `production` environment, so it also needs an
   admin's approval, like any deploy.
 - **Prerequisites, checked first.** The `deployed` tag exists, and the release it names (its
-  version label, `+maint...` dropped) contains the drill files below. A release cut before the
-  drill PR does not; the drill then fails at once with "deploy a release that contains the drill
-  build first", before building anything or touching production.
-- It builds that release's tag with the Go build tag `drill` *(new)*. That build differs from the
+  version label, `+maint...` dropped) contains the drill files below. If it does not, the drill fails at once with
+  "deploy a release that contains the drill build first", before building anything or touching production.
+- It builds that release's tag with the Go build tag `drill`. That build differs from the
   release in two ways only: it embeds one extra migration, `99999_drill.sql`
   (`CREATE TABLE drill_marker (id INTEGER PRIMARY KEY) STRICT;`), and its `/healthz` returns
   `503 {"status":"unavailable","reason":"drill"}` once migrated. The migration lives in
-  `server/internal/db/drill/` *(new)*, embedded only by a `//go:build drill` file, and never in
+  `server/internal/db/drill/`, embedded only by a `//go:build drill` file, and never in
   `server/migrations/`, which every build embeds. Release builds never use the tag, so neither
   exists in a real image. The image is pushed by digest with the GHCR tag `drill-<run id>`, is not
   signed, and never gets a version tag.
@@ -381,10 +373,13 @@ Expect monitoring to notice: the drill build's `pttd` pings `ptt-uptime/fail` wi
 `drill`, so both admins get a "down" email and then an "up" email once the previous image is back.
 The drill does not pause the check: a paused check resumes on its next ping unless its
 `manual_resume` option is set (`hc/api/models.py` in the healthchecks repository), and a forgotten
-manual pause would silence real outages. The emails also prove the alert path. The drill also
-runs once a year with the restore drill.
+manual pause would silence real outages. The emails also prove the alert path. The drill runs
+once a year with the restore drill.
 
 ## Publishing an APK
+
+The procedure is [`runbooks/operations.md`](runbooks/operations.md#android-release) ("Android
+release"); this section is the design.
 
 Spec: `android-release` "builds and signs the release APK (keystore from the protected `release`
 environment), attaches it to a GitHub Release, uploads it to the server, and updates
@@ -398,8 +393,8 @@ environment), attaches it to a GitHub Release, uploads it to the server, and upd
 | `/opt/ptt/apk/ptt-<version name>.apk` | | root:root 0644 | one per kept version |
 | `/opt/ptt/apk/latest.json` | | root:root 0644 | metadata of the newest |
 
-`compose.yaml` mounts `./apk:/apk:ro` and sets `PTTD_APK_DIR: /apk` *(new variable; unset: both
-app endpoints answer `404 not_found`)*. The `app` role creates the directory. `pttd` can read the
+`compose.yaml` mounts `./apk:/apk:ro` and sets `PTTD_APK_DIR: /apk` (when unset, both
+app endpoints answer `404 not_found`). The `app` role creates the directory. `pttd` can read the
 APKs but never write them, and they stay out of `/data`, which holds only `pttd`'s own state.
 Vultr's backups cover both.
 
@@ -420,12 +415,12 @@ Vultr's backups cover both.
 `ptt-<version_name>.apk`, the file exists and its size equals `size`,
 `version_code` matches the formula of protocol §14.1, and `min_supported_version_code <= version_code`.
 It does not hash the APK per request; the publish step checked the hash. A bad file is logged
-once per change (by modification time). `/internal/status` gains `app_latest` *(new)*: the
-published version name, or `null`; `pttd admin status` prints it.
+once per change (by modification time). `/internal/status` reports `app_latest`, the
+published version name or `null`, and `pttd admin status` prints it.
 
 ### The publish step
 
-`.github/scripts/publish-apk.sh` *(new)*, run over the existing Tailscale + `ssh ptt-prod` path
+`.github/scripts/publish-apk.sh`, run over the existing Tailscale + `ssh ptt-prod` path
 (`ssh-setup.sh`), with the APK, its SHA-256, and the version from the build job:
 
 1. `scp` the APK to `/tmp/ptt-apk-<run id>` on the host.
@@ -448,7 +443,7 @@ attached and on the server; otherwise re-point `latest.json` on the host by hand
 
 ### The workflow
 
-`android-release.yml` *(new)*, started like `server-release` (ADR 0005): called by
+`android-release.yml`, started like `server-release` (ADR 0005): called by
 `release-please.yml` when the android release is created, by pushing an `android-v*` tag, or by
 `workflow_dispatch` with an existing tag.
 
@@ -456,8 +451,8 @@ attached and on the server; otherwise re-point `latest.json` on the host by hand
    secrets): checks out the tag, checks that `android/version.txt` equals the tag's version,
    builds and signs `assembleRelease`, checks with `apksigner verify --print-certs` that the
    signer is the release certificate (its SHA-256 is a repository variable
-   `ANDROID_SIGNING_CERT_SHA256` *(new)*), checks the APK's `versionCode` equals the formula, and
-   reads `android/min-supported-version.txt` *(new)*. It uploads `ptt-<version>.apk` and
+   `ANDROID_SIGNING_CERT_SHA256`), checks the APK's `versionCode` equals the formula, and
+   reads `android/min-supported-version.txt`. It uploads `ptt-<version>.apk` and
    `ptt-<version>.apk.sha256` as a workflow artifact.
 2. `attach` (no environment, `contents: write`; kept apart from `build` so the job holding the
    signing secrets has no write token): attaches both files to the GitHub Release, creating the
@@ -519,7 +514,7 @@ it stays where the failed deploy left it, for a person.
 
 **Auto-promote without approval** (decided 2026-11-02). The `production` environment requires an
 admin's approval, which a Monday 03:00 run cannot wait for. A second environment, `maintenance`
-*(new)*, has no required reviewers, allows only the `main` branch, and holds its own copies of
+has no required reviewers, allows only the `main` branch, and holds its own copies of
 the deploy secrets (`TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`, `DEPLOY_SSH_KEY`, `PTT_DOMAIN`, `SOPS_AGE_KEY`).
 Only `weekly-maintenance.yml` uses it. [ADR 0012](adr/0012-weekly-maintenance-deploys-without-approval.md)
 records the trade-off: anyone who can push a workflow to `main` (both admins only) can deploy
@@ -597,72 +592,33 @@ findings are not failures.
 Spec, "Supply chain": "`govulncheck`, OSV-Scanner on both lockfiles, and Trivy on the container
 image; high or critical findings fail the build."
 
-| Gate | Where before milestone 6 | Fails on | Gap (closed by the changes below) |
-| --- | --- | --- | --- |
-| `govulncheck` | `ci` / `server` (`make vuln`), a required check | any reachable vulnerability, any severity | none |
-| OSV-Scanner | `ci` / `osv-scanner`, a required check. The scan step has `continue-on-error: true` only so the next step can apply the threshold; that step fails the job | CVSS 7.0 or higher | unscored advisories only warn. For Go that is intended (`govulncheck` gates them by reachability); for Gradle they are not gated at all |
-| Trivy | `server-release` / `scan` only (HIGH, CRITICAL, `ignore-unfixed: false`, `exit-code: 1`) | high or critical in the release image | not run on pull requests, so a base-image or dependency PR that brings in a high finding merges green and fails only at release time |
+| Gate | Where it runs | Fails on |
+| --- | --- | --- |
+| `govulncheck` | `ci` / `server` (`make vuln`), a required check | any reachable vulnerability, any severity |
+| OSV-Scanner | `ci` / `osv-scanner`, a required check | CVSS 7.0 or higher, and unscored advisories outside Go. Unscored Go advisories only warn, because `govulncheck` gates them by reachability. The scan step has `continue-on-error: true` only so the next step can apply the threshold |
+| Trivy on pull requests | `ci` / `server-image`, against the `pttd:ci` image, a required check | high or critical in the image (`ignore-unfixed: false`) |
+| Trivy on releases | `server-release` / `scan`, and `weekly-maintenance` after it rebuilds, before it deploys | high or critical in the release image |
+| Waiver limits | `ci` / `waivers` runs `.github/scripts/check-waivers.py` | a waiver with no statement or reason, or a date past the limit of 30 days (`.trivyignore.yaml`) or 90 days (`osv-scanner.toml`) |
+| Rescan of what is shipped | `nightly-security` | nothing. It opens an issue per finding that would fail a gate |
 
-Changes (the CI PR). Beyond the list, `ci` / `waivers` runs `.github/scripts/check-waivers.py`,
-which fails a waiver that has no statement or reason or whose date is past the 30-day
-(`.trivyignore.yaml`) or 90-day (`osv-scanner.toml`) limit. `server-release` / `scan` reads
-`.trivyignore.yaml` from `main`, not the tag's tree, as the weekly scan will.
-
-1. **Trivy on pull requests.** Add a Trivy step to `ci` / `server-image` against the `pttd:ci`
-   image it already builds, with the same settings and pinned version as `server-release`. The job
-   is already a required check.
-2. **Unscored non-Go OSV findings fail.** In the OSV threshold step, an unscored finding fails
-   unless its ecosystem is `Go`. A false positive is waived in `osv-scanner.toml` *(new)* with
-   `[[IgnoredVulns]]`, a `reason`, and an `ignoreUntil` date at most 90 days out.
-3. **A reviewed way past unfixable findings.** Trivy fails on unfixed findings by design, but an
-   unfixed high finding in a base image would block every weekly run until upstream ships a
-   fix. Waivers go in `.trivyignore.yaml` *(new)*, each with a statement and an `expired_at`
-   at most 30 days out, added by pull request (so a person decided). Both scans in
-   `server-release`, `weekly-maintenance`, `ci` and `nightly-security` read it, and
-   `nightly-security` reads `osv-scanner.toml` too.
-4. **The same gates in the scheduled paths.** `weekly-maintenance` runs Trivy like a release;
-   `nightly-security` reports instead of failing (it scans what is already shipped).
+Trivy fails on unfixed findings by design. A waiver in `.trivyignore.yaml` or `osv-scanner.toml`
+is the reviewed way past one, added by pull request so a person decides. Releases and the
+scheduled scans read waivers from `main`, not from the tag's tree.
 
 ## Restore drill: a Vultr backup onto a scratch VPS
 
-The exit check and the yearly calendar item. The step-by-step runbook is
-[`runbooks/restore-drill.md`](runbooks/restore-drill.md), driven by `scripts/restore-drill.sh`; this is what it proves and its rough steps.
+The drill runs yearly. The step-by-step runbook is
+[`runbooks/restore-drill.md`](runbooks/restore-drill.md), driven by `scripts/restore-drill.sh`.
 
 **What it proves.** The newest Vultr backup boots, holds a consistent database with every device
 and the current roster, has a recent nightly snapshot next to it, and `pttd` from that disk starts
-and serves it. All of that without the scratch server ever touching the family's phones, the real
-domain, the tailnet identity of production, or the monitoring.
+and serves it. The scratch server never touches the family's phones, the real domain, the
+tailnet identity of production, or the monitoring.
 
 **Isolation.** The restored disk is a copy of production, so on its own it would join the
-tailnet as `ptt-prod`, send `check_in` and other pushes with the real FCM key, ping
-Healthchecks.io with the real key (masking a real outage), and ask Let's Encrypt for the real
-name. Before its first normal boot it must lose all of that.
+tailnet as `ptt-prod`, send pushes with the real FCM key, ping Healthchecks.io with the real key
+(masking a real outage), and ask Let's Encrypt for the real name. The runbook strips all of that
+before the first normal boot.
 
-**Rough steps.**
-
-1. In Vultr, create a scratch instance (same plan, Seattle) **outside OpenTofu**: no reserved IP,
-   no DNS record, its own default firewall group with nothing open. Restore the latest
-   automatic backup of production onto it.
-2. Boot it from a rescue ISO (Vultr's ISO library) instead of its disk. Mount the disk, then:
-   delete `/var/lib/tailscale/` (the production node identity) and
-   `/etc/ssh/sshd_config.d/20-ptt-listen.conf`; delete `/opt/ptt/secrets/*` (FCM and ping keys)
-   and blank `PTTD_FCM_CREDENTIALS_FILE` and `PTTD_HEALTHCHECKS_PING_KEY_FILE` in
-   `/opt/ptt/.env`; disable the snapshot timer; optionally set a temporary root password (`rescue --root-password`); make Docker not
-   start the compose project at boot (move `/var/lib/docker/containers` aside, otherwise
-   `restart: unless-stopped` would bring back Caddy and `pttd`).
-3. Boot the disk. After the first boot the node joins as `ptt-drill` with a one-time,
-   non-reusable `tag:ptt-server` key (`scripts/restore-drill.sh rescue` installs a unit that does it;
-   by hand, from the Vultr web console), then connect with `ssh` over Tailscale.
-4. Check the data with the image already on the disk (no `sqlite3` needed):
-   `docker compose -f /opt/ptt/compose.yaml run --rm --no-deps pttd migrate status` and
-   `... pttd admin devices`
-   (device count and names match production), and that the newest `nightly-*.db` exists and was
-   under 24 h old at backup time (its integrity was checked when it was written).
-5. Start `pttd` alone (`docker compose up -d --no-deps pttd`, FCM unset so pushes are disabled,
-   no ping key) and check `curl 127.0.0.1:9090/internal/status`: healthy, schema at the
-   expected version, roster present. Caddy is never started.
-6. Record the result and timings in the drill log (`check` prints the row).
-   `scripts/restore-drill.sh down` destroys the instance and firewall group and removes the `ptt-drill`
-   device and the auth key; delete the temporary root password if you set one.
-
-The spec's target for a real restore is under 60 minutes; the drill times the runbook from `scripts/restore-drill.sh prepare` through `check` against it.
+The spec's target for a real restore is under 60 minutes. The drill times the runbook from
+`scripts/restore-drill.sh prepare` through `check` against it.

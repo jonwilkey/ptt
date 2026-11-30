@@ -1,9 +1,9 @@
 name: rollback-drill
 
-# Breaks production on purpose and checks that it rolls back automatically (milestone 6 exit
-# check; docs/operations.md, "Proving it: the rollback drill"). Builds the release production
-# runs (the `deployed` tag) with the Go build tag `drill`, which adds migration 99999 and makes
-# /healthz answer 503, and deploys it through deploy-prod.yml with drill: true. That job passes
+# Breaks production on purpose and checks that it rolls back automatically (docs/operations.md,
+# "Proving it: the rollback drill"). Builds the release production runs (the `deployed` tag)
+# with the Go build tag `drill`, which adds migration 99999 and makes /healthz answer 503, and
+# deploys it through deploy-prod.yml with drill: true. That job passes
 # only if the rollback restored the pre-migration snapshot and production is healthy on the
 # previous image and schema.
 #
