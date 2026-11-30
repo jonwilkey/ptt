@@ -65,13 +65,13 @@ step "enrolled (Roster version: 1)" "$emu" wait-text "Roster version: 1" 30; nee
 # shellcheck disable=SC2329  # called through step/poll
 notif_has() { "$emu" notifications | grep -q "tag=$tag .*fullscreen=yes"; }
 # shellcheck disable=SC2329
-notif_gone() { ! "$emu" notifications | grep -q "tag=$tag .*channel=page_urgent"; }
+notif_missed() { "$emu" notifications | grep -q "tag=$tag channel=page_status "; }
 # shellcheck disable=SC2329
 poll() { local _; for _ in $(seq 1 15); do "$@" && return 0; sleep 1; done; return 1; }
 step "fake urgent page" "$emu" push type=debug_page level=urgent from_name=Mom page_id="$tag"
 step "notification with fullscreen intent" poll notif_has
 step "page_cancel" "$emu" push type=page_cancel page_id="$tag" reason=missed
-step "urgent notification replaced by missed status" poll notif_gone
+step "urgent notification replaced by page_status (missed)" poll notif_missed
 step "screenshot" "$emu" shot "$root/.scratch/emulator/smoke-$(date +%H%M%S).png"
 
 if [ "$fail" -eq 0 ]; then echo "smoke PASSED in $((SECONDS - start))s"; else echo "smoke FAILED in $((SECONDS - start))s"; fi

@@ -37,7 +37,8 @@ crash-loops and `screencap` prints an assertion instead of a PNG), so the AVD us
 6. Look at the app: `emulator.sh ui` lists text and content descriptions with centre coordinates and
    `[click]`; `tap <text>` taps a node found by exact text (exit 1 listing visible texts if absent or
    ambiguous, `--first` to take the first); `wait-text <text> [secs]`; `shot out.png` takes a screenshot.
-   Never use fixed coordinates: the layout shifts (for example after typing).
+   Never use fixed coordinates: the layout shifts (for example after typing). `type` handles only ASCII
+   and cannot enter a literal `%s` (adb turns it into a space).
 7. `dev-server.sh logs [n]`, `status` and `fake-fcm` (recorded fake pushes from the server) help when something
    does not arrive.
 8. Done: `scripts/emulator.sh stop` and `scripts/dev-server.sh stop`.

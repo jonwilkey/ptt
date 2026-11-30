@@ -108,7 +108,7 @@ cmd_bootstrap() {
   out=$("$dir/pttd" admin bootstrap "$1" 2>&1) || { echo "$out" | tail -n 5 >&2; die "bootstrap failed (admin exists? use start --fresh)"; }
   line=$(grep -m1 '^pttenroll1:' <<<"$out" || true)
   [ -n "$line" ] || die "no pttenroll1: line in bootstrap output"
-  printf '%s\n' "$line" >"$dir/enroll-$1.txt"
+  (umask 077; printf '%s\n' "$line" >"$dir/enroll-$1.txt")
   echo "$dir/enroll-$1.txt"
 }
 
@@ -116,7 +116,11 @@ cmd_fake_fcm() {
   local body
   body=$(curl -sf "http://$internal/internal/fake-fcm") || die "cannot reach http://$internal/internal/fake-fcm"
   if command -v jq >/dev/null 2>&1; then
-    jq -c 'if type == "array" then .[] else . end' <<<"$body" | cut -c1-200
+    if [ "$(jq -c 'if type == "array" then length else 1 end' <<<"$body")" = 0 ]; then
+      echo "(no fake pushes recorded)"
+    else
+      jq -c 'if type == "array" then .[] else . end' <<<"$body" | cut -c1-200
+    fi
   else
     printf '%s\n' "$body" | cut -c1-2000
   fi

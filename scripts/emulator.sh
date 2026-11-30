@@ -41,7 +41,10 @@ booted() {
 
 # Prints "text<TAB>cx<TAB>cy<TAB>click" per node with text or content-desc.
 ui_nodes() {
+  # A failed dump can still exit 0 and leave the previous file, so remove it first.
+  adb_ shell rm -f /sdcard/ui.xml
   adb_ shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || die "uiautomator dump failed"
+  adb_ shell test -f /sdcard/ui.xml || die "uiautomator dump produced no file"
   adb_ exec-out cat /sdcard/ui.xml | python3 -I -c '
 import re, sys, xml.etree.ElementTree as ET
 data = sys.stdin.read()
@@ -108,9 +111,15 @@ cmd_start() {
     local log=$logdir/$avd.log
     nohup setsid "$sdk/emulator/emulator" -avd "$avd" -no-window -no-snapshot -no-boot-anim \
       -gpu swiftshader_indirect -memory 2048 >"$log" 2>&1 </dev/null &
+    local pid=$!
     local timeout=${EMULATOR_BOOT_TIMEOUT:-180} t=0
-    adb_ wait-for-device
+    # Poll instead of a bare `adb wait-for-device` (no timeout, hangs if the emulator died).
     until booted; do
+      if ! kill -0 "$pid" 2>/dev/null; then
+        echo "emulator exited during boot; log tail:" >&2
+        tail -n 20 "$log" >&2
+        exit 1
+      fi
       if [ "$t" -ge "$timeout" ]; then
         echo "boot timed out after ${timeout}s; log tail:" >&2
         tail -n 20 "$log" >&2
@@ -126,11 +135,12 @@ cmd_start() {
 }
 
 cmd_stop() {
+  local name i
+  name=$(adb_ emu avd name 2>/dev/null | head -n 1 | tr -d '\r' || true)
   adb_ emu kill >/dev/null 2>&1 || true
-  local i
   for i in $(seq 1 60); do
     # The [q] trick keeps pgrep from matching its own command line.
-    if ! pgrep -f '[q]emu-system.*-avd' >/dev/null 2>&1; then
+    if ! pgrep -f "[q]emu-system.*-avd ${name:-.*}( |\$)" >/dev/null 2>&1; then
       echo "emulator stopped"
       return 0
     fi
@@ -180,7 +190,7 @@ cmd_tap() {
   [ $# -eq 1 ] || { echo "usage: $0 tap [--first] <text>" >&2; exit 2; }
   local want=$1 nodes matches n
   nodes=$(ui_nodes)
-  matches=$(awk -F'\t' -v w="$want" '$1 == w { print $2, $3 }' <<<"$nodes")
+  matches=$(W=$want awk -F'\t' '$1 == ENVIRON["W"] { print $2, $3 }' <<<"$nodes")
   n=$(grep -c . <<<"$matches" || true)
   if [ "$n" -eq 0 ]; then
     echo "no node with text or description \"$want\"; visible:" >&2
@@ -216,7 +226,7 @@ cmd_wait_text() {
   [ $# -ge 1 ] || { echo "usage: $0 wait-text <text> [timeout_s]" >&2; exit 2; }
   local want=$1 timeout=${2:-20} t=0
   while :; do
-    if ui_nodes 2>/dev/null | awk -F'\t' -v w="$want" '$1 == w { f = 1 } END { exit !f }'; then
+    if ui_nodes 2>/dev/null | W=$want awk -F'\t' '$1 == ENVIRON["W"] { f = 1 } END { exit !f }'; then
       echo "found \"$want\""
       return 0
     fi
@@ -231,13 +241,18 @@ cmd_wait_text() {
 
 cmd_push() {
   [ $# -ge 1 ] || { echo "usage: $0 push key=value..." >&2; exit 2; }
-  local args=() kv
+  local args=() kv out
   for kv in "$@"; do
     [[ $kv == *=* ]] || { echo "bad pair (want key=value): $kv" >&2; exit 2; }
-    args+=(--es "${kv%%=*}" "'${kv#*=}'")
+    # adb joins args into one remote shell line, so quote each value for that shell.
+    args+=(--es "$(printf %q "${kv%%=*}")" "$(printf %q "${kv#*=}")")
   done
-  adb_ shell am broadcast -a com.example.ptt.debug.FAKE_PUSH -n "$pkg/.push.FakePushReceiver" "${args[@]}" \
-    | grep -E 'Broadcast completed|Error|Exception' || true
+  out=$(adb_ shell am broadcast -a com.example.ptt.debug.FAKE_PUSH -n "$pkg/.push.FakePushReceiver" "${args[@]}" 2>&1) || true
+  if ! grep -q 'Broadcast completed' <<<"$out"; then
+    echo "$out" | tail -n 5 >&2
+    die "broadcast failed"
+  fi
+  grep -E 'Broadcast completed|Error|Exception' <<<"$out"
 }
 
 cmd_notifications() {
