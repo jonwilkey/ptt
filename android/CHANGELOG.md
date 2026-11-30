@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0](https://github.com/jonwilkey/ptt/compare/android-v0.6.1...android-v0.7.0) (2026-11-30)
+
+
+### Features
+
+* **android:** follow system dark mode and keep content out of the system bars ([#120](https://github.com/jonwilkey/ptt/issues/120)) ([93f8e10](https://github.com/jonwilkey/ptt/commit/93f8e10a5305c20c54155dcc4d21caf7d98e6580))
+* **android:** per-phone alert settings in the alert engine (ADR 0017) ([#122](https://github.com/jonwilkey/ptt/issues/122)) ([2cb50b2](https://github.com/jonwilkey/ptt/commit/2cb50b2686c47d58128995b0ffc5f65d15d282ab))
+* **android:** Settings: Alerts screen (ADR 0017) ([#123](https://github.com/jonwilkey/ptt/issues/123)) ([a0d245e](https://github.com/jonwilkey/ptt/commit/a0d245e07f7e46226fe35d9e798512e5d69ae2bc))
+
 ## [0.6.1](https://github.com/jonwilkey/ptt/compare/android-v0.6.0...android-v0.6.1) (2026-11-30)
 
 
