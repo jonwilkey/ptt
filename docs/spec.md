@@ -70,6 +70,8 @@ Everything starts with one tap: the sender taps a button on the home-screen widg
 | Screen | Heads-up notification, also shown on the lock screen | Wakes the screen with a full-screen incoming-page screen over the lock screen |
 | Stops when | Answered, acknowledged, cancelled, or 15 min pass (then marked Missed) | Answered, acknowledged, or cancelled by sender |
 
+Sound, vibration and repeats are per-phone settings (Home › Settings: Alerts); the other rows are fixed, and urgent cannot be set fully silent ([ADR 0017](adr/0017-per-phone-alert-settings.md)).
+
 **Sending a page**
 
 - The talk screen opens immediately and shows the page's progress: Sending, Delivered, Acknowledged, Answered, Not delivered yet, No answer, or Failed.
@@ -131,8 +133,9 @@ One Kotlin app module with clear packages; the project is family-sized, so multi
 - FCM data messages are sent with high priority. Receiving one lets the app start a foreground service from the background.
 - Every high-priority message must produce a visible notification; otherwise FCM may downgrade the app's future messages to normal priority.
 - `AlertService` runs as a foreground service (type `specialUse`, acceptable because the app is sideloaded) and holds a partial wake lock while alerting.
-- Normal: notification channel `page_normal` with a soft sound and vibration and public lock-screen visibility; the service re-triggers it every 30 s.
-- Urgent: channel `page_urgent` set to bypass Do Not Disturb. The service plays a looping tone through `MediaPlayer` with `USAGE_ALARM`, saves the alarm volume, sets it to max, and restores it afterward. It also posts a full-screen intent that opens `TalkActivity` in its incoming state, with the Answer button.
+- The app plays every page sound and vibration itself, from the alert settings ([ADR 0017](adr/0017-per-phone-alert-settings.md)); the page channels carry no sound or vibration of their own.
+- Normal: notification channel `page_normal_v2`, high importance with public lock-screen visibility. The service re-posts it and plays the chosen sound (notification usage) and vibration at the chosen interval; in silent mode or Do Not Disturb it only vibrates.
+- Urgent: channel `page_urgent_v2` set to bypass Do Not Disturb. The service loops the chosen sound through `MediaPlayer` with `USAGE_ALARM` (at most 10 s a round, then the chosen gap) and the chosen vibration, saves the alarm volume, sets it to max, and restores it afterward. It also posts a full-screen intent that opens `TalkActivity` in its incoming state, with the Answer button.
 - Tapping the notification opens `TalkActivity` and answers. `TalkActivity` calls `setShowWhenLocked(true)` and `setTurnScreenOn(true)`, and Android launches a notification's activity without asking to unlock when that activity can show over the lock screen. Milestone 2 verifies this on both family phone models.
 - Acknowledge stops the sound and vibration but leaves the notification up so it can still answer. Answer and cancel also stop the service and clear the notification. Acknowledge and answer are sent to the server through the outbox.
 
