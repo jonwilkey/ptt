@@ -27,7 +27,7 @@ fail=0
 start=$SECONDS
 tag=$(cat /proc/sys/kernel/random/uuid)
 
-# shellcheck disable=SC2329  # runs from the EXIT trap
+# shellcheck disable=SC2317,SC2329  # runs from the EXIT trap
 cleanup() { [ "$keep" -eq 1 ] || "$srv" stop >/dev/null 2>&1; }
 
 # step <name> <command...>: runs the command, prints PASS/FAIL with its seconds; output goes to a log.
@@ -62,11 +62,11 @@ sleep 1
 step "tap Enroll from pasted text" "$emu" tap "Enroll from pasted text"
 step "enrolled (Roster version: 1)" "$emu" wait-text "Roster version: 1" 30; need
 
-# shellcheck disable=SC2329  # called through step/poll
+# shellcheck disable=SC2317,SC2329  # called through step/poll
 notif_has() { "$emu" notifications | grep -q "tag=$tag .*fullscreen=yes"; }
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 notif_missed() { "$emu" notifications | grep -q "tag=$tag channel=page_status "; }
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 poll() { local _; for _ in $(seq 1 15); do "$@" && return 0; sleep 1; done; return 1; }
 step "fake urgent page" "$emu" push type=debug_page level=urgent from_name=Mom page_id="$tag"
 step "notification with fullscreen intent" poll notif_has
