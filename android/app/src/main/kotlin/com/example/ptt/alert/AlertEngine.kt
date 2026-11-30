@@ -54,6 +54,9 @@ class AlertEngine(
         /** Acknowledged by another phone (not by the user here): only changes the notification's wording. */
         var elsewhere = false
         var repeat: Job? = null
+
+        /** The sound of the current round of a normal page; cancelled wherever [repeat] is. */
+        var sound: Job? = null
         var missed: Job? = null
     }
 
@@ -127,8 +130,8 @@ class AlertEngine(
             page.urgent -> notices.incoming(page, alerting = true)
 
             else -> {
-                val interval = trigger(page)
-                if (interval != null) alert.repeat = scope.launch { retrigger(page, interval) }
+                val interval = trigger(alert)
+                if (interval != null) alert.repeat = scope.launch { retrigger(alert, interval) }
             }
         }
         // A newly ringing page restarts the wake lock's timeout, so a second page 10 minutes after the first
@@ -208,9 +211,10 @@ class AlertEngine(
     /** Stops alerting for a page that ended (cancelled, answered elsewhere, ...) and forgets it. */
     fun end(pageId: String): IncomingPage? = synchronized(lock) {
         val alert = alerts.remove(pageId) ?: return@synchronized null
-        alert.repeat?.cancel()
+        stopRounds(alert)
         alert.missed?.cancel()
         recompute()
+        stopNormalVibration(alert)
         alert.page
     }
 
@@ -267,22 +271,40 @@ class AlertEngine(
     fun shutdown() = synchronized(lock) {
         serviceRequested = false
         noticeTop = null
+        alerts.values.forEach(::stopSound)
         stopUrgentEffects()
         releaseWakeLock()
     }
 
     private fun markAcknowledged(alert: Alert) {
         alert.acknowledged = true
-        alert.repeat?.cancel()
+        stopRounds(alert)
         recompute()
+        stopNormalVibration(alert)
     }
 
-    private suspend fun retrigger(page: IncomingPage, firstInterval: Long) {
+    /** Ends the repeat and the sound still playing from the current round of a normal page. */
+    private fun stopRounds(alert: Alert) {
+        alert.repeat?.cancel()
+        stopSound(alert)
+    }
+
+    private fun stopSound(alert: Alert) {
+        alert.sound?.cancel()
+        alert.sound = null
+    }
+
+    /** A normal page's pulse is not tracked: when its page stops and no urgent page rings, cut it short. */
+    private fun stopNormalVibration(alert: Alert) {
+        if (!alert.page.urgent && !vibrating) devices.vibrator.stop()
+    }
+
+    private suspend fun retrigger(alert: Alert, firstInterval: Long) {
         var interval: Long? = firstInterval
         while (interval != null) {
             delay(interval)
             // The notification stays up while an urgent page rings, but it must not add its own sound.
-            if (!urgentRinging()) interval = trigger(page)
+            if (!urgentRinging()) interval = trigger(alert)
         }
     }
 
@@ -292,18 +314,20 @@ class AlertEngine(
      * spec Alert levels; nothing if its vibration is Off). Returns the interval until the next round, or null
      * for no repeat.
      */
-    private fun trigger(page: IncomingPage): Long? {
+    private fun trigger(alert: Alert): Long? = synchronized(lock) {
         val s = settings().effective()
-        notices.incoming(page, alerting = true)
+        notices.incoming(alert.page, alerting = true)
+        // While an urgent page rings, a one-shot pulse would replace its repeating vibration for good.
+        if (urgentRinging()) return@synchronized s.normalRepeat.intervalMs
         if (!devices.ringer.quiet() && s.normalSound != AlertSoundChoice.Off) {
-            scope.launch {
+            alert.sound = scope.launch {
                 withTimeoutOrNull(SOUND_ROUND_MAX_MS) {
                     devices.sound.playOnce(s.normalSound, AlertSoundUsage.NOTIFICATION)
                 }
             }
         }
         if (s.normalVibration.pattern.isNotEmpty()) devices.vibrator.pulse(s.normalVibration.pattern)
-        return s.normalRepeat.intervalMs
+        s.normalRepeat.intervalMs
     }
 
     private suspend fun missedAfterTimeout(pageId: String) {
@@ -359,27 +383,32 @@ class AlertEngine(
             devices.volume.pending = devices.volume.current()
             devices.volume.set(devices.volume.max())
         }
-        val s = settings().effective()
+        // Read only when something starts: this runs on every recompute while an urgent page rings.
+        val s by lazy { settings().effective() }
         if (!vibrating) {
             vibrating = true
+            // A normal page's sound still playing must not run under the alarm.
+            alerts.values.forEach(::stopSound)
             if (s.urgentVibration.pattern.isNotEmpty()) devices.vibrator.start(s.urgentVibration.pattern)
         }
         if (toneJob == null) {
+            val urgentSound = s.urgentSound
+            val urgentGap = s.urgentGap
             toneJob = scope.launch {
                 while (true) {
                     renewUrgentWakeLock()
-                    if (s.urgentSound == AlertSoundChoice.Off) {
+                    if (urgentSound == AlertSoundChoice.Off) {
                         // Vibration only: just keep the wake lock renewed.
                         delay(SILENT_ROUND_MS)
                         continue
                     }
                     val before = nowMs()
                     withTimeoutOrNull(SOUND_ROUND_MAX_MS) {
-                        devices.sound.playOnce(s.urgentSound, AlertSoundUsage.ALARM)
+                        devices.sound.playOnce(urgentSound, AlertSoundUsage.ALARM)
                     }
                     // A round that fails at once must not spin: gap 0 still yields.
                     val fast = nowMs() - before < FAST_ROUND_MS
-                    val wait = if (fast) maxOf(s.urgentGap.ms, MIN_FAST_WAIT_MS) else s.urgentGap.ms
+                    val wait = if (fast) maxOf(urgentGap.ms, MIN_FAST_WAIT_MS) else urgentGap.ms
                     delay(wait)
                 }
             }

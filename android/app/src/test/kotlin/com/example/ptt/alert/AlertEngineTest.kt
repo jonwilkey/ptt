@@ -626,6 +626,59 @@ class AlertEngineTest {
         assertEquals(pulses, phone.log.count("pulse"))
     }
 
+    @Test
+    fun aNormalSoundAndPulseStopWhenThePageIsAcknowledgedOrEnds() = runTest {
+        phone.toneMs = 10_000
+        val rig = rig()
+        rig.engine.start(normal)
+        runCurrent()
+        assertTrue(phone.tonePlaying)
+        val stops = phone.log.count("vibrate-stop")
+        rig.engine.acknowledge(NORMAL)
+        runCurrent()
+        assertFalse("acknowledge stops the sound", phone.tonePlaying)
+        assertEquals("acknowledge stops the pulse", stops + 1, phone.log.count("vibrate-stop"))
+
+        val second = IncomingPage("66666666-6666-4666-8666-666666666666", "normal", PEER, "Dad")
+        rig.engine.start(second)
+        runCurrent()
+        assertTrue(phone.tonePlaying)
+        rig.engine.end(second.pageId)
+        runCurrent()
+        assertFalse("end stops the sound", phone.tonePlaying)
+        assertEquals(stops + 2, phone.log.count("vibrate-stop"))
+    }
+
+    @Test
+    fun aNormalPageArrivingDuringAnUrgentOneAddsNeitherSoundNorPulse() = runTest {
+        val rig = rig()
+        rig.engine.start(urgent)
+        runCurrent()
+        val tones = phone.log.count("tone")
+        assertEquals(1, phone.log.count("vibrate"))
+        rig.engine.start(normal)
+        runCurrent()
+        // Only the notification: the one-shot pulse would replace the urgent repeating waveform.
+        assertEquals(0, phone.log.count("pulse"))
+        assertEquals(tones, phone.log.count("tone"))
+        assertEquals(0, phone.log.count("vibrate-stop"))
+        assertEquals(1, notices.count("incoming:$NORMAL"))
+    }
+
+    @Test
+    fun aNormalSoundStopsWhenAnUrgentPageStartsRinging() = runTest {
+        phone.toneMs = 10_000
+        val rig = rig()
+        rig.engine.start(normal)
+        runCurrent()
+        assertTrue(phone.tonePlaying)
+        phone.tones.clear()
+        rig.engine.start(urgent)
+        runCurrent()
+        // Only the urgent round is playing now.
+        assertEquals(listOf(AlertSoundUsage.ALARM), phone.tones.map { it.second })
+    }
+
     // --- wake lock ---
 
     @Test

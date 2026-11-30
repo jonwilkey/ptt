@@ -68,7 +68,15 @@ class AndroidAlertSound(private val context: Context) : AlertSound {
                 true
             }
             continuation.invokeOnCancellation { player.release() }
-            player.start()
+            // Preparing the player cannot be cancelled: if the round was cancelled meanwhile, the line above
+            // has already released it, and starting a released player throws.
+            if (!continuation.isActive) return@suspendCancellableCoroutine
+            try {
+                player.start()
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "sound could not be started: ${e.javaClass.simpleName}")
+                finish(false)
+            }
         }
     }
 }
