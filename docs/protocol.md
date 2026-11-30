@@ -812,8 +812,8 @@ unchanged and never interprets; `protocol` is an integer of at least 2 (§11.1).
 | `pong` | `t`, `server_time` | Answer to `ping` |
 
 `error.code` is one of `not_found` (a `join` for a page that does not exist, has ended, or is not
-yours to join — one code for all three), `no_peer` (`floor_request` while the other participant has
-not joined, or on a self page, §11.4; narrowed by §13.7) or `bad_transmission_id`
+yours to join — one code for all three), `no_peer` (`floor_request` before the `answer` or on a self
+page, §11.4, §11.5, §13.7) or `bad_transmission_id`
 (`floor_request` with a `transmission_id` that is not a canonical lowercase version-4 UUID, or one
 already used in this session, §11.6; also a `resume` with no open transmission to resume, §13.6).
 
@@ -883,7 +883,7 @@ The server treats a `join` there as sender-only; there is no second participant,
 the sense of §11.5 and no floor (`floor_request` → `error no_peer`). The app does not open the talk
 screen for a self page, so in practice it never joins.
 
-**Server changes for 14b.** The `answered_by` column already exists (migration `00003`), so the
+**Server storage of the answer.** The `answered_by` column already exists (migration `00003`), so the
 answering device needs no schema change. `session_id` is only indexed, not unique: it must be
 **unique among all active pages**. `POST /v1/pages` returns `409 conflict` when a *different* page
 id, still active, already uses the `session_id` (a retry with the same page id is the idempotent
@@ -1031,6 +1031,8 @@ count as messages.
   therefore not start a new transmission, and may finish one in progress for up to 5 s.
 - Closing a participant's socket for revocation also ends its session: the other participant gets
   `session_end ended_by_peer` (§11.5).
+- Revoking a device does not end a page that is not yet answered. It ends only a session the
+  device takes part in.
 
 ### 11.10 Limits
 
@@ -1052,7 +1054,8 @@ count as messages.
 
 ### 11.12 Clip fallback
 
-Retired; see [ADR 0016](adr/0016-retire-talk-protocol-1.md). Clip fallback is specified in §13.
+Protocol 1 is retired ([ADR 0016](adr/0016-retire-talk-protocol-1.md)). Clip fallback is specified
+in §13.
 
 ## 12. Audio frames and per-frame encryption
 
@@ -1232,8 +1235,8 @@ binary frame format is unchanged.
 ### 13.1 Negotiation
 
 Clip fallback is part of protocol 2, the minimum protocol (§11.1), so this section applies to
-every socket, every transmission and every session. A server never answers `hello` with a lower
-`protocol`, and a client closes a socket whose server does (§11.1).
+every socket, every transmission and every session. A server never answers `hello` with a `protocol`
+below 2, and a client closes a socket whose server does (§11.1).
 
 ### 13.2 Messages
 

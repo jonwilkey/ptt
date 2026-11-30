@@ -7,20 +7,22 @@
 
 The talk WebSocket negotiates an integer `protocol` in `hello` ([protocol.md](../protocol.md)
 §11.1). Protocol 1 is live talk only. Protocol 2 adds clip fallback (§13) and shipped in server
-0.4.0 and android 0.4.0.
+0.4.0 and android 0.4.0, both on 2026-11-02.
 
 Every family phone runs android 0.6.x. A server rollback goes to the previous release only, and
 that release is never older than server 0.5.x. No peer that speaks only protocol 1 remains.
 
 §11.1 requires a new server to keep serving the previous protocol, and a new app to keep speaking
 it, for 30 days after a bump, so that a rollback or a phone that has not updated keeps working.
-That window has passed and has no users. The server still carries about 18 `protocol >= 2`
+For protocol 2 that window runs to 2026-12-02, but it has no users. The server still carries about 18 `protocol >= 2`
 branches in `server/internal/ws`, and the app still carries a protocol-1 path in `TalkSocket` and
 `TalkSessionController`. §13.1 still specifies mixed sessions with one protocol-1 peer.
 
 ## Decision
 
-Protocol 2 is the minimum.
+Protocol 2 is the minimum. This ends the 30-day window for protocol 2 early, on 2026-11-29,
+because no peer that speaks only protocol 1 remains. `pttd admin devices` lists the version of every
+phone, so this can be checked before the server change deploys.
 
 - `hello` keeps its integer `protocol` field in both directions, so a future protocol 3 can
   negotiate.
