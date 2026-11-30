@@ -120,7 +120,8 @@ adb shell am broadcast -a com.example.ptt.debug.FAKE_PUSH -n com.example.ptt/.pu
 ```
 
 A real `page` (signed envelope, `delivered`, active page) is covered by the `PushDispatcherTest` cases; on a
-device it needs the server and Firebase configured.
+device it needs the server and Firebase configured. To try these on a local emulator against a local server,
+see [docs/runbooks/emulator.md](../docs/runbooks/emulator.md).
 
 ## Network impairment (debug builds)
 
