@@ -74,7 +74,6 @@ type conn struct {
 	counted     bool // still counted in h.unauth
 	authed      bool
 	deviceID    string
-	protocol    int64
 	helloAt     time.Time
 	everJoined  bool
 	sess        *session
@@ -225,12 +224,11 @@ func (c *conn) serve() {
 	_ = c.sock.CloseNow()
 }
 
-// state returns whether hello and join have completed, and the negotiated protocol (0 before
-// hello).
-func (c *conn) state() (authed, joined bool, protocol int64) {
+// state returns whether hello and join have completed.
+func (c *conn) state() (authed, joined bool) {
 	c.h.mu.Lock()
 	defer c.h.mu.Unlock()
-	return c.authed, c.joined, c.protocol
+	return c.authed, c.joined
 }
 
 // watch enforces the deadlines of protocol sections 11.1, 11.3 and 11.8 with the hub's clock:
@@ -278,7 +276,7 @@ func (c *conn) readLoop() {
 		if err != nil {
 			return
 		}
-		authed, _, _ := c.state()
+		authed, _ := c.state()
 		if typ == websocket.MessageBinary && !authed {
 			c.closeNow(codeProtocol) // nothing but hello before hello
 			return
@@ -323,8 +321,8 @@ func (c *conn) readLoop() {
 // onText dispatches one control message by the connection's state (protocol sections 11.3 and
 // 11.4): anything wrong for the state is 4400.
 func (c *conn) onText(data []byte) {
-	authed, joined, protocol := c.state()
-	m, err := parseClient(data, max(protocol, 1))
+	authed, joined := c.state()
+	m, err := parseClient(data)
 	if err != nil {
 		c.closeNow(codeProtocol)
 		return
@@ -360,7 +358,7 @@ func (c *conn) onText(data []byte) {
 
 // onBinary handles an audio frame from an authenticated socket.
 func (c *conn) onBinary(frame []byte) {
-	_, joined, _ := c.state()
+	_, joined := c.state()
 	if !joined {
 		return // dropped silently (protocol section 11.7)
 	}
@@ -409,12 +407,11 @@ func (c *conn) onHello(m clientMsg) {
 	}
 	h.socks[dev.ID] = c
 	c.authed, c.deviceID, c.helloAt = true, dev.ID, now
-	c.protocol = min(m.protocol, ProtocolVersion)
 	if c.counted {
 		c.counted = false
 		h.unauth--
 	}
-	c.send(helloMsg{Type: "hello", Protocol: c.protocol, DeviceID: dev.ID, ServerTime: now.UnixMilli()})
+	c.send(helloMsg{Type: "hello", Protocol: min(m.protocol, ProtocolVersion), DeviceID: dev.ID, ServerTime: now.UnixMilli()})
 	h.mu.Unlock()
 
 	// app_version is informational, stored as PUT /v1/devices/me would; a failure is not fatal.

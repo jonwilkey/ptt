@@ -136,7 +136,7 @@ func TestUnauthenticatedSocketCap(t *testing.T) {
 func TestBinaryRateRefillsAt250PerSecond(t *testing.T) {
 	f := newFixture(t)
 	p := f.page()
-	c, _ := f.joinedProto("A", p, 2)
+	c, _ := f.joined("A", p)
 	for i := range 500 { // burst 500 (hello and join were text)
 		c.sendBinary(validFrame(uint32(i)))
 	}

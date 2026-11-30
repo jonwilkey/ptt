@@ -32,7 +32,7 @@ Released by release-please with tags `server-vX.Y.Z`.
 | `internal/cleanup/` | The nightly retention sweep |
 | `internal/clock/` | Injectable clock (and a deterministic fake) for the scheduler and the cleanup |
 | `internal/auth/` | Device-token and enrollment-code generation and hashing; the `Authenticator` shared by the REST middleware and the WebSocket `hello` |
-| `internal/ws/` | The live-talk WebSocket (`GET /v1/ws`, `docs/protocol.md` section 11): `hello`, `join`, sessions and their timers, ping/pong, revocation, the per-socket ordered send queue. Floor control and frame relay plug in at `floor.go`. The server answers `protocol = min(client, 2)`; protocol 2 adds the `clip` flag of `floor_request`, `sender_key`, and the (so far no-op) `heard` and `resume`. Binary frames are limited to 250 / s, burst 500 |
+| `internal/ws/` | The live-talk WebSocket (`GET /v1/ws`, `docs/protocol.md` section 11): `hello`, `join`, sessions and their timers, ping/pong, revocation, the per-socket ordered send queue. Floor control and frame relay plug in at `floor.go`. Protocol 2 is the only protocol: the server answers `protocol = min(client, 2)` and closes a `hello` below 2 with 4400. The buffered transmissions of `docs/protocol.md` section 13 live in `buffer.go` and `delivery.go`, with the `clip` flag of `floor_request`, `sender_key`, `heard` and `resume`. Binary frames are limited to 250 / s, burst 500 |
 | `migrations/` | goose SQL migrations, embedded in the binary |
 
 ## Make targets

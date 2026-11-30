@@ -7,8 +7,8 @@ import (
 	"github.com/jonwilkey/ptt/server/internal/audioframe"
 )
 
-// The server's transmission buffer of protocol section 13.3: every transmission granted on a
-// protocol-2 socket, held in memory only, until its listener has heard it, it is evicted, or
+// The server's transmission buffer of protocol section 13.3: every transmission granted, held
+// in memory only, until its listener has heard it, it is evicted, or
 // the session ends. This file is the data and its accounting (the caps and eviction); delivery
 // to the listener, which needs the sockets, is in delivery.go. Everything here is guarded by the
 // hub's mu, except the metric counters, which are atomics so the metrics scrape takes no lock.
@@ -32,7 +32,7 @@ const (
 	txClosed                // complete: no more frames
 )
 
-// transmission is one protocol-2 transmission (the table of section 13.3).
+// transmission is one transmission (the table of section 13.3).
 type transmission struct {
 	id       [audioframe.IDSize]byte
 	idStr    string
@@ -42,13 +42,12 @@ type transmission struct {
 	state    txState
 	// frames holds the frames as received, indexed by seq; a frame freed by heard is nil.
 	frames [][]byte
-	// next is how many frames were accepted (also counted, not held, while unbuffered).
+	// next is how many frames were accepted.
 	next  int
 	heard int // highest heard last_seq, or -1
 	sent  int // highest seq queued in order to the listener's current socket, or -1
-	// gapped: live relay has stopped for good. unbuffered: the listener joined on protocol 1
-	// while this was unfinished, so its frames are relayed as section 11.7 and never held.
-	gapped, unbuffered bool
+	// gapped: live relay has stopped for good.
+	gapped bool
 	// gapSent: listener_gap went to the talker. clipQueued: clip was queued to the listener's
 	// current socket (cleared when that socket goes). clipped: a clip was ever queued (metric).
 	gapSent, clipQueued, clipped bool
@@ -163,14 +162,6 @@ func (b *txBuffer) hear(t *transmission, k int) {
 	}
 	t.heard = k
 	t.sent = max(t.sent, k)
-}
-
-// unbuffer frees t's frames and keeps the rest of its record (section 13.3, Unbuffered).
-func (b *txBuffer) unbuffer(t *transmission) {
-	b.charge(-(t.charged - txOverhead))
-	t.charged = txOverhead
-	t.frames = nil
-	t.unbuffered = true
 }
 
 func (b *txBuffer) evict(t *transmission) {

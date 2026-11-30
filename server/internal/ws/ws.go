@@ -10,7 +10,7 @@
 // out of the hub, implemented by *pages.Service), so the two packages do not import each other.
 //
 // Floor control and frame relay (protocol sections 11.6 and 11.7) live in floor.go, the
-// protocol-2 transmission buffer (section 13.3) in buffer.go and its delivery to the listener
+// transmission buffer (section 13.3) in buffer.go and its delivery to the listener
 // (sections 13.4 and 13.5) in delivery.go; this file authenticates, joins, queues and ends.
 //
 // Privacy (protocol section 1): nothing here logs, labels a metric with, or audits a page id,
@@ -34,7 +34,8 @@ import (
 	"github.com/jonwilkey/ptt/server/internal/db/sqlcdb"
 )
 
-// ProtocolVersion is the highest protocol this server speaks (protocol section 11.1).
+// ProtocolVersion is the highest protocol this server speaks, and the lowest it accepts
+// (protocol section 11.1).
 const ProtocolVersion = 2
 
 // Limits and timers of protocol sections 8 and 11.

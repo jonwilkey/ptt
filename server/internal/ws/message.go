@@ -24,7 +24,7 @@ const (
 	typeSessionEnd   = "session_end"
 	typePing         = "ping"
 
-	// Protocol 2 (section 13.2): unknown types on a protocol-1 socket.
+	// Section 13.2.
 	typeHeard     = "heard"
 	typeResume    = "resume"
 	typeSenderKey = "sender_key"
@@ -47,7 +47,7 @@ type clientMsg struct {
 	sessionID string // join
 
 	transmissionID string // floor_request, floor_release, heard, resume
-	clip           bool   // floor_request, protocol 2
+	clip           bool   // floor_request
 	lastSeq        int64  // heard
 
 	senderKey signed.Object // sender_key
@@ -59,10 +59,9 @@ type clientMsg struct {
 // object, no duplicate or null members, case-sensitive keys, a string type, and for each type
 // exactly its keys. IDs are checked here only for being canonical lowercase UUIDs where the
 // message cannot be answered with an error message instead (floor_request's own id is
-// checked by the floor logic, which answers bad_transmission_id). protocol is the socket's
-// negotiated protocol (1 until hello completes): the protocol-2 types are unknown on a
-// protocol-1 socket, and floor_request carries clip exactly when the protocol is 2 (section 13.2).
-func parseClient(data []byte, protocol int64) (clientMsg, error) {
+// checked by the floor logic, which answers bad_transmission_id). A hello below protocol 2 is
+// malformed (section 11.1), and floor_request carries clip (section 13.2).
+func parseClient(data []byte) (clientMsg, error) {
 	members, err := wire.StrictMap(data, func(string) bool { return true })
 	if err != nil {
 		return clientMsg{}, errMalformed
@@ -78,26 +77,14 @@ func parseClient(data []byte, protocol int64) (clientMsg, error) {
 	case typeJoin:
 		keys = []string{"session_id"}
 	case typeFloorRequest:
-		keys = []string{"transmission_id"}
-		if protocol >= 2 {
-			keys = append(keys, "clip")
-		}
+		keys = []string{"transmission_id", "clip"}
 	case typeFloorRelease:
 		keys = []string{"transmission_id"}
 	case typeHeard:
-		if protocol < 2 {
-			return clientMsg{}, errMalformed
-		}
 		keys = []string{"transmission_id", "last_seq"}
 	case typeResume:
-		if protocol < 2 {
-			return clientMsg{}, errMalformed
-		}
 		keys = []string{"transmission_id"}
 	case typeSenderKey:
-		if protocol < 2 {
-			return clientMsg{}, errMalformed
-		}
 		keys = []string{"key"}
 	case typeSessionEnd:
 	case typePing:
@@ -116,7 +103,7 @@ func parseClient(data []byte, protocol int64) (clientMsg, error) {
 
 	switch m.typ {
 	case typeHello:
-		if m.protocol, err = intOf(members["protocol"], math.MaxInt64); err != nil || m.protocol < 1 {
+		if m.protocol, err = intOf(members["protocol"], math.MaxInt64); err != nil || m.protocol < 2 {
 			return clientMsg{}, errMalformed
 		}
 		if m.token, err = stringOf(members["token"]); err != nil {
@@ -135,10 +122,8 @@ func parseClient(data []byte, protocol int64) (clientMsg, error) {
 		if m.transmissionID, err = stringOf(members["transmission_id"]); err != nil {
 			return clientMsg{}, errMalformed
 		}
-		if protocol >= 2 {
-			if m.clip, err = boolOf(members["clip"]); err != nil {
-				return clientMsg{}, errMalformed
-			}
+		if m.clip, err = boolOf(members["clip"]); err != nil {
+			return clientMsg{}, errMalformed
 		}
 	case typeFloorRelease, typeResume:
 		if m.transmissionID, err = stringOf(members["transmission_id"]); err != nil || !wire.ValidUUID(m.transmissionID) {

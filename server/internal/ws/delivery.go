@@ -6,7 +6,7 @@ import (
 	"github.com/jonwilkey/ptt/server/internal/audioframe"
 )
 
-// Delivery of protocol-2 transmissions (protocol sections 13.3 to 13.6): accepting the talker's
+// Delivery of transmissions (protocol sections 13.3 to 13.6): accepting the talker's
 // frames into the buffer, live relay or gap toward the listener, clip replay, heard, and the
 // open state with its resume window. Everything runs with the hub's mu held and enqueues on the
 // sockets' ordered queues, like floor.go.
@@ -51,7 +51,7 @@ func (s *session) acceptFrameLocked(t *transmission, seq int, frame []byte) {
 		h.dropped.Add(1)
 		return
 	}
-	if !t.unbuffered && !s.buf.hold(t, frame) {
+	if !s.buf.hold(t, frame) {
 		// Nothing evictable is left: closed as if it had reached 3000 frames.
 		h.dropped.Add(1)
 		s.closeTxLocked(t)
@@ -66,13 +66,6 @@ func (s *session) acceptFrameLocked(t *transmission, seq int, frame []byte) {
 
 	l := s.joinedMember(t.listener)
 	switch {
-	case t.unbuffered || l != nil && l.protocol < 2:
-		// Relayed as section 11.7 (section 13.1); never gapped, sent not tracked.
-		if l != nil && l.sendFrame(frame) {
-			h.relayed.Add(1)
-		} else {
-			h.dropped.Add(1)
-		}
 	case l != nil && t.state == txLive && !t.gapped && seq == t.sent+1 && s.cursorOf(t.listener) == t && l.sendFrame(frame):
 		t.sent = seq
 		h.relayed.Add(1)
@@ -90,7 +83,7 @@ func (s *session) acceptFrameLocked(t *transmission, seq int, frame []byte) {
 // delivered from the buffer and are skipped.
 func (s *session) cursorOf(listener string) *transmission {
 	for _, t := range s.buf.txs {
-		if t.listener == listener && !t.unbuffered && (t.state != txClosed || t.sent < t.last()) {
+		if t.listener == listener && (t.state != txClosed || t.sent < t.last()) {
 			return t
 		}
 	}
@@ -98,14 +91,12 @@ func (s *session) cursorOf(listener string) *transmission {
 }
 
 // gapLocked sends listener_gap to t's talker, once, when section 13.4 allows it: not for a
-// clip or unbuffered transmission, and only while the listener's last joined socket in the
-// session was protocol 2 or it has not joined yet, and only to a protocol-2 talker socket
-// (section 11.1: protocol-2 messages never go to a protocol-1 socket).
+// clip transmission.
 func (s *session) gapLocked(t *transmission) {
-	if t.gapSent || t.clip || t.unbuffered || s.lastProto[t.listener] == 1 {
+	if t.gapSent || t.clip {
 		return
 	}
-	if c := s.joinedMember(t.talker); c != nil && c.protocol >= 2 {
+	if c := s.joinedMember(t.talker); c != nil {
 		t.gapSent = true
 		c.send(listenerGapMsg{Type: "listener_gap", TransmissionID: t.idStr})
 		s.h.clips.listenerGaps.Add(1)
@@ -156,12 +147,12 @@ func (s *session) closeTxLocked(t *transmission) {
 }
 
 // finishTxLocked marks t closed and then either removes it (section 13.3, Freeing) or starts
-// its replay if the listener is joined on protocol 2.
+// its replay.
 func (s *session) finishTxLocked(t *transmission) {
 	t.state = txClosed
 	t.window.stop()
 	l := s.joinedMember(t.listener)
-	if t.unbuffered || l != nil && l.protocol < 2 || t.heard >= t.last() {
+	if t.heard >= t.last() {
 		s.buf.remove(t)
 		return
 	}
@@ -186,7 +177,7 @@ func (s *session) closeOpenOfLocked(dev string) {
 // The writer calls it again (topUp) as the socket drains.
 func (s *session) pumpLocked(l *conn) {
 	for _, t := range s.buf.txs {
-		if t.listener != l.deviceID || t.unbuffered {
+		if t.listener != l.deviceID {
 			continue
 		}
 		if t.state != txClosed {
@@ -217,32 +208,20 @@ func (s *session) pumpLocked(l *conn) {
 func (h *Hub) topUp(c *conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if s := c.sess; s != nil && c.joined && c.protocol >= 2 {
+	if s := c.sess; s != nil && c.joined {
 		s.pumpLocked(c)
 	}
 }
 
 // listenerJoinedLocked runs after c's join snapshot: every transmission held for c's device
-// restarts from heard on the new socket; a protocol-1 socket removes the closed ones unplayed
-// and unbuffers the unfinished one (sections 13.1, 13.3); a protocol-2 socket gets its clips.
+// restarts from heard on the new socket, which then gets its clips (section 13.4).
 func (s *session) listenerJoinedLocked(c *conn) {
-	s.lastProto[c.deviceID] = c.protocol
-	for _, t := range append([]*transmission(nil), s.buf.txs...) {
-		if t.listener != c.deviceID {
-			continue
-		}
-		t.sent, t.clipQueued = t.heard, false
-		switch {
-		case c.protocol >= 2 || t.unbuffered:
-		case t.state == txClosed:
-			s.buf.remove(t)
-		default:
-			s.buf.unbuffer(t)
+	for _, t := range s.buf.txs {
+		if t.listener == c.deviceID {
+			t.sent, t.clipQueued = t.heard, false
 		}
 	}
-	if c.protocol >= 2 {
-		s.pumpLocked(c)
-	}
+	s.pumpLocked(c)
 }
 
 // listenerLeftLocked runs when dev's joined socket goes: nothing is in replay to it any more.
@@ -264,11 +243,11 @@ func (c *conn) onHeard(transmissionID string, lastSeq int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := c.sess
-	if s == nil || !c.joined || c.protocol < 2 {
+	if s == nil || !c.joined {
 		return
 	}
 	t := s.buf.find(id)
-	if t == nil || t.listener != c.deviceID || t.unbuffered {
+	if t == nil || t.listener != c.deviceID {
 		return
 	}
 	s.buf.hear(t, min(int(lastSeq), t.last()))
@@ -318,7 +297,7 @@ func (c *conn) onResume(transmissionID string) {
 	h := c.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if s := c.sess; s != nil && c.joined && c.protocol >= 2 && !c.isClosing() {
+	if s := c.sess; s != nil && c.joined && !c.isClosing() {
 		s.resumeLocked(c, id)
 	}
 }

@@ -198,19 +198,6 @@ func TestBufferProcessCapIsExactly64MiBAndEvictsAcrossSessions(t *testing.T) {
 	}
 }
 
-func TestBufferUnbufferKeepsTheRecordAndChargesOnlyTheOverhead(t *testing.T) {
-	b := newTxBuffer(newClipStore())
-	tx := grantTx(b, txLive)
-	holdN(t, b, tx, 5000)
-	b.unbuffer(tx)
-	if !tx.unbuffered || tx.frames != nil || tx.next != 1 || b.find(tx.id) != tx {
-		t.Fatalf("unbuffered record = %+v", tx)
-	}
-	if b.charged != txOverhead || tx.charged != txOverhead {
-		t.Fatalf("charged %d, want %d", b.charged, txOverhead)
-	}
-}
-
 func TestBufferClearFreesEverything(t *testing.T) {
 	st := newClipStore()
 	b := newTxBuffer(st)

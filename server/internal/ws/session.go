@@ -45,10 +45,8 @@ type session struct {
 	idleGen uint64
 	ending  bool
 	floor   floorState
-	// buf holds the session's protocol-2 transmissions (section 13.3); lastProto is the protocol
-	// of each device's most recent joined socket in the session, absent before its first join.
-	buf       *txBuffer
-	lastProto map[string]int64
+	// buf holds the session's transmissions (section 13.3).
+	buf *txBuffer
 }
 
 func newSession(h *Hub, p sqlcdb.ActivePage) *session {
@@ -56,7 +54,7 @@ func newSession(h *Hub, p sqlcdb.ActivePage) *session {
 		h: h, pageID: p.ID, sessionID: p.SessionID, sender: p.FromDevice,
 		members: map[string]*conn{}, idle: timer{clk: h.clk},
 		floor: floorState{silence: timer{clk: h.clk}, maxLen: timer{clk: h.clk}},
-		buf:   newTxBuffer(h.clips), lastProto: map[string]int64{},
+		buf:   newTxBuffer(h.clips),
 	}
 }
 

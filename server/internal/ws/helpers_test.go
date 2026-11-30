@@ -230,9 +230,9 @@ func (f *fixture) connect(name string) *client {
 	f.t.Helper()
 	c := f.dial()
 	c.name = name
-	c.send(map[string]any{"type": "hello", "protocol": 1, "token": f.tokens[name], "app_version": "0.0.1"})
+	c.send(map[string]any{"type": "hello", "protocol": 2, "token": f.tokens[name], "app_version": "0.0.1"})
 	m := c.recv()
-	if m["type"] != "hello" || m["device_id"] != f.ids[name] || m["protocol"] != float64(1) {
+	if m["type"] != "hello" || m["device_id"] != f.ids[name] || m["protocol"] != float64(2) {
 		f.t.Fatalf("hello reply = %v", m)
 	}
 	return c

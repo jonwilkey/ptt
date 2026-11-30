@@ -15,16 +15,8 @@ import (
 	"github.com/jonwilkey/ptt/server/internal/pages"
 )
 
-// p2Session is queueSession with both sockets on protocol 2: a is the sender, b the answerer.
-func p2Session(t *testing.T) (*Hub, *session, *conn, *conn) {
-	t.Helper()
-	h, s, a, b := queueSession(t)
-	a.protocol, b.protocol = 2, 2
-	s.lastProto["a"], s.lastProto["b"] = 2, 2
-	return h, s, a, b
-}
-
-func grantP2(h *Hub, s *session, c *conn, clip bool) string {
+// grantDirect grants c the floor on s without going through a floor_request.
+func grantDirect(h *Hub, s *session, c *conn, clip bool) string {
 	tx := uuid.NewString()
 	h.mu.Lock()
 	s.grantLocked(c, tx, uuid.MustParse(tx), clip)
@@ -112,9 +104,9 @@ func (h *Hub) stateOf(s *session, tx string) txState {
 	return s.buf.find(uuid.MustParse(tx)).state
 }
 
-// rejoin replaces c's socket by a fresh one on protocol: the old one detaches, the new one joins
+// rejoin replaces c's socket by a fresh one: the old one detaches, the new one joins
 // with the snapshot already sent.
-func rejoin(h *Hub, s *session, c *conn, protocol int64) {
+func rejoin(h *Hub, s *session, c *conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c.joined = false
@@ -122,7 +114,7 @@ func rejoin(h *Hub, s *session, c *conn, protocol int64) {
 	c.qmu.Lock()
 	c.queue, c.frames = nil, 0
 	c.qmu.Unlock()
-	c.protocol, c.joined = protocol, true
+	c.joined = true
 	s.listenerJoinedLocked(c)
 }
 
@@ -134,8 +126,8 @@ func away(h *Hub, s *session, c *conn) {
 }
 
 func TestLiveRelayTracksSentAndAFullyHeardTransmissionIsRemoved(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	tx := grantP2(h, s, a, false)
+	h, s, a, b := queueSession(t)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 4)
 	a.onFloorRelease(tx)
 	wantQueue(t, "listener", drain(b), seqs([]string{"floor_granted"}, 0, 4, "floor_released:released"))
@@ -162,8 +154,8 @@ func TestLiveRelayTracksSentAndAFullyHeardTransmissionIsRemoved(t *testing.T) {
 }
 
 func TestQueueOverflowGapsTheTransmissionAndTheRestArrivesAsAClip(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	tx := grantP2(h, s, a, false)
+	h, s, a, b := queueSession(t)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 29) // the listener's writer is stalled: 25 frames fit
 	wantQueue(t, "talker", drain(a), []string{"floor_granted", "listener_gap"})
 	frames(h, a, tx, 30, 31)
@@ -185,12 +177,12 @@ func TestQueueOverflowGapsTheTransmissionAndTheRestArrivesAsAClip(t *testing.T) 
 }
 
 func TestClipReplayIsPacedAt25QueuedFrames(t *testing.T) {
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	away(h, s, b)
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 99)
 	a.onFloorRelease(tx)
-	rejoin(h, s, b, 2)
+	rejoin(h, s, b)
 	b.qmu.Lock()
 	queued, n := len(b.queue), b.frames
 	b.qmu.Unlock()
@@ -201,8 +193,8 @@ func TestClipReplayIsPacedAt25QueuedFrames(t *testing.T) {
 }
 
 func TestClipTransmissionIsNeverRelayedLiveAndGetsNoGap(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	tx := grantP2(h, s, a, true)
+	h, s, a, b := queueSession(t)
+	tx := grantDirect(h, s, a, true)
 	frames(h, a, tx, 0, 9)
 	wantQueue(t, "listener", drain(b), []string{"floor_granted"})
 	a.onFloorRelease(tx)
@@ -211,51 +203,30 @@ func TestClipTransmissionIsNeverRelayedLiveAndGetsNoGap(t *testing.T) {
 }
 
 func TestGrantWithTheListenerAwaySendsTheGapAtOnce(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		lastProto int64 // 0: never joined
-		wantGap   bool
-	}{
-		{"never joined", 0, true},
-		{"last on protocol 2", 2, true},
-		{"last on protocol 1", 1, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			h, s, a, b := p2Session(t)
-			away(h, s, b)
-			if c.lastProto == 0 {
-				delete(s.lastProto, "b")
-			} else {
-				s.lastProto["b"] = c.lastProto
-			}
-			tx := grantP2(h, s, a, false)
-			frames(h, a, tx, 0, 2)
-			want := []string{"floor_granted"}
-			if c.wantGap {
-				want = append(want, "listener_gap")
-			}
-			wantQueue(t, "talker", drain(a), want)
-			if !h.held(s, tx).gapped {
-				t.Fatal("not gapped from the grant")
-			}
-		})
+	h, s, a, b := queueSession(t)
+	away(h, s, b)
+	tx := grantDirect(h, s, a, false)
+	frames(h, a, tx, 0, 2)
+	wantQueue(t, "talker", drain(a), []string{"floor_granted", "listener_gap"})
+	if !h.held(s, tx).gapped {
+		t.Fatal("not gapped from the grant")
 	}
 }
 
 func TestRejoinOrderIsSnapshotThenClipsInGrantOrderThenTheLiveOneAsAClip(t *testing.T) {
 	// The example of section 13.4: T1 and T2 closed and unheard, T3 live and gapped.
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	away(h, s, b)
-	t1 := grantP2(h, s, a, false)
+	t1 := grantDirect(h, s, a, false)
 	frames(h, a, t1, 0, 2)
 	a.onFloorRelease(t1)
-	t2 := grantP2(h, s, a, false)
+	t2 := grantDirect(h, s, a, false)
 	frames(h, a, t2, 0, 1)
 	a.onFloorRelease(t2)
-	t3 := grantP2(h, s, a, false)
+	t3 := grantDirect(h, s, a, false)
 	frames(h, a, t3, 0, 3)
 	h.mu.Lock()
-	b.joined, b.protocol = true, 2
+	b.joined = true
 	s.floorSnapshotLocked(b)
 	s.listenerJoinedLocked(b)
 	h.mu.Unlock()
@@ -268,17 +239,17 @@ func TestRejoinOrderIsSnapshotThenClipsInGrantOrderThenTheLiveOneAsAClip(t *test
 }
 
 func TestAPartlyHeardClipResumesFromHeardOnTheNextSocket(t *testing.T) {
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	away(h, s, b)
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 39)
 	a.onFloorRelease(tx)
-	rejoin(h, s, b, 2) // clip + 25 frames queued
+	rejoin(h, s, b) // clip + 25 frames queued
 	b.onHeard(tx, 9)
 	if got := h.held(s, tx); got.inReplay() != true || got.sent != 24 {
 		t.Fatalf("in replay = %v, sent %d", got.inReplay(), got.sent)
 	}
-	rejoin(h, s, b, 2)
+	rejoin(h, s, b)
 	wantQueue(t, "listener", drain(b), seqs([]string{"clip:39"}, 10, 39))
 	// A heard for frames accepted on an earlier socket raises sent: nothing is queued twice.
 	// The new socket's queue is full, so only the clip is queued at the join.
@@ -304,8 +275,8 @@ func TestAPartlyHeardClipResumesFromHeardOnTheNextSocket(t *testing.T) {
 }
 
 func TestHeardIsIgnoredFromTheTalkerAndForUnknownIDs(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	tx := grantP2(h, s, a, false)
+	h, s, a, b := queueSession(t)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 4)
 	a.onHeard(tx, 4) // the talker's own transmission
 	b.onHeard(uuid.NewString(), 4)
@@ -315,8 +286,8 @@ func TestHeardIsIgnoredFromTheTalkerAndForUnknownIDs(t *testing.T) {
 }
 
 func TestReaching3000FramesWhileLiveReleasesTheFloorWithReleased(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	tx := grantP2(h, s, a, false)
+	h, s, a, b := queueSession(t)
+	tx := grantDirect(h, s, a, false)
 	var heard []string
 	for from := 0; from < maxTxFrames; from += 20 {
 		frames(h, a, tx, from, from+19)
@@ -343,8 +314,8 @@ func TestReaching3000FramesWhileLiveReleasesTheFloorWithReleased(t *testing.T) {
 }
 
 func TestFramesOutOfSeqOrderAreDropped(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	tx := grantP2(h, s, a, false)
+	h, s, a, b := queueSession(t)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 1)
 	frames(h, a, tx, 1, 1) // again
 	frames(h, a, tx, 3, 3) // a gap
@@ -359,8 +330,8 @@ func TestFramesOutOfSeqOrderAreDropped(t *testing.T) {
 }
 
 func TestServerReleaseLeavesItOpenAndTheTalkerFinishesIt(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	tx := grantP2(h, s, a, false)
+	h, s, a, b := queueSession(t)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 2)
 	h.mu.Lock()
 	s.releaseLocked(reasonSilence)
@@ -379,12 +350,12 @@ func TestServerReleaseLeavesItOpenAndTheTalkerFinishesIt(t *testing.T) {
 }
 
 func TestOpenTransmissionClosesWhenTheResumeWindowRunsOut(t *testing.T) {
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	clk, ok := h.clk.(*clock.Fake)
 	if !ok {
 		t.Fatal("not a fake clock")
 	}
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 0)
 	h.mu.Lock()
 	s.releaseLocked(reasonMaxLength)
@@ -405,7 +376,7 @@ func TestOpenTransmissionClosesWhenTheResumeWindowRunsOut(t *testing.T) {
 }
 
 func TestCapFallbackClosesTheLiveTransmission(t *testing.T) {
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	h.mu.Lock()
 	// b's open transmission fills the session: nothing is evictable.
 	other := uuid.New()
@@ -414,7 +385,7 @@ func TestCapFallbackClosesTheLiveTransmission(t *testing.T) {
 	s.buf.hold(ot, big[:sessionCapBytes-2*txOverhead-7*61])
 	ot.next++
 	h.mu.Unlock()
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 7) // a frame is 61 bytes: seven fit
 	if got := h.held(s, tx); got.state != txClosed || got.next != 7 {
 		t.Fatalf("state %d next %d sent %d", got.state, got.next, got.sent)
@@ -426,75 +397,11 @@ func TestCapFallbackClosesTheLiveTransmission(t *testing.T) {
 	}
 }
 
-func TestProtocol1ListenerJoinRemovesClosedAndUnbuffersTheUnfinished(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	away(h, s, b)
-	t1 := grantP2(h, s, a, false)
-	frames(h, a, t1, 0, 4)
-	a.onFloorRelease(t1)
-	t2 := grantP2(h, s, a, false)
-	frames(h, a, t2, 0, 4)
-	rejoin(h, s, b, 1)
-	if h.held(s, t1) != nil {
-		t.Fatal("a closed transmission survived a protocol-1 join")
-	}
-	u := h.held(s, t2)
-	if u == nil || !u.unbuffered || u.frames != nil || h.ClipCounts().BufferBytes != txOverhead {
-		t.Fatalf("unbuffered %v, bytes %d", u != nil && u.unbuffered, h.ClipCounts().BufferBytes)
-	}
-	frames(h, a, t2, 5, 7) // relayed as section 11.7, not held
-	b.onHeard(t2, 7)       // frees nothing, changes nothing
-	// Back on protocol 2 it stays unbuffered: relayed, never replayed.
-	rejoin(h, s, b, 2)
-	frames(h, a, t2, 8, 8)
-	if u.next != 9 || u.heard != -1 {
-		t.Fatalf("next %d heard %d", u.next, u.heard)
-	}
-	a.onFloorRelease(t2)
-	wantQueue(t, "listener", drain(b), []string{"f8", "floor_released:released"})
-	if h.held(s, t2) != nil || h.ClipCounts().BufferBytes != 0 {
-		t.Fatal("an unbuffered transmission must be removed when it closes")
-	}
-	if c := h.ClipCounts(); c.ListenerGaps != 2 {
-		t.Errorf("gaps = %d: one per transmission while the listener was away on protocol 2", c.ListenerGaps)
-	}
-}
-
-func TestProtocol1ListenerGetsMilestone4RelayAndTheTransmissionGoesAtClose(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	b.protocol, s.lastProto["b"] = 1, 1
-	tx := grantP2(h, s, a, true) // the clip flag is ignored toward protocol 1
-	frames(h, a, tx, 0, 29)
-	if got := h.held(s, tx); got.sent != -1 || len(got.frames) != 30 {
-		t.Fatalf("sent %d, %d frames held", got.sent, len(got.frames))
-	}
-	a.onFloorRelease(tx)
-	wantQueue(t, "listener", drain(b), seqs([]string{"floor_granted"}, 0, 24, "floor_released:released"))
-	wantQueue(t, "talker", drain(a), []string{"floor_granted", "floor_released:released"})
-	if h.held(s, tx) != nil || h.ClipCounts().BufferBytes != 0 {
-		t.Fatal("freed at close toward a protocol-1 listener")
-	}
-	if r, d := h.FrameCounts(); r != 25 || d != 5 {
-		t.Errorf("relayed/dropped = %d/%d, want 25/5 as milestone 4", r, d)
-	}
-}
-
-func TestProtocol1TalkerIsNotBuffered(t *testing.T) {
-	h, s, a, b := queueSession(t)
-	b.protocol = 2
-	tx := grantP2(h, s, a, false)
-	frames(h, a, tx, 0, 2)
-	if h.held(s, tx) != nil || h.ClipCounts().BufferBytes != 0 {
-		t.Fatal("a protocol-1 grant was buffered")
-	}
-	wantQueue(t, "listener", drain(b), seqs([]string{"floor_granted"}, 0, 2))
-}
-
 func TestSessionEndFreesEveryBuffer(t *testing.T) {
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	away(h, s, b)
 	for range 3 {
-		tx := grantP2(h, s, a, false)
+		tx := grantDirect(h, s, a, false)
 		frames(h, a, tx, 0, 9)
 		a.onFloorRelease(tx)
 	}
@@ -519,31 +426,9 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 }
 
-func TestAP2TransmissionIsDeadToAProtocol1SocketOfItsTalker(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	tx := grantP2(h, s, a, false)
-	frames(h, a, tx, 0, 1)
-	drain(b)
-	away(h, s, b)
-	rejoin(h, s, a, 1)
-	_, before := h.FrameCounts()
-	frames(h, a, tx, 2, 2)
-	wantQueue(t, "talker", drain(a), nil)
-	if got := h.held(s, tx); got.next != 2 || got.gapSent {
-		t.Fatalf("next %d gapSent %v: the protocol-1 frame was taken", got.next, got.gapSent)
-	}
-	if _, d := h.FrameCounts(); d != before+1 {
-		t.Fatal("the protocol-1 frame was not dropped")
-	}
-	h.mu.Lock()
-	s.gapLocked(h.held2(s, tx))
-	h.mu.Unlock()
-	wantQueue(t, "talker", drain(a), nil)
-}
-
 func TestClosingAnOpenTransmissionResetsTheIdleTimer(t *testing.T) {
-	h, s, a, _ := p2Session(t)
-	tx := grantP2(h, s, a, false)
+	h, s, a, _ := queueSession(t)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 1)
 	h.mu.Lock()
 	s.everBoth = true

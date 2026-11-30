@@ -47,19 +47,6 @@ func clipVector(t *testing.T) (string, [][]byte) {
 	return v.TransmissionID, out
 }
 
-// bothP2 is both with both participants on protocol 2.
-func (f *fixture) bothP2() (page, *client, *client) {
-	f.t.Helper()
-	p := f.page()
-	a, _ := f.joinedProto("A", p, 2)
-	f.answer("S1", p)
-	a.want("page_state", "state", "answered")
-	s, _ := f.joinedProto("S1", p, 2)
-	s.want("peer_joined", "device_id", f.ids["A"])
-	a.want("peer_joined", "device_id", f.ids["S1"])
-	return p, a, s
-}
-
 func (c *client) requestClip(tx string, clip bool) {
 	c.send(map[string]any{"type": "floor_request", "transmission_id": tx, "clip": clip})
 }
@@ -80,7 +67,7 @@ func (f *fixture) bufferBytes(want int64) {
 
 func TestListenerGapThenTheRestAsAClipOnRejoin(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	tx, fr := clipVector(t)
 	a.requestClip(tx, false)
 	a.want("floor_granted", "transmission_id", tx)
@@ -100,7 +87,7 @@ func TestListenerGapThenTheRestAsAClipOnRejoin(t *testing.T) {
 	a.want("floor_released", "reason", "released")
 	a.quiet() // one listener_gap only
 
-	s, _ = f.joinedProto("S1", p, 2)
+	s, _ = f.joined("S1", p)
 	s.want("peer_joined", "device_id", f.ids["A"])
 	// No heard came from the old socket: the whole transmission is replayed, as received.
 	s.want("clip", "talker", f.ids["A"], "transmission_id", tx, "last_seq", "5")
@@ -121,15 +108,15 @@ func TestListenerGapThenTheRestAsAClipOnRejoin(t *testing.T) {
 func TestPeerAwayGrantAndClipsAfterThePeerJoins(t *testing.T) {
 	f := newFixture(t)
 	p := f.page()
-	// Before the answer a protocol-2 request is still no_peer.
-	a, _ := f.joinedProto("A", p, 2)
+	// Before the answer a request is still no_peer.
+	a, _ := f.joined("A", p)
 	a.requestClip(uuid.NewString(), false)
 	a.want("error", "code", "no_peer")
 	_ = a.ws.CloseNow()
 	f.answer("S1", p)
 	waitFor(t, func() bool { f.hub.mu.Lock(); defer f.hub.mu.Unlock(); return f.hub.rooms[p.id] == nil })
 
-	s, _ := f.joinedProto("S1", p, 2)
+	s, _ := f.joined("S1", p)
 	var txs []string
 	for i := range 2 {
 		tx := uuid.NewString()
@@ -144,7 +131,7 @@ func TestPeerAwayGrantAndClipsAfterThePeerJoins(t *testing.T) {
 		s.want("floor_released", "reason", "released")
 	}
 
-	a, snap := f.joinedProto("A", p, 2)
+	a, snap := f.joined("A", p)
 	if snap["state"] != "answered" {
 		t.Fatalf("snapshot %v", snap)
 	}
@@ -158,33 +145,9 @@ func TestPeerAwayGrantAndClipsAfterThePeerJoins(t *testing.T) {
 	s.want("peer_joined", "device_id", f.ids["A"])
 }
 
-func TestProtocol1ListenerGetsMilestone4LiveRelay(t *testing.T) {
-	f := newFixture(t)
-	p := f.page()
-	a, _ := f.joinedProto("A", p, 2)
-	f.answer("S1", p)
-	a.want("page_state", "state", "answered")
-	s, _ := f.joined("S1", p)
-	s.want("peer_joined")
-	a.want("peer_joined")
-	tx := uuid.NewString()
-	a.requestClip(tx, true) // ignored toward a protocol-1 listener
-	a.want("floor_granted")
-	s.want("floor_granted")
-	for seq := range 3 {
-		a.sendBinary(frameFor(tx, uint32(seq), byte(seq)))
-		s.wantFrame(frameFor(tx, uint32(seq), byte(seq)))
-	}
-	a.release(tx)
-	a.want("floor_released", "reason", "released")
-	s.want("floor_released", "reason", "released")
-	a.quiet() // no listener_gap
-	f.bufferBytes(0)
-}
-
 func TestQueuingAClipResetsTheIdleTimer(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	_ = s.ws.CloseNow()
 	a.want("peer_left")
 	tx := uuid.NewString()
@@ -195,7 +158,7 @@ func TestQueuingAClipResetsTheIdleTimer(t *testing.T) {
 	a.release(tx)
 	a.want("floor_released", "reason", "released") // resets the timer at +0
 	f.advance(110*time.Second, a)
-	s, _ = f.joinedProto("S1", p, 2) // the clip is queued: resets the timer at +110 s
+	s, _ = f.joined("S1", p) // the clip is queued: resets the timer at +110 s
 	s.want("peer_joined")
 	s.want("clip", "transmission_id", tx)
 	s.wantFrame(frameFor(tx, 0, 0))
@@ -211,12 +174,12 @@ func TestQueuingAClipResetsTheIdleTimer(t *testing.T) {
 func TestClipsOutliveTheAnswererClosingEverySocket(t *testing.T) {
 	f := newFixture(t)
 	p := f.page()
-	a, _ := f.joinedProto("A", p, 2)
+	a, _ := f.joined("A", p)
 	_ = a.ws.CloseNow()
 	f.answer("S1", p)
 	waitFor(t, func() bool { f.hub.mu.Lock(); defer f.hub.mu.Unlock(); return f.hub.rooms[p.id] == nil })
 
-	s, _ := f.joinedProto("S1", p, 2)
+	s, _ := f.joined("S1", p)
 	tx, fr := clipVector(t)
 	s.requestClip(tx, false)
 	s.want("floor_granted", "transmission_id", tx)
@@ -234,46 +197,16 @@ func TestClipsOutliveTheAnswererClosingEverySocket(t *testing.T) {
 		return r != nil && len(r.members) == 0
 	})
 
-	a, _ = f.joinedProto("A", p, 2)
+	a, _ = f.joined("A", p)
 	a.want("clip", "talker", f.ids["S1"], "transmission_id", tx, "last_seq", "5")
 	for _, b := range fr {
 		a.wantFrame(b)
 	}
 }
 
-func TestProtocol1RejoinMidTransmissionKeepsRelayingUnbuffered(t *testing.T) {
-	f := newFixture(t)
-	p, a, s := f.bothP2()
-	tx := uuid.NewString()
-	a.requestClip(tx, false)
-	a.want("floor_granted")
-	s.want("floor_granted")
-	_ = s.ws.CloseNow()
-	a.want("peer_left")
-	a.sendBinary(frameFor(tx, 0, 0))
-	a.sendBinary(frameFor(tx, 1, 1))
-	a.want("listener_gap")
-
-	s, _ = f.joined("S1", p)
-	s.want("peer_joined")
-	s.want("floor_granted", "transmission_id", tx)
-	a.want("peer_joined")
-	f.bufferBytes(txOverhead) // the held frames are freed at the protocol-1 join
-	a.sendBinary(frameFor(tx, 2, 2))
-	s.wantFrame(frameFor(tx, 2, 2))
-	a.sendBinary(frameFor(tx, 1, 9)) // already counted: dropped
-	a.sendBinary(frameFor(tx, 3, 3))
-	s.wantFrame(frameFor(tx, 3, 3))
-	a.release(tx)
-	s.want("floor_released", "reason", "released")
-	a.want("floor_released", "reason", "released")
-	s.quiet() // no clip
-	f.bufferBytes(0)
-}
-
 func TestClipModeIsNeverRelayedLiveAndGets5sOfSilence(t *testing.T) {
 	f := newFixture(t)
-	_, a, s := f.bothP2()
+	_, a, s := f.both()
 	tx := uuid.NewString()
 	a.requestClip(tx, true)
 	a.want("floor_granted")
@@ -300,7 +233,7 @@ func TestClipModeIsNeverRelayedLiveAndGets5sOfSilence(t *testing.T) {
 
 func TestNextFloorRequestClosesTheOpenTransmission(t *testing.T) {
 	f := newFixture(t)
-	_, a, s := f.bothP2()
+	_, a, s := f.both()
 	tx := uuid.NewString()
 	a.requestClip(tx, false)
 	a.want("floor_granted")
@@ -322,7 +255,7 @@ func TestNextFloorRequestClosesTheOpenTransmission(t *testing.T) {
 
 func TestSessionEndFreesTheBuffers(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	_ = s.ws.CloseNow()
 	a.want("peer_left")
 	tx := uuid.NewString()
@@ -345,7 +278,7 @@ func TestSessionEndFreesTheBuffers(t *testing.T) {
 
 func TestRestartDropsTheBuffers(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	_ = s.ws.CloseNow()
 	a.want("peer_left")
 	tx := uuid.NewString()
@@ -370,7 +303,7 @@ func TestRestartDropsTheBuffers(t *testing.T) {
 	f.hub.started = t0.Add(-time.Hour)
 	f.svc.SetNotifier(f.hub)
 	f.srv = httptest.NewServer(f.hub)
-	s, _ = f.joinedProto("S1", p, 2)
+	s, _ = f.joined("S1", p)
 	s.quiet() // no clip
 	if f.hub.ClipCounts().BufferBytes != 0 {
 		t.Fatal("a new hub holds buffers")
