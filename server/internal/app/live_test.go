@@ -143,7 +143,7 @@ func (c *liveClient) wantClose(code int) {
 
 func (c *liveClient) hello(p person) {
 	c.t.Helper()
-	c.send(map[string]any{"type": "hello", "protocol": 1, "token": p.token, "app_version": "0.0.1"})
+	c.send(map[string]any{"type": "hello", "protocol": 2, "token": p.token, "app_version": "0.0.1"})
 	c.want("hello", "device_id", p.device)
 }
 
@@ -397,7 +397,7 @@ func TestLiveTalkRelaysOpaqueFramesBothWays(t *testing.T) {
 
 	// Alex talks: N opaque frames reach Sam identically and in order.
 	tx1 := uuid.NewString()
-	alexWS.send(map[string]any{"type": "floor_request", "transmission_id": tx1})
+	alexWS.send(map[string]any{"type": "floor_request", "transmission_id": tx1, "clip": false})
 	alexWS.want("floor_granted", "talker", alex.device, "transmission_id", tx1)
 	samWS.want("floor_granted", "talker", alex.device, "transmission_id", tx1)
 	r := mrand.New(mrand.NewPCG(7, 8))
@@ -419,7 +419,7 @@ func TestLiveTalkRelaysOpaqueFramesBothWays(t *testing.T) {
 
 	// Sam talks back; Alex receives.
 	tx2 := uuid.NewString()
-	samWS.send(map[string]any{"type": "floor_request", "transmission_id": tx2})
+	samWS.send(map[string]any{"type": "floor_request", "transmission_id": tx2, "clip": false})
 	samWS.want("floor_granted", "talker", sam.device, "transmission_id", tx2)
 	alexWS.want("floor_granted", "talker", sam.device, "transmission_id", tx2)
 	back := liveFrame(tx2, 0, bytes.Repeat([]byte{0xAB}, 48))

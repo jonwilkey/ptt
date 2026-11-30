@@ -13,28 +13,6 @@ import (
 	"github.com/jonwilkey/ptt/server/internal/wire"
 )
 
-// connectProto dials and completes hello announcing protocol announced; the reply must carry
-// replied.
-func (f *fixture) connectProto(name string, announced, replied int) *client {
-	f.t.Helper()
-	c := f.dial()
-	c.name = name
-	c.send(map[string]any{"type": "hello", "protocol": announced, "token": f.tokens[name], "app_version": "0.0.1"})
-	m := c.recv()
-	if m["type"] != "hello" || m["protocol"] != float64(replied) {
-		f.t.Fatalf("hello reply = %v, want protocol %d", m, replied)
-	}
-	return c
-}
-
-// joinedProto is joined for a socket that announced protocol 2.
-func (f *fixture) joinedProto(name string, p page, protocol int) (*client, map[string]any) {
-	f.t.Helper()
-	c := f.connectProto(name, protocol, protocol)
-	c.send(map[string]any{"type": "join", "session_id": p.session})
-	return c, c.recv()
-}
-
 // senderKeyFor is A's signed sender key for p, with the wrapped key filled with fill.
 func (f *fixture) senderKeyFor(p page, fill byte, mutate func(map[string]any)) signed.Wire {
 	f.t.Helper()
@@ -72,15 +50,15 @@ func TestFloorRequestClipField(t *testing.T) {
 		`{"type":"floor_request","transmission_id":"` + uuid.NewString() + `","clip":null}`,
 		`{"type":"floor_request","transmission_id":"` + uuid.NewString() + `","clip":true,"x":1}`,
 	} {
-		c, _ := f.joinedProto("A", p, 2)
+		c, _ := f.joined("A", p)
 		c.sendRaw([]byte(bad))
 		c.wantClose(4400, "protocol_error")
 	}
 
-	a, _ := f.joinedProto("A", p, 2)
+	a, _ := f.joined("A", p)
 	f.answer("S1", p)
 	a.want("page_state", "state", "answered")
-	s, _ := f.joinedProto("S1", p, 2)
+	s, _ := f.joined("S1", p)
 	s.want("peer_joined")
 	a.want("peer_joined")
 	tx := uuid.NewString()
@@ -107,29 +85,6 @@ func TestFloorRequestClipField(t *testing.T) {
 	}
 }
 
-func TestFloorRequestClipForbiddenInProtocol1(t *testing.T) {
-	f := newFixture(t)
-	p, a, _ := f.both()
-	_ = p
-	a.sendRaw([]byte(`{"type":"floor_request","transmission_id":"` + uuid.NewString() + `","clip":false}`))
-	a.wantClose(4400, "protocol_error")
-}
-
-func TestProtocol2MessagesOnProtocol1SocketAreProtocolErrors(t *testing.T) {
-	f := newFixture(t)
-	p := f.page()
-	tx := uuid.NewString()
-	for _, raw := range []string{
-		`{"type":"heard","transmission_id":"` + tx + `","last_seq":0}`,
-		`{"type":"resume","transmission_id":"` + tx + `"}`,
-		`{"type":"sender_key","key":` + mustJSON(t, f.senderKeyFor(p, 1, nil)) + `}`,
-	} {
-		c, _ := f.joined("A", p)
-		c.sendRaw([]byte(raw))
-		c.wantClose(4400, "protocol_error")
-	}
-}
-
 func TestHeardAndResumeAreValidated(t *testing.T) {
 	f := newFixture(t)
 	p := f.page()
@@ -140,12 +95,12 @@ func TestHeardAndResumeAreValidated(t *testing.T) {
 		`{"type":"resume","transmission_id":"` + tx + `"}`,
 		`{"type":"sender_key","key":` + mustJSON(t, f.senderKeyFor(p, 1, nil)) + `}`,
 	} {
-		c := f.connectProto("A", 2, 2)
+		c := f.connect("A")
 		c.sendRaw([]byte(raw))
 		c.wantClose(4400, "protocol_error")
 	}
 
-	c, _ := f.joinedProto("A", p, 2)
+	c, _ := f.joined("A", p)
 	for _, ok := range []string{
 		`{"type":"heard","transmission_id":"` + tx + `","last_seq":0}`,
 		`{"type":"heard","transmission_id":"` + tx + `","last_seq":4095}`,
@@ -169,7 +124,7 @@ func TestHeardAndResumeAreValidated(t *testing.T) {
 		`{"type":"resume"}`,
 		`{"type":"resume","transmission_id":"` + tx + `","last_seq":1}`,
 	} {
-		c, _ := f.joinedProto("A", p, 2)
+		c, _ := f.joined("A", p)
 		c.sendRaw([]byte(bad))
 		c.wantClose(4400, "protocol_error")
 	}
@@ -187,7 +142,7 @@ func mustJSON(t *testing.T, v any) string {
 func TestSenderKeyStoredOnceAndRepeatsIgnored(t *testing.T) {
 	f := newFixture(t)
 	p := f.page()
-	a, _ := f.joinedProto("A", p, 2)
+	a, _ := f.joined("A", p)
 	if f.storedSenderKey(p) != nil {
 		t.Fatal("sender key stored before any was sent")
 	}
@@ -200,7 +155,7 @@ func TestSenderKeyStoredOnceAndRepeatsIgnored(t *testing.T) {
 	}
 
 	// Sent again after a rejoin, and a different one: the first stays.
-	a, _ = f.joinedProto("A", p, 2)
+	a, _ = f.joined("A", p)
 	a.send(map[string]any{"type": "sender_key", "key": first})
 	a.send(map[string]any{"type": "sender_key", "key": f.senderKeyFor(p, 2, nil)})
 	a.ping()
@@ -230,7 +185,7 @@ func TestSenderKeyRefusals(t *testing.T) {
 		"empty payload":   {Payload: "", Signer: good.Signer, Sig: good.Sig},
 	}
 	for name, key := range bad {
-		c, _ := f.joinedProto("A", p, 2)
+		c, _ := f.joined("A", p)
 		c.send(map[string]any{"type": "sender_key", "key": key})
 		c.wantClose(4400, "protocol_error")
 		if f.storedSenderKey(p) != nil {
@@ -244,7 +199,7 @@ func TestSenderKeyRefusals(t *testing.T) {
 		"key not object":   `{"type":"sender_key","key":"x"}`,
 		"null member":      `{"type":"sender_key","key":{"payload":null,"signer":"` + good.Signer + `","sig":"` + good.Sig + `"}}`,
 	} {
-		c, _ := f.joinedProto("A", p, 2)
+		c, _ := f.joined("A", p)
 		c.sendRaw([]byte(raw))
 		c.wantClose(4400, "protocol_error")
 		if f.storedSenderKey(p) != nil {
@@ -253,10 +208,10 @@ func TestSenderKeyRefusals(t *testing.T) {
 	}
 
 	// The answering device never sends one, even naming itself.
-	a, _ := f.joinedProto("A", p, 2)
+	a, _ := f.joined("A", p)
 	f.answer("S1", p)
 	a.want("page_state", "state", "answered")
-	s, _ := f.joinedProto("S1", p, 2)
+	s, _ := f.joined("S1", p)
 	s.want("peer_joined")
 	s.send(map[string]any{"type": "sender_key", "key": good})
 	s.wantClose(4400, "protocol_error")
@@ -268,7 +223,7 @@ func TestSenderKeyRefusals(t *testing.T) {
 func TestSenderKeyGoneWithThePage(t *testing.T) {
 	f := newFixture(t)
 	p := f.page()
-	a, _ := f.joinedProto("A", p, 2)
+	a, _ := f.joined("A", p)
 	a.send(map[string]any{"type": "sender_key", "key": f.senderKeyFor(p, 1, nil)})
 	a.ping()
 	if f.storedSenderKey(p) == nil {

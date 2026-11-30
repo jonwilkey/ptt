@@ -12,7 +12,7 @@ import (
 )
 
 func hello(token string) map[string]any {
-	return map[string]any{"type": "hello", "protocol": 1, "token": token, "app_version": "0.1.0"}
+	return map[string]any{"type": "hello", "protocol": 2, "token": token, "app_version": "0.1.0"}
 }
 
 func (f *fixture) auditRows() int {
@@ -36,25 +36,25 @@ func TestHelloCloseCodes(t *testing.T) {
 		{"array", `[]`, 4400, 0},
 		{"first message is not hello", `{"type":"ping","t":1}`, 4400, 0},
 		{"unknown type", `{"type":"nope"}`, 4400, 0},
-		{"missing type", `{"protocol":1,"token":"x","app_version":"1"}`, 4400, 0},
-		{"missing key", `{"type":"hello","protocol":1,"token":"x"}`, 4400, 0},
-		{"extra key", `{"type":"hello","protocol":1,"token":"` + unknown + `","app_version":"1","x":1}`, 4400, 0},
+		{"missing type", `{"protocol":2,"token":"x","app_version":"1"}`, 4400, 0},
+		{"missing key", `{"type":"hello","protocol":2,"token":"x"}`, 4400, 0},
+		{"extra key", `{"type":"hello","protocol":2,"token":"` + unknown + `","app_version":"1","x":1}`, 4400, 0},
 		{"wrong case key", `{"type":"hello","Protocol":1,"token":"` + unknown + `","app_version":"1"}`, 4400, 0},
-		{"duplicate key", `{"type":"hello","protocol":1,"protocol":1,"token":"` + unknown + `","app_version":"1"}`, 4400, 0},
-		{"null value", `{"type":"hello","protocol":1,"token":null,"app_version":"1"}`, 4400, 0},
+		{"duplicate key", `{"type":"hello","protocol":2,"protocol":1,"token":"` + unknown + `","app_version":"1"}`, 4400, 0},
+		{"null value", `{"type":"hello","protocol":2,"token":null,"app_version":"1"}`, 4400, 0},
 		{"protocol zero", `{"type":"hello","protocol":0,"token":"` + unknown + `","app_version":"1"}`, 4400, 0},
 		{"protocol negative", `{"type":"hello","protocol":-1,"token":"` + unknown + `","app_version":"1"}`, 4400, 0},
 		{"protocol fraction", `{"type":"hello","protocol":1.5,"token":"` + unknown + `","app_version":"1"}`, 4400, 0},
 		{"protocol string", `{"type":"hello","protocol":"1","token":"` + unknown + `","app_version":"1"}`, 4400, 0},
-		{"token number", `{"type":"hello","protocol":1,"token":5,"app_version":"1"}`, 4400, 0},
-		{"app_version empty", `{"type":"hello","protocol":1,"token":"` + unknown + `","app_version":""}`, 4400, 0},
-		{"app_version too long", `{"type":"hello","protocol":1,"token":"` + unknown + `","app_version":"` + strings.Repeat("v", 33) + `"}`, 4400, 0},
-		{"app_version control char", `{"type":"hello","protocol":1,"token":"` + unknown + `","app_version":"a\u0001"}`, 4400, 0},
-		{"short token", `{"type":"hello","protocol":1,"token":"abc","app_version":"1"}`, 4401, 0},
-		{"padded token", `{"type":"hello","protocol":1,"token":"` + unknown + `=","app_version":"1"}`, 4401, 0},
-		{"unknown token", `{"type":"hello","protocol":1,"token":"` + unknown + `","app_version":"1"}`, 4401, 1},
-		{"revoked device", `{"type":"hello","protocol":1,"token":"` + f.tokens["R"] + `","app_version":"1"}`, 4401, 1},
-		{"over 512 bytes before hello", `{"type":"hello","protocol":1,"token":"` + unknown + `","app_version":"1","pad":"` + strings.Repeat("p", 520) + `"}`, 4413, 0},
+		{"token number", `{"type":"hello","protocol":2,"token":5,"app_version":"1"}`, 4400, 0},
+		{"app_version empty", `{"type":"hello","protocol":2,"token":"` + unknown + `","app_version":""}`, 4400, 0},
+		{"app_version too long", `{"type":"hello","protocol":2,"token":"` + unknown + `","app_version":"` + strings.Repeat("v", 33) + `"}`, 4400, 0},
+		{"app_version control char", `{"type":"hello","protocol":2,"token":"` + unknown + `","app_version":"a\u0001"}`, 4400, 0},
+		{"short token", `{"type":"hello","protocol":2,"token":"abc","app_version":"1"}`, 4401, 0},
+		{"padded token", `{"type":"hello","protocol":2,"token":"` + unknown + `=","app_version":"1"}`, 4401, 0},
+		{"unknown token", `{"type":"hello","protocol":2,"token":"` + unknown + `","app_version":"1"}`, 4401, 1},
+		{"revoked device", `{"type":"hello","protocol":2,"token":"` + f.tokens["R"] + `","app_version":"1"}`, 4401, 1},
+		{"over 512 bytes before hello", `{"type":"hello","protocol":2,"token":"` + unknown + `","app_version":"1","pad":"` + strings.Repeat("p", 520) + `"}`, 4413, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,7 +82,7 @@ func TestHelloAuditIsThrottledLikeREST(t *testing.T) {
 	f := newFixture(t)
 	bad, _, _ := auth.NewToken()
 	for range 5 {
-		f.dial().sendRaw([]byte(`{"type":"hello","protocol":1,"token":"` + bad + `","app_version":"1"}`))
+		f.dial().sendRaw([]byte(`{"type":"hello","protocol":2,"token":"` + bad + `","app_version":"1"}`))
 	}
 	// Wait for every close to have been processed.
 	deadline := time.Now().Add(recvTimeout)
@@ -104,7 +104,7 @@ func TestHelloAuditIsThrottledLikeREST(t *testing.T) {
 
 func TestHelloSuccessAndNegotiation(t *testing.T) {
 	f := newFixture(t)
-	for _, tc := range []struct{ announced, replied int }{{1, 1}, {2, 2}, {3, 2}, {99, 2}} {
+	for _, tc := range []struct{ announced, replied int }{{2, 2}, {3, 2}, {99, 2}} {
 		c := f.dial()
 		c.send(map[string]any{"type": "hello", "protocol": tc.announced, "token": f.tokens["A"], "app_version": "9.9.9"})
 		m := c.want("hello", "protocol", strconv.Itoa(tc.replied), "device_id", f.ids["A"], "server_time", strconv.FormatInt(t0.UnixMilli(), 10))
@@ -122,6 +122,15 @@ func TestHelloSuccessAndNegotiation(t *testing.T) {
 	}
 }
 
+// TestHelloBelowProtocol2IsClosed is protocol section 11.1: a hello announcing protocol 1 is
+// closed with 4400 and the server sends nothing first.
+func TestHelloBelowProtocol2IsClosed(t *testing.T) {
+	f := newFixture(t)
+	c := f.dial()
+	c.sendRaw([]byte(`{"type":"hello","protocol":1,"token":"` + f.tokens["A"] + `","app_version":"1"}`))
+	c.wantClose(4400, "protocol_error")
+}
+
 func TestSecondHelloIsProtocolError(t *testing.T) {
 	f := newFixture(t)
 	c := f.connect("A")
@@ -134,7 +143,7 @@ func TestHelloDeadline(t *testing.T) {
 	c := f.dial()
 	f.clk.BlockUntil(1) // this socket's watcher
 	f.clk.Advance(helloDeadline - time.Millisecond)
-	c.sendRaw([]byte(`{"type":"hello","protocol":1,"token":"` + f.tokens["A"] + `","app_version":"1"}`))
+	c.sendRaw([]byte(`{"type":"hello","protocol":2,"token":"` + f.tokens["A"] + `","app_version":"1"}`))
 	c.want("hello")
 	c2 := f.dial()
 	f.clk.BlockUntil(2) // the first socket's watcher is still waiting too

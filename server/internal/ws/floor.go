@@ -60,9 +60,9 @@ type floorState struct {
 	// same as the 16 bytes a frame header carries.
 	txID  string
 	txRaw [audioframe.IDSize]byte
-	// clip is the clip flag of the granting floor_request (protocol 2; false on protocol 1).
+	// clip is the clip flag of the granting floor_request.
 	clip bool
-	// tx is the buffered transmission of a grant on a protocol-2 socket, nil on protocol 1.
+	// tx is the buffered transmission of the grant (section 13.3).
 	tx *transmission
 	// gen counts grants. A timer callback carries the generation it was armed for and does
 	// nothing if the floor has moved on, so a firing that was already past its timer's
@@ -105,7 +105,7 @@ func (s *session) floorDetachLocked(c *conn) {
 }
 
 // grantLocked gives the floor to c under tx. The caller has checked everything. A grant on a
-// protocol-2 socket starts a buffered transmission (section 13.3), gapped from the grant when
+// grant starts a buffered transmission (section 13.3), gapped from the grant when
 // the listener is not joined or it is a clip transmission (section 13.4).
 func (s *session) grantLocked(c *conn, tx string, raw [audioframe.IDSize]byte, clip bool) {
 	f := &s.floor
@@ -123,15 +123,13 @@ func (s *session) grantLocked(c *conn, tx string, raw [audioframe.IDSize]byte, c
 	s.h.clips.transmissions.Add(1)
 
 	peer := s.peerOf(c)
-	if c.protocol >= 2 {
-		f.tx = s.buf.grant(raw, tx, c.deviceID, s.otherOf(c.deviceID), clip)
-		f.tx.gapped = clip || peer == nil
-	}
+	f.tx = s.buf.grant(raw, tx, c.deviceID, s.otherOf(c.deviceID), clip)
+	f.tx.gapped = clip || peer == nil
 	msg := floorGrantedMsg{Type: "floor_granted", Talker: c.deviceID, TransmissionID: tx}
 	c.send(msg)
 	if peer != nil {
 		peer.send(msg)
-	} else if f.tx != nil {
+	} else {
 		s.gapLocked(f.tx) // right after the requester's floor_granted
 	}
 	s.resetIdleLocked()
@@ -173,11 +171,9 @@ func (s *session) releaseLocked(reason string) {
 		peer.send(msg)
 	}
 	s.resetIdleLocked()
-	switch {
-	case tx == nil:
-	case reason == reasonReleased:
+	if reason == reasonReleased {
 		s.finishTxLocked(tx)
-	default:
+	} else {
 		s.openTxLocked(tx)
 	}
 }
@@ -240,9 +236,9 @@ func (c *conn) onFloorRequest(transmissionID string, clip bool) {
 	}
 	raw := uuid.MustParse(transmissionID) // validated above
 	// A session whose idle end is under way takes no new floor: the grant would be lost with
-	// the session (see idleFired). With the peer away only a protocol-2 requester in an
-	// answered session is granted (section 13.7).
-	if s.ending || s.self() || s.peerOf(c) == nil && (c.protocol < 2 || s.answerer == "") {
+	// the session (see idleFired). With the peer away only a requester in an answered
+	// session is granted (section 13.7).
+	if s.ending || s.self() || s.peerOf(c) == nil && s.answerer == "" {
 		c.send(errorMsg{Type: "error", Code: errNoPeer})
 		return
 	}
@@ -284,11 +280,9 @@ func (c *conn) onFloorRelease(transmissionID string) {
 }
 
 // relayFrame receives a parsed audio frame from a joined socket. A frame of a live or open
-// protocol-2 transmission of the socket's device goes to the buffer (section 13.3). Otherwise, a
-// frame from the current protocol-1 talker under the current id counts as activity for the
-// silence timer and goes to the peer, byte for byte, if the peer is joined (section 11.7);
-// every other frame is dropped silently. The ciphertext is never looked at. frame is the slice the reader allocated for
-// this one message, so it can be queued as it is.
+// transmission of the socket's device goes to the buffer (section 13.3); every other frame is
+// dropped silently (section 11.7). The ciphertext is never looked at. frame is the slice the
+// reader allocated for this one message, so it can be queued as it is.
 func (h *Hub) relayFrame(c *conn, hdr audioframe.Header, frame []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -297,19 +291,8 @@ func (h *Hub) relayFrame(c *conn, hdr audioframe.Header, frame []byte) {
 		h.dropped.Add(1)
 		return
 	}
-	// A live or open protocol-2 transmission of this device, from a protocol-2 socket of it
-	// (section 13.1: section 13 applies only on protocol-2 sockets).
-	if t := s.buf.find(hdr.TransmissionID); t != nil && t.talker == c.deviceID && t.state != txClosed && c.protocol >= 2 {
+	if t := s.buf.find(hdr.TransmissionID); t != nil && t.talker == c.deviceID && t.state != txClosed {
 		s.acceptFrameLocked(t, int(hdr.Seq), frame)
-		return
-	}
-	if s.floor.talker != c || s.floor.tx != nil || s.floor.txRaw != hdr.TransmissionID {
-		h.dropped.Add(1)
-		return
-	}
-	s.floorFrameLocked()
-	if peer := s.peerOf(c); peer != nil && peer.sendFrame(frame) {
-		h.relayed.Add(1)
 		return
 	}
 	h.dropped.Add(1)

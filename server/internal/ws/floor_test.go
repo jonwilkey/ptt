@@ -20,7 +20,7 @@ import (
 // ---- helpers -------------------------------------------------------------------------
 
 func (c *client) request(tx string) {
-	c.send(map[string]any{"type": "floor_request", "transmission_id": tx})
+	c.send(map[string]any{"type": "floor_request", "transmission_id": tx, "clip": false})
 }
 
 func (c *client) release(tx string) {
@@ -190,8 +190,6 @@ func TestFloorRequestWithoutAPeerStaysNoPeer(t *testing.T) {
 	a.want("error", "code", "no_peer")
 	f.answer("S1", p)
 	a.want("page_state")
-	a.request(uuid.NewString())
-	a.want("error", "code", "no_peer") // answered but the peer has not joined
 }
 
 // ---- timers --------------------------------------------------------------------------
@@ -262,6 +260,7 @@ func TestFramesKeepTheFloorAliveWhilePeerIsAway(t *testing.T) {
 	a.want("peer_left")
 	f.clk.Advance(2500 * time.Millisecond)
 	a.sendBinary(frameFor(tx, 0, 1)) // counts as activity although nobody receives it
+	a.want("listener_gap", "transmission_id", tx)
 	a.quiet()
 	f.clk.Advance(500 * time.Millisecond)
 	a.quiet()
@@ -269,10 +268,6 @@ func TestFramesKeepTheFloorAliveWhilePeerIsAway(t *testing.T) {
 	a.quiet()
 	f.clk.Advance(time.Millisecond)
 	a.want("floor_released", "reason", "silence") // only the talker is left to hear it
-
-	// A new request is no_peer while the peer is away.
-	a.request(uuid.NewString())
-	a.want("error", "code", "no_peer")
 }
 
 // ---- disconnect, replace, revoke -----------------------------------------------------
@@ -345,10 +340,10 @@ func TestGrantAndReleaseResetTheIdleTimer(t *testing.T) {
 	f := newFixture(t)
 	p, a, s := f.both()
 	f.advance(110*time.Second, a, s)
-	f.grant(a, s, "A")                            // resets the timer at +110 s
-	f.clk.Advance(silenceBeforeData)              // the silence release at +113 s resets it again
-	a.want("floor_released", "reason", "silence") // (nothing else would have kept the session)
-	s.want("floor_released", "reason", "silence")
+	tx := f.grant(a, s, "A") // resets the timer at +110 s
+	a.release(tx)            // the release resets it again
+	a.want("floor_released", "reason", "released")
+	s.want("floor_released", "reason", "released")
 	f.advance(2*time.Minute-time.Second, a, s)
 	if f.pageGone(p) {
 		t.Fatal("ended early: the release did not reset the idle timer")
@@ -521,38 +516,6 @@ func queueSession(t *testing.T) (*Hub, *session, *conn, *conn) {
 		return c
 	}
 	return h, s, mk("a"), mk("b")
-}
-
-func TestRelayDropsPast25FramesButControlStillArrivesInOrder(t *testing.T) {
-	h, s, a, b := queueSession(t)
-	tx := uuid.NewString()
-	h.mu.Lock()
-	s.grantLocked(a, tx, uuid.MustParse(tx), false)
-	h.mu.Unlock()
-	for i := range 40 {
-		h.relayFrame(a, audioframe.Header{TransmissionID: s.floor.txRaw}, frameFor(tx, uint32(i), byte(i)))
-	}
-	h.mu.Lock()
-	s.releaseLocked(reasonSilence)
-	h.mu.Unlock()
-	q, closing, _ := b.snapshot()
-	if closing {
-		t.Fatal("peer closed")
-	}
-	if len(q) != 1+25+1 {
-		t.Fatalf("peer queue holds %d entries, want grant + 25 frames + release", len(q))
-	}
-	if q[0][0] != '{' || q[26][0] != '{' {
-		t.Fatalf("control messages are not at the ends: %q ... %q", q[0], q[26])
-	}
-	for i := 1; i <= 25; i++ { // the first 25 frames were kept, in order
-		if q[i][len(q[i])-1] != byte(i-1) {
-			t.Fatalf("queue slot %d holds frame %d", i, q[i][len(q[i])-1])
-		}
-	}
-	if r, d := h.FrameCounts(); r != 25 || d != 15 {
-		t.Errorf("relayed/dropped = %d/%d, want 25/15", r, d)
-	}
 }
 
 func TestGrantWithRacingRequestsStaysConsistent(t *testing.T) {

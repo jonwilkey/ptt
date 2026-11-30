@@ -13,7 +13,7 @@ func RegisterWS(reg prometheus.Registerer, sockets func() int) {
 
 // RegisterFrames adds the relay counters: audio frames relayed live to the listening peer, and
 // frames dropped (from a joined socket that is not the talker, a stale transmission or seq, or
-// past the peer's 25-frame queue; also a protocol-1 talker's frames while the peer is away).
+// past the peer's 25-frame queue).
 // Frames on an unjoined socket never reach the relay and are not counted; a frame buffered
 // instead of relayed live counts in neither, and neither does a clip replay (protocol 13.11).
 // Aggregates only, no labels.

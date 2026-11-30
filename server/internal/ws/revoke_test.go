@@ -21,7 +21,7 @@ func TestRevokedDeviceFailsHelloJoinAndFloorRequest(t *testing.T) {
 	a.want("peer_joined")
 	s.want("peer_joined")
 	f2.exec(`UPDATE devices SET revoked_at = 1 WHERE id = ?`, f2.ids["S1"])
-	s.send(map[string]any{"type": "floor_request", "transmission_id": "6f1d6a4e-9c1b-4f5e-8a7d-2b3c4d5e6f70"})
+	s.send(map[string]any{"type": "floor_request", "transmission_id": "6f1d6a4e-9c1b-4f5e-8a7d-2b3c4d5e6f70", "clip": false})
 	s.wantClose(4403, "revoked")
 	// ...which ends the session for the peer.
 	a.want("peer_left", "device_id", f2.ids["S1"])

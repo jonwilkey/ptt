@@ -18,7 +18,7 @@ func resume(h *Hub, s *session, c *conn, tx string) {
 }
 
 func TestResumeOfAnOpenTransmissionReportsNextAndAppendsFromThere(t *testing.T) {
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	tx := grantP2(h, s, a, false)
 	frames(h, a, tx, 0, 4)
 	h.mu.Lock()
@@ -38,7 +38,7 @@ func TestResumeOfAnOpenTransmissionReportsNextAndAppendsFromThere(t *testing.T) 
 }
 
 func TestResumeWithNoFramesYetReportsMinusOne(t *testing.T) {
-	h, s, a, _ := p2Session(t)
+	h, s, a, _ := queueSession(t)
 	tx := grantP2(h, s, a, false)
 	h.mu.Lock()
 	s.releaseLocked(reasonSilence)
@@ -47,22 +47,8 @@ func TestResumeWithNoFramesYetReportsMinusOne(t *testing.T) {
 	wantQueue(t, "talker", drain(a), []string{"floor_granted", "floor_released:silence", "resume_from:-1"})
 }
 
-func TestResumeOfAnUnbufferedOpenTransmissionIsAccepted(t *testing.T) {
-	h, s, a, b := p2Session(t)
-	tx := grantP2(h, s, a, false)
-	frames(h, a, tx, 0, 2)
-	rejoin(h, s, b, 1)
-	h.mu.Lock()
-	s.releaseLocked(reasonSilence)
-	h.mu.Unlock()
-	resume(h, s, a, tx)
-	frames(h, a, tx, 3, 3)
-	wantQueue(t, "talker", drain(a), []string{"floor_granted", "floor_released:silence", "resume_from:2"})
-	wantQueue(t, "listener", drain(b), []string{"floor_released:silence", "f3"})
-}
-
 func TestResumeWindowRestartsAtTheResume(t *testing.T) {
-	h, s, a, _ := p2Session(t)
+	h, s, a, _ := queueSession(t)
 	clk, ok := h.clk.(*clock.Fake)
 	if !ok {
 		t.Fatal("not a fake clock")
@@ -89,7 +75,7 @@ func TestResumeWindowRestartsAtTheResume(t *testing.T) {
 }
 
 func TestResumeOfAClosedHeldTransmissionRepliesThenReleases(t *testing.T) {
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	s.everBoth = true
 	away(h, s, b)
 	tx := grantP2(h, s, a, false)
@@ -115,7 +101,7 @@ func TestResumeOfAClosedHeldTransmissionRepliesThenReleases(t *testing.T) {
 }
 
 func TestResumeOfAnotherDevicesOrUnknownOrEmptyTransmissionIsBadTransmissionID(t *testing.T) {
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	away(h, s, b)
 	mine := grantP2(h, s, a, false)
 	frames(h, a, mine, 0, 1)
@@ -147,7 +133,7 @@ func TestResumeOfAnotherDevicesOrUnknownOrEmptyTransmissionIsBadTransmissionID(t
 }
 
 func TestResumeOfALiveTransmissionIsBadTransmissionID(t *testing.T) {
-	h, s, a, _ := p2Session(t)
+	h, s, a, _ := queueSession(t)
 	tx := grantP2(h, s, a, false)
 	drain(a)
 	resume(h, s, a, tx)
@@ -158,7 +144,7 @@ func TestResumeOfALiveTransmissionIsBadTransmissionID(t *testing.T) {
 }
 
 func TestResumeOfARemovedTransmissionIsBadTransmissionID(t *testing.T) {
-	h, s, a, b := p2Session(t)
+	h, s, a, b := queueSession(t)
 	tx := grantP2(h, s, a, false)
 	frames(h, a, tx, 0, 1)
 	a.onFloorRelease(tx)
@@ -169,7 +155,7 @@ func TestResumeOfARemovedTransmissionIsBadTransmissionID(t *testing.T) {
 }
 
 func TestResumeOfAnOpenTransmissionResetsTheIdleTimer(t *testing.T) {
-	h, s, a, _ := p2Session(t)
+	h, s, a, _ := queueSession(t)
 	s.everBoth = true
 	tx := grantP2(h, s, a, false)
 	h.mu.Lock()
@@ -199,7 +185,7 @@ func TestTalkerSocketDropsAndResumesOnANewOne(t *testing.T) {
 	s.want("floor_released", "transmission_id", tx, "reason", "disconnected")
 	s.want("peer_left", "device_id", f.ids["A"])
 
-	a, _ = f.joinedProto("A", p, 2)
+	a, _ = f.joined("A", p)
 	s.want("peer_joined", "device_id", f.ids["A"])
 	a.want("peer_joined", "device_id", f.ids["S1"])
 	a.send(map[string]any{"type": "resume", "transmission_id": tx})
@@ -239,7 +225,7 @@ func TestResumeAfterTheWindowRanOutLearnsItsTransmissionClosed(t *testing.T) {
 	f.advance(31*time.Second, s)
 	s.quiet() // seen live in full: no clip
 
-	a, _ = f.joinedProto("A", p, 2)
+	a, _ = f.joined("A", p)
 	s.want("peer_joined")
 	a.want("peer_joined")
 	a.send(map[string]any{"type": "resume", "transmission_id": tx})
@@ -268,7 +254,7 @@ func TestResumeAfterARestartIsBadTransmissionID(t *testing.T) {
 	f.svc.SetNotifier(f.hub)
 	f.srv = httptest.NewServer(f.hub)
 
-	a, _ = f.joinedProto("A", p, 2)
+	a, _ = f.joined("A", p)
 	a.send(map[string]any{"type": "resume", "transmission_id": tx})
 	a.want("error", "code", "bad_transmission_id")
 	a.quiet()

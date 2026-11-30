@@ -132,7 +132,7 @@ func TestSelfPageIsSenderOnly(t *testing.T) {
 		t.Fatalf("snapshot = %v", snap)
 	}
 	// There is no second participant and no floor.
-	a.send(map[string]any{"type": "floor_request", "transmission_id": "6f1d6a4e-9c1b-4f5e-8a7d-2b3c4d5e6f70"})
+	a.send(map[string]any{"type": "floor_request", "transmission_id": "6f1d6a4e-9c1b-4f5e-8a7d-2b3c4d5e6f70", "clip": false})
 	a.want("error", "code", "no_peer")
 	if f.hub.Sessions() != 0 {
 		t.Errorf("a self page counted as a session")
@@ -146,7 +146,7 @@ func TestSelfPageIsSenderOnly(t *testing.T) {
 func TestUnjoinedSocketNeedsAJoin(t *testing.T) {
 	f := newFixture(t)
 	for _, raw := range []string{
-		`{"type":"floor_request","transmission_id":"6f1d6a4e-9c1b-4f5e-8a7d-2b3c4d5e6f70"}`,
+		`{"type":"floor_request","transmission_id":"6f1d6a4e-9c1b-4f5e-8a7d-2b3c4d5e6f70","clip":false}`,
 		`{"type":"floor_release","transmission_id":"6f1d6a4e-9c1b-4f5e-8a7d-2b3c4d5e6f70"}`,
 		`{"type":"session_end"}`,
 	} {
