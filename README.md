@@ -44,8 +44,8 @@ pipeline, in one ordered procedure: [docs/setup.md](docs/setup.md). Family guide
 
 Set up once with [docs/setup.md](docs/setup.md). Day to day, the runbooks and the scripts that
 drive them are indexed in [docs/runbooks/README.md](docs/runbooks/README.md). Run
-`scripts/doctor.sh` (read-only) before and after infra or secrets work, and monthly. Putting the
-app on the family's phones: [docs/runbooks/family-rollout.md](docs/runbooks/family-rollout.md).
+`scripts/doctor.sh` (read-only) before and after infra or secrets work, and monthly. Adding a
+phone and the release device tests: [docs/runbooks/phones.md](docs/runbooks/phones.md).
 
 ## Contributing / local setup
 

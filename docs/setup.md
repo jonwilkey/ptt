@@ -16,7 +16,7 @@ no recovery.
 Contents: [0 Prerequisites](#0-prerequisites-and-tools) - [1 sops](#1-admin-age-key-and-the-sops-file) -
 [2 Accounts](#2-accounts-and-console-steps) - [3 Bootstrap](#3-bootstrap-tofu-and-local-config) -
 [4 GitHub](#4-github) - [5 Production](#5-production-apply-ansible-and-the-first-deploy) -
-[6 Monitoring](#6-monitoring) - [7 Android](#7-android) - [8 Verify](#8-verify)
+[6 Monitoring](#6-monitoring) - [7 Android](#7-android) - [8 Verify](#8-verify) - [9 Adding an admin](#9-adding-an-admin)
 
 ## 0. Prerequisites and tools
 
@@ -579,3 +579,20 @@ rotations: [runbooks/operations.md](runbooks/operations.md#key-rotation).
 
 Operating notes (the `deployed` tag, deploy concurrency, redeploys, scheduled workflows) are in
 [runbooks/operations.md](runbooks/operations.md#notes).
+
+## 9. Adding an admin
+
+A second parent is an admin of the family in the app (Settings: Add device, "Make them an admin"). They
+also need operator access. Do these with an existing admin present.
+
+| Access | Procedure |
+| --- | --- |
+| Age key (decrypt secrets) | They create a key (section 1) and send the public key to you. Add it to `.sops.yaml`, then `sops updatekeys <file>` for every file (section 1; [../infra/secrets/README.md](../infra/secrets/README.md)). The re-encrypted files are committed through a PR |
+| Tailscale SSH | In the Tailscale console (Users > Invite) invite them to the tailnet first. Then 2.3: `TAILSCALE_ADMIN_LOGINS` and `scripts/tailscale-policy-sync.sh --apply`. Check their login is in the policy first |
+| Server SSH key | Tofu ignores `user_data` changes on the running server (`infra/tofu/prod/main.tf`), so Ansible manages users. Add `{name, ssh_keys}` to `base_admin_users` in the `ANSIBLE_SITE_VARS` field (`sops edit infra/secrets/github.sops.yaml`; keep `infra/ansible/inventory/group_vars/prod/site.yml` in step). Push it with `scripts/gh-secrets-sync.sh --apply --only ANSIBLE_SITE_VARS`. Apply it with `gh workflow run infra.yml --ref main` and approve `ansible (site.yml)`, or `ansible-playbook -i inventory/prod.yml site.yml --tags base` ([../infra/ansible/README.md](../infra/ansible/README.md)). Also add them to `TOFU_ADMIN_USERS` so a rebuilt VPS creates them |
+| GitHub admin and required reviewer | Add them in the repo Settings > Collaborators > Add people (on a personal repo a collaborator cannot be admin; the reviewer role only needs collaborator). Then 4.1: `GITHUB_ADMIN_LOGINS`, then `scripts/github-configure.sh --apply`. It sets the environment reviewers on `production` and `release`; `maintenance` has none |
+| Healthchecks team and email | 2.5 ("Both admins take part"). After they add their email integration, run `scripts/healthchecks-sync.sh --apply` |
+| Password-manager vault (keys) | Each admin stores their own `~/.config/sops/age/keys.txt` in their password manager (section 1). The CI age key is saved per 4.4 step 1. The keystore is in `github.sops.yaml`, which is encrypted to the admin age keys only, so with both admins as recipients either can recover it from sops |
+
+Verify. The new admin runs `scripts/secrets-fill-local.sh` to create the local config files. Then
+`scripts/doctor.sh` from their own machine shows 0 FAIL.
