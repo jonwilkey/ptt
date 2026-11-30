@@ -1007,13 +1007,17 @@ func decodeWire(t *testing.T, text string) (signed.Object, error) {
 	return signed.Decode(w)
 }
 
-func mustB64(t *testing.T, s string) []byte {
-	t.Helper()
-	raw, err := wire.B64u.DecodeString(s)
-	if err != nil {
-		t.Fatalf("bad b64u %q: %v", s, err)
+// mustB64 decodes unpadded base64url and panics on bad input; it takes no *testing.T so the
+// vector generators, which run outside a test, can share it. An empty string decodes to nil.
+func mustB64(s string) []byte {
+	if s == "" {
+		return nil
 	}
-	return raw
+	b, err := wire.B64u.DecodeString(s)
+	if err != nil {
+		panic(fmt.Errorf("bad b64u %q: %w", s, err))
+	}
+	return b
 }
 
 func checkFile(t *testing.T, f File) {
@@ -1023,7 +1027,7 @@ func checkFile(t *testing.T, f File) {
 	checkSenderKeys(t, f.SenderKeys)
 	for _, v := range f.Signed {
 		t.Run("signed/"+v.Name, func(t *testing.T) {
-			pub := ed25519.PublicKey(mustB64(t, v.Public))
+			pub := ed25519.PublicKey(mustB64(v.Public))
 			obj, err := decodeWire(t, v.Wire)
 			got := "valid"
 			switch {
@@ -1036,12 +1040,12 @@ func checkFile(t *testing.T, f File) {
 				t.Fatalf("got %s, want %s", got, v.Expect)
 			}
 			if v.Expect == "valid" {
-				priv := ed25519.NewKeyFromSeed(mustB64(t, v.Seed))
+				priv := ed25519.NewKeyFromSeed(mustB64(v.Seed))
 				if !bytes.Equal(priv[32:], pub) {
 					t.Fatal("seed does not match public key")
 				}
-				re := signed.Sign(priv, obj.Signer, v.Ctx, mustB64(t, v.Payload))
-				if !bytes.Equal(re.Sig, mustB64(t, v.Sig)) || wireText(re) != v.Wire {
+				re := signed.Sign(priv, obj.Signer, v.Ctx, mustB64(v.Payload))
+				if !bytes.Equal(re.Sig, mustB64(v.Sig)) || wireText(re) != v.Wire {
 					t.Fatal("signature or wire form is not reproducible")
 				}
 			}
@@ -1049,7 +1053,7 @@ func checkFile(t *testing.T, f File) {
 	}
 	for _, v := range f.Rosters {
 		t.Run("roster/"+v.Name, func(t *testing.T) {
-			r, err := roster.Parse(mustB64(t, v.Payload))
+			r, err := roster.Parse(mustB64(v.Payload))
 			if (err == nil) != (v.Expect == "valid") {
 				t.Fatalf("parse error %v, expect %s", err, v.Expect)
 			}
@@ -1060,8 +1064,8 @@ func checkFile(t *testing.T, f File) {
 	}
 	for _, v := range f.EnrollmentMACs {
 		t.Run("mac/"+v.Name, func(t *testing.T) {
-			want := enrollMAC(mustB64(t, v.Secret), mustB64(t, v.Code), v.DeviceID, mustB64(t, v.Ed25519), mustB64(t, v.X25519))
-			if hmac.Equal(want, mustB64(t, v.MAC)) != v.ExpectValid {
+			want := enrollMAC(mustB64(v.Secret), mustB64(v.Code), v.DeviceID, mustB64(v.Ed25519), mustB64(v.X25519))
+			if hmac.Equal(want, mustB64(v.MAC)) != v.ExpectValid {
 				t.Fatal("MAC outcome differs")
 			}
 		})
@@ -1071,7 +1075,7 @@ func checkFile(t *testing.T, f File) {
 			if !strings.HasPrefix(v.Text, qrPrefix) {
 				t.Fatal("prefix")
 			}
-			payload := mustB64(t, strings.TrimPrefix(v.Text, qrPrefix))
+			payload := mustB64(strings.TrimPrefix(v.Text, qrPrefix))
 			keys := []string{"url", "code"}
 			if v.Secret != "" {
 				keys = append(keys, "secret", "admins")
@@ -1079,34 +1083,34 @@ func checkFile(t *testing.T, f File) {
 			if _, err := wire.StrictObject(payload, keys...); err != nil {
 				t.Fatalf("QR payload: %v", err)
 			}
-			if len(mustB64(t, v.Code)) != 16 || (v.Secret != "" && len(mustB64(t, v.Secret)) != 32) {
+			if len(mustB64(v.Code)) != 16 || (v.Secret != "" && len(mustB64(v.Secret)) != 32) {
 				t.Fatal("code or secret length")
 			}
 		})
 	}
 	for _, v := range f.HPKE {
 		t.Run("hpke/"+v.Name, func(t *testing.T) {
-			priv, err := ecdh.X25519().NewPrivateKey(mustB64(t, v.Private))
-			if err != nil || !bytes.Equal(priv.PublicKey().Bytes(), mustB64(t, v.Public)) {
+			priv, err := ecdh.X25519().NewPrivateKey(mustB64(v.Private))
+			if err != nil || !bytes.Equal(priv.PublicKey().Bytes(), mustB64(v.Public)) {
 				t.Fatal("private key does not match public key")
 			}
 			info := hpkeInfo(v.PageID, v.SessionID, v.DeviceID)
-			if !bytes.Equal(info, mustB64(t, v.Info)) {
+			if !bytes.Equal(info, mustB64(v.Info)) {
 				t.Fatal("info")
 			}
-			wrapped := mustB64(t, v.Wrapped)
+			wrapped := mustB64(v.Wrapped)
 			if len(wrapped) != pages.WrappedKeyBytes {
 				t.Fatalf("wrapped is %d bytes", len(wrapped))
 			}
 			sk, err := hpkeOpen(priv, info, wrapped)
-			if err != nil || !bytes.Equal(sk, mustB64(t, v.SessionKey)) {
+			if err != nil || !bytes.Equal(sk, mustB64(v.SessionKey)) {
 				t.Fatalf("open: %v", err)
 			}
 		})
 	}
 	for _, v := range f.Envelopes {
 		t.Run("envelope/"+v.Name, func(t *testing.T) {
-			e, err := pages.ParseEnvelope(mustB64(t, v.Payload))
+			e, err := pages.ParseEnvelope(mustB64(v.Payload))
 			if (err == nil) != (v.Expect == "valid") {
 				t.Fatalf("parse error %v, expect %s", err, v.Expect)
 			}
@@ -1120,7 +1124,7 @@ func checkFile(t *testing.T, f File) {
 		t.Run("accept/"+v.Name, func(t *testing.T) {
 			var cur *roster.Roster
 			if v.Current != "" {
-				r, err := roster.Parse(mustB64(t, v.Current))
+				r, err := roster.Parse(mustB64(v.Current))
 				if err != nil {
 					t.Fatalf("current: %v", err)
 				}
@@ -1137,9 +1141,15 @@ func checkFile(t *testing.T, f File) {
 			}
 		})
 	}
-	for _, v := range f.EnvelopeReceive {
-		t.Run("receive/"+v.Name, func(t *testing.T) {
-			r, err := roster.Parse(mustB64(t, v.RosterPayload))
+	checkReceive(t, "receive/", f.EnvelopeReceive)
+}
+
+// checkReceive runs each vector through receive and checks the verdict, naming subtests prefix+name.
+func checkReceive(t *testing.T, prefix string, vs []ReceiveVector) {
+	t.Helper()
+	for _, v := range vs {
+		t.Run(prefix+v.Name, func(t *testing.T) {
+			r, err := roster.Parse(mustB64(v.RosterPayload))
 			if err != nil {
 				t.Fatalf("roster: %v", err)
 			}
@@ -1147,13 +1157,13 @@ func checkFile(t *testing.T, f File) {
 			if err != nil {
 				t.Fatalf("wire: %v", err)
 			}
-			priv, err := ecdh.X25519().NewPrivateKey(mustB64(t, v.Private))
+			priv, err := ecdh.X25519().NewPrivateKey(mustB64(v.Private))
 			if err != nil {
 				t.Fatal(err)
 			}
 			sk, reason := receive(r, v.DeviceID, priv, obj, push{v.PushPageID, v.PushLevel, v.PushFromUser})
 			if v.Expect == "ok" {
-				if reason != "" || !bytes.Equal(sk, mustB64(t, v.SessionKey)) {
+				if reason != "" || !bytes.Equal(sk, mustB64(v.SessionKey)) {
 					t.Fatalf("rejected: %s", reason)
 				}
 			} else if reason != v.Reason {

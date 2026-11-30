@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -20,7 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jonwilkey/ptt/server/internal/clock"
-	"github.com/jonwilkey/ptt/server/internal/db"
+	"github.com/jonwilkey/ptt/server/internal/db/dbtest"
 	"github.com/jonwilkey/ptt/server/internal/push"
 	"github.com/jonwilkey/ptt/server/internal/signed"
 	"github.com/jonwilkey/ptt/server/internal/wire"
@@ -86,18 +85,7 @@ var t0 = time.Date(2026, 10, 24, 15, 0, 0, 0, time.UTC)
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "pttd.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	m, err := db.NewMigrator(d, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Up(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	d := dbtest.New(t)
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

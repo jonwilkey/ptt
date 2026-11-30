@@ -10,7 +10,7 @@ import (
 )
 
 // Vectors for docs/protocol.md section 13 (clip fallback, protocol 2). They live in their own
-// section, clip_fallback, so a milestone-4 receiver's checks of audio_frames stay valid.
+// section, clip_fallback, so the audio_frames vectors predate the clip fallback and stay unchanged.
 
 // ClipResume is a talker-side resume case (section 13.6): after resume_from with ResumeFrom, the
 // talker sends exactly Resend, the stored frames of Transmission (a name in clip_fallback's
@@ -172,14 +172,14 @@ func checkClip(t *testing.T, c ClipSection) {
 			var want [][]byte
 			for _, f := range tr.Frames {
 				if int(f.Seq) > r.ResumeFrom {
-					want = append(want, mustB64(t, f.Frame))
+					want = append(want, mustB64(f.Frame))
 				}
 			}
 			if len(want) != len(r.Resend) {
 				t.Fatalf("resend has %d frames, want %d", len(r.Resend), len(want))
 			}
 			for i := range want {
-				if !bytes.Equal(want[i], mustB64(t, r.Resend[i])) {
+				if !bytes.Equal(want[i], mustB64(r.Resend[i])) {
 					t.Fatalf("resend %d is not the stored frame", i)
 				}
 			}

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +19,8 @@ import (
 
 	"github.com/jonwilkey/ptt/server/internal/adminops"
 	"github.com/jonwilkey/ptt/server/internal/auth"
-	"github.com/jonwilkey/ptt/server/internal/db"
+	"github.com/jonwilkey/ptt/server/internal/clock"
+	"github.com/jonwilkey/ptt/server/internal/db/dbtest"
 )
 
 // testWriter sends server logs to the test log, so an unexpected 500 explains itself.
@@ -37,30 +37,19 @@ type testEnv struct {
 	t   *testing.T
 	db  *sql.DB
 	h   http.Handler
-	now time.Time
+	clk *clock.Fake
 	ips int
 }
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "pttd.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	m, err := db.NewMigrator(d, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Up(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	e := &testEnv{t: t, db: d, now: time.Date(2026, 10, 24, 15, 0, 0, 0, time.UTC)}
-	e.h = NewPublic(PublicOptions{Logger: slog.New(slog.NewTextHandler(testWriter{t}, nil)), DB: d, Now: func() time.Time { return e.now }})
+	d := dbtest.New(t)
+	e := &testEnv{t: t, db: d, clk: clock.NewFake(time.Date(2026, 10, 24, 15, 0, 0, 0, time.UTC))}
+	e.h = NewPublic(PublicOptions{Logger: slog.New(slog.NewTextHandler(testWriter{t}, nil)), DB: d, Now: e.clk.Now})
 	return e
 }
 
-func (e *testEnv) advance(d time.Duration) { e.now = e.now.Add(d) }
+func (e *testEnv) advance(d time.Duration) { e.clk.Advance(d) }
 
 // call sends a JSON request; body may be nil, a string (sent verbatim) or a value to marshal.
 func (e *testEnv) call(method, path, token string, body any, hdr ...string) *httptest.ResponseRecorder {
@@ -157,7 +146,7 @@ func (e *testEnv) enrollWith(body map[string]any) enrolled {
 // bootstrapAdmin enrolls the first admin the way the family does.
 func (e *testEnv) bootstrapAdmin() enrolled {
 	e.t.Helper()
-	code, err := adminops.Bootstrap(e.t.Context(), e.db, "Alex", false, e.now)
+	code, err := adminops.Bootstrap(e.t.Context(), e.db, "Alex", false, e.clk.Now())
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -197,7 +186,7 @@ func TestEnrollmentFlow(t *testing.T) {
 
 	// The admin invites a second person.
 	mk := e.newCode(admin, CreateCodeRequest{DisplayName: "Sam"})
-	if want := e.now.Add(24 * time.Hour).UnixMilli(); mk.ExpiresAt != want {
+	if want := e.clk.Now().Add(24 * time.Hour).UnixMilli(); mk.ExpiresAt != want {
 		t.Errorf("expires_at = %d, want %d", mk.ExpiresAt, want)
 	}
 	status := func(codeID string) CodeStatusResponse {
@@ -382,7 +371,7 @@ func (e *testEnv) bootstrapCode(name string, expiresAt time.Time) string {
 		e.t.Fatal(err)
 	}
 	e.exec(`INSERT INTO enrollment_codes (code_hash, display_name, make_admin, created_at, expires_at) VALUES (?, ?, 1, ?, ?)`,
-		hash, name, e.now.UnixMilli(), expiresAt.UnixMilli())
+		hash, name, e.clk.Now().UnixMilli(), expiresAt.UnixMilli())
 	return code
 }
 
@@ -390,8 +379,8 @@ func TestEnrollValidation(t *testing.T) {
 	e := newEnv(t)
 	admin := e.bootstrapAdmin()
 	adminCode := e.newCode(admin, CreateCodeRequest{DisplayName: "Sam"}).Code
-	sshCode := e.bootstrapCode("Root", e.now.Add(time.Hour))
-	expiredCode := e.bootstrapCode("Old", e.now)
+	sshCode := e.bootstrapCode("Root", e.clk.Now().Add(time.Hour))
+	expiredCode := e.bootstrapCode("Old", e.clk.Now())
 
 	existing := admin.DeviceID
 	upper := strings.ToUpper(uuid.NewString())
@@ -682,15 +671,15 @@ func TestLastSeenIsThrottled(t *testing.T) {
 	}
 	start := lastSeen()
 
-	e.now = time.UnixMilli(start).Add(time.Minute - time.Millisecond)
+	e.advance(time.UnixMilli(start).Add(time.Minute - time.Millisecond).Sub(e.clk.Now()))
 	e.call(http.MethodGet, "/v1/contacts", admin.Token, nil)
 	if got := lastSeen(); got != start {
 		t.Errorf("last_seen_at moved within a minute: %d -> %d", start, got)
 	}
 	e.advance(time.Millisecond)
 	e.call(http.MethodGet, "/v1/contacts", admin.Token, nil)
-	if got := lastSeen(); got != e.now.UnixMilli() {
-		t.Errorf("last_seen_at = %d, want %d", got, e.now.UnixMilli())
+	if got := lastSeen(); got != e.clk.Now().UnixMilli() {
+		t.Errorf("last_seen_at = %d, want %d", got, e.clk.Now().UnixMilli())
 	}
 }
 
@@ -704,7 +693,7 @@ func TestContacts(t *testing.T) {
 		return e.enroll(e.newCode(admin, CreateCodeRequest{UserID: userID}).Code, randB64(32))
 	}
 	setSeen := func(id string, age time.Duration) {
-		e.exec(`UPDATE devices SET last_seen_at = ? WHERE id = ?`, e.now.Add(-age).UnixMilli(), id)
+		e.exec(`UPDATE devices SET last_seen_at = ? WHERE id = ?`, e.clk.Now().Add(-age).UnixMilli(), id)
 	}
 	setChecklist := func(id, js string) { e.exec(`UPDATE devices SET checklist_status = ? WHERE id = ?`, js, id) }
 

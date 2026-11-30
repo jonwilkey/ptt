@@ -9,23 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/jonwilkey/ptt/server/internal/clock"
 	"github.com/jonwilkey/ptt/server/internal/pages"
 	"github.com/jonwilkey/ptt/server/internal/push"
 	"github.com/jonwilkey/ptt/server/internal/signed"
 )
-
-// envClock reads the test env's clock, so rate limits and page times follow e.advance.
-type envClock struct {
-	clock.Clock
-	e *testEnv
-}
-
-func (c envClock) Now() time.Time { return c.e.now }
 
 // pageEnv is the router with the page endpoints over a fake FCM sender, plus Alex (sender) and
 // Sam (two phones) enrolled through the real API.
@@ -46,9 +36,9 @@ func newPageEnv(t *testing.T) *pageEnv {
 		t.Fatal(err)
 	}
 	p := &pageEnv{testEnv: e, fake: push.NewFake(), priv: priv}
-	p.svc = pages.NewService(pages.Options{DB: e.db, Sender: p.fake, Clock: envClock{clock.Real{}, e}})
+	p.svc = pages.NewService(pages.Options{DB: e.db, Sender: p.fake, Clock: e.clk})
 	t.Cleanup(func() { p.svc.Close(t.Context()) })
-	p.h = NewPublic(PublicOptions{DB: e.db, Now: func() time.Time { return e.now }, Pages: p.svc})
+	p.h = NewPublic(PublicOptions{DB: e.db, Now: e.clk.Now, Pages: p.svc})
 
 	enrollAs := func(admin enrolled, token string, req CreateCodeRequest) enrolled {
 		code := e.newCode(admin, req)
@@ -69,7 +59,7 @@ func (p *pageEnv) pageBody(id string, mutate func(payload map[string]any, body m
 	key := b64(make([]byte, 80))
 	payload := map[string]any{
 		"format": 1, "page_id": id, "session_id": session, "from_device": p.alex.DeviceID,
-		"to_user": p.sam1.UserID, "level": "normal", "created_at": p.now.UnixMilli(),
+		"to_user": p.sam1.UserID, "level": "normal", "created_at": p.clk.Now().UnixMilli(),
 		"keys": map[string]string{p.sam1.DeviceID: key, p.sam2.DeviceID: key},
 	}
 	body := map[string]any{"id": id, "to": p.sam1.UserID, "level": "normal", "session_id": session}

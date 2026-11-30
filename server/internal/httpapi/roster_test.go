@@ -12,7 +12,6 @@ import (
 	"sort"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -47,7 +46,7 @@ func (e *testEnv) enrollKeyed(code, mac string) member {
 
 func (e *testEnv) keyedAdmin() member {
 	e.t.Helper()
-	code, err := adminops.Bootstrap(e.t.Context(), e.db, "Alex", false, e.now)
+	code, err := adminops.Bootstrap(e.t.Context(), e.db, "Alex", false, e.clk.Now())
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -304,7 +303,7 @@ func (n *recordingNotifier) RosterPublished(_ context.Context, v int64) {
 func TestRosterNotifierAndConcurrency(t *testing.T) {
 	e := newEnv(t)
 	n := &recordingNotifier{}
-	e.h = NewPublic(PublicOptions{DB: e.db, Now: func() time.Time { return e.now }, RosterNotifier: n})
+	e.h = NewPublic(PublicOptions{DB: e.db, Now: e.clk.Now, RosterNotifier: n})
 	admin := e.keyedAdmin()
 	sam := e.keyedMember(admin, "Sam", false)
 

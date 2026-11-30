@@ -3,33 +3,15 @@ package adminops
 import (
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jonwilkey/ptt/server/internal/auth"
-	"github.com/jonwilkey/ptt/server/internal/db"
+	"github.com/jonwilkey/ptt/server/internal/db/dbtest"
 )
 
 var testNow = time.Date(2026, 10, 24, 15, 4, 5, 0, time.UTC)
-
-func openMigrated(t *testing.T) *sql.DB {
-	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "pttd.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	m, err := db.NewMigrator(d, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Up(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return d
-}
 
 func exec(t *testing.T, d *sql.DB, q string, args ...any) {
 	t.Helper()
@@ -59,7 +41,7 @@ func seedFamily(t *testing.T, d *sql.DB) {
 }
 
 func TestBootstrapFresh(t *testing.T) {
-	d := openMigrated(t)
+	d := dbtest.New(t)
 	code, err := Bootstrap(t.Context(), d, "Alex", false, testNow)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +81,7 @@ func TestBootstrapFresh(t *testing.T) {
 }
 
 func TestBootstrapRefusesWhenAdminExists(t *testing.T) {
-	d := openMigrated(t)
+	d := dbtest.New(t)
 	seedFamily(t, d)
 	_, err := Bootstrap(t.Context(), d, "Alex", false, testNow)
 	if !errors.Is(err, ErrAdminExists) {
@@ -114,7 +96,7 @@ func TestBootstrapRefusesWhenAdminExists(t *testing.T) {
 }
 
 func TestBootstrapRepeatRetiresEarlierCodes(t *testing.T) {
-	d := openMigrated(t)
+	d := dbtest.New(t)
 	first, err := Bootstrap(t.Context(), d, "Alex", false, testNow)
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +126,7 @@ func TestBootstrapRepeatRetiresEarlierCodes(t *testing.T) {
 }
 
 func TestBootstrapReset(t *testing.T) {
-	d := openMigrated(t)
+	d := dbtest.New(t)
 	seedFamily(t, d)
 	future := testNow.Add(time.Hour).UnixMilli()
 	exec(t, d, `INSERT INTO enrollment_codes (code_hash, display_name, created_at, expires_at) VALUES (zeroblob(32), 'Old', 1, ?)`, future)
@@ -200,7 +182,7 @@ func TestBootstrapReset(t *testing.T) {
 }
 
 func TestBootstrapName(t *testing.T) {
-	d := openMigrated(t)
+	d := dbtest.New(t)
 	for _, name := range []string{"", "  \t"} {
 		if _, err := Bootstrap(t.Context(), d, name, false, testNow); err == nil {
 			t.Errorf("name %q accepted", name)
@@ -215,7 +197,7 @@ func TestBootstrapName(t *testing.T) {
 }
 
 func TestListDevices(t *testing.T) {
-	d := openMigrated(t)
+	d := dbtest.New(t)
 	got, err := ListDevices(t.Context(), d)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("empty db: %v, %v", got, err)
@@ -243,7 +225,7 @@ func TestListDevices(t *testing.T) {
 }
 
 func TestRevoke(t *testing.T) {
-	d := openMigrated(t)
+	d := dbtest.New(t)
 	seedFamily(t, d)
 
 	changed, err := Revoke(t.Context(), d, "d2", testNow)

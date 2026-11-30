@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jonwilkey/ptt/server/internal/audioframe"
-	"github.com/jonwilkey/ptt/server/internal/wire"
 )
 
 // Reference implementation of docs/protocol.md section 12. The server never encrypts; this code
@@ -338,7 +337,7 @@ func fillExpect(sessions []AudioSession, sk []byte) {
 	for i := range sessions {
 		sessions[i].SessionKey, sessions[i].SessionID = b64(sk), audioSessionID
 		m := newReceiverModel(sk, audioSessionID, sessions[i].Receiver)
-		for j, r := range m.run(sessions[i].Steps, func(st AudioStep) []byte { return mustB64Plain(st.Frame) }) {
+		for j, r := range m.run(sessions[i].Steps, func(st AudioStep) []byte { return mustB64(st.Frame) }) {
 			sessions[i].Steps[j].Expect = r.verdict
 			if sessions[i].Steps[j].Op == "heard" {
 				sessions[i].Steps[j].LastSeq = r.lastSeq
@@ -352,8 +351,8 @@ func checkSessions(t *testing.T, prefix string, sessions []AudioSession) {
 	t.Helper()
 	for _, sc := range sessions {
 		t.Run(prefix+sc.Name, func(t *testing.T) {
-			m := newReceiverModel(mustB64(t, sc.SessionKey), sc.SessionID, sc.Receiver)
-			got := m.run(sc.Steps, func(st AudioStep) []byte { return mustB64(t, st.Frame) })
+			m := newReceiverModel(mustB64(sc.SessionKey), sc.SessionID, sc.Receiver)
+			got := m.run(sc.Steps, func(st AudioStep) []byte { return mustB64(st.Frame) })
 			for i, st := range sc.Steps {
 				if got[i].verdict != st.Expect {
 					t.Fatalf("step %d (%s): %q, want %q", i, st.Op, got[i].verdict, st.Expect)
@@ -536,8 +535,8 @@ func audioVectors() AudioSection {
 	again := audioTransmission("sender-talks-again", sk, alex, audioTID2, lens[:3])
 	sec := AudioSection{Transmissions: []AudioTransmission{sender, answerer, again}}
 
-	good := mustB64Plain(sender.Frames[0].Frame)  // seq 0
-	good1 := mustB64Plain(sender.Frames[1].Frame) // seq 1
+	good := mustB64(sender.Frames[0].Frame)  // seq 0
+	good1 := mustB64(sender.Frames[1].Frame) // seq 1
 	goodKey := transmissionKey(sk, audioSessionID, alex, audioTID1)
 	rej := func(name string, frame []byte, mod func(*AudioReject)) {
 		r := AudioReject{
@@ -547,7 +546,7 @@ func audioVectors() AudioSection {
 		if mod != nil {
 			mod(&r)
 		}
-		_, r.Reason = receiveFrame(mustB64Plain(r.SessionKey), r.SessionID, r.TalkerDeviceID, r.TransmissionID, frame)
+		_, r.Reason = receiveFrame(mustB64(r.SessionKey), r.SessionID, r.TalkerDeviceID, r.TransmissionID, frame)
 		sec.Reject = append(sec.Reject, r)
 	}
 	flip := func(frame []byte, i int) []byte {
@@ -570,7 +569,7 @@ func audioVectors() AudioSection {
 	rej("wrong_session_key", good, func(r *AudioReject) { r.SessionKey = b64(other) })
 	rej("wrong_session_id", good, func(r *AudioReject) { r.SessionID = "b9e5f7c3-82da-4041-9c6f-3dab2e8f4a71" })
 	rej("wrong_transmission_expected", good, func(r *AudioReject) { r.TransmissionID = audioTID2 })
-	rej("answerer_frame_as_sender", mustB64Plain(answerer.Frames[0].Frame), nil)
+	rej("answerer_frame_as_sender", mustB64(answerer.Frames[0].Frame), nil)
 	rej("reserved_clip_type", sealFrame(goodKey, audioframe.TypeClip, audioTID1, 0, opusLike("x", 60)), nil)
 	rej("zero_type", sealFrame(goodKey, 0x00, audioTID1, 0, opusLike("x", 60)), nil)
 	rej("type_flipped_after_sealing", flip(good, 0), nil)
@@ -613,17 +612,6 @@ func sealWithHeaderSeq(key []byte, tid string, nonceSeq, headerSeq uint32, pt []
 	return gcmFor(key).Seal(hdr, frameNonce(nonceSeq), pt, hdr)
 }
 
-func mustB64Plain(s string) []byte {
-	if s == "" {
-		return nil
-	}
-	b, err := wire.B64u.DecodeString(s)
-	if err != nil {
-		panic(err)
-	}
-	return b
-}
-
 // checkAudio verifies a (possibly committed) audio section against the reference code and the
 // server's frame parser.
 func checkAudio(t *testing.T, a AudioSection) {
@@ -631,14 +619,14 @@ func checkAudio(t *testing.T, a AudioSection) {
 	seenKeys := map[string]string{}
 	for _, tr := range a.Transmissions {
 		t.Run("audio/"+tr.Name, func(t *testing.T) {
-			sk := mustB64(t, tr.SessionKey)
+			sk := mustB64(tr.SessionKey)
 			// Written out here, apart from the generator's helpers.
 			info := "ptt-transmission-key-v1" + "\x00" + tr.SessionID + tr.TalkerDeviceID + tr.TransmissionID
-			if info != string(mustB64(t, tr.Info)) {
+			if info != string(mustB64(tr.Info)) {
 				t.Fatalf("info mismatch")
 			}
 			key := rfc5869SHA256(sk, nil, []byte(info), 32)
-			if !bytes.Equal(key, mustB64(t, tr.TransmissionKey)) {
+			if !bytes.Equal(key, mustB64(tr.TransmissionKey)) {
 				t.Fatal("transmission key mismatch")
 			}
 			if prev, dup := seenKeys[tr.TransmissionKey]; dup {
@@ -654,10 +642,10 @@ func checkAudio(t *testing.T, a AudioSection) {
 				t.Fatal(err)
 			}
 			for _, f := range tr.Frames {
-				frame := mustB64(t, f.Frame)
+				frame := mustB64(f.Frame)
 				nonce := make([]byte, 12)
 				nonce[8], nonce[9], nonce[10], nonce[11] = byte(f.Seq>>24), byte(f.Seq>>16), byte(f.Seq>>8), byte(f.Seq)
-				if !bytes.Equal(nonce, mustB64(t, f.Nonce)) {
+				if !bytes.Equal(nonce, mustB64(f.Nonce)) {
 					t.Fatalf("seq %d: nonce mismatch", f.Seq)
 				}
 				tidRaw, err := uuid.Parse(tr.TransmissionID)
@@ -668,7 +656,7 @@ func checkAudio(t *testing.T, a AudioSection) {
 					t.Fatalf("seq %d: header mismatch", f.Seq)
 				}
 				pt, err := gcm.Open(nil, nonce, frame[21:], frame[:21])
-				if err != nil || !bytes.Equal(pt, mustB64(t, f.Plaintext)) {
+				if err != nil || !bytes.Equal(pt, mustB64(f.Plaintext)) {
 					t.Fatalf("seq %d: does not open to the plaintext (%v)", f.Seq, err)
 				}
 				// And the generator's receiver agrees.
@@ -680,7 +668,7 @@ func checkAudio(t *testing.T, a AudioSection) {
 	}
 	for _, r := range a.Reject {
 		t.Run("audio-reject/"+r.Name, func(t *testing.T) {
-			_, reason := receiveFrame(mustB64(t, r.SessionKey), r.SessionID, r.TalkerDeviceID, r.TransmissionID, mustB64(t, r.Frame))
+			_, reason := receiveFrame(mustB64(r.SessionKey), r.SessionID, r.TalkerDeviceID, r.TransmissionID, mustB64(r.Frame))
 			if reason == "" || reason != r.Reason {
 				t.Fatalf("reason %q, want %q", reason, r.Reason)
 			}
@@ -688,13 +676,13 @@ func checkAudio(t *testing.T, a AudioSection) {
 	}
 	for _, r := range a.Replay {
 		t.Run("audio-replay/"+r.Name, func(t *testing.T) {
-			sk := mustB64(t, r.SessionKey)
+			sk := mustB64(r.SessionKey)
 			seen := map[uint32]bool{}
 			if len(r.Frames) != len(r.Expect) {
 				t.Fatal("frames and expect differ in length")
 			}
 			for i, ft := range r.Frames {
-				f := mustB64(t, ft)
+				f := mustB64(ft)
 				got := "drop"
 				if _, reason := receiveFrame(sk, r.SessionID, r.TalkerDeviceID, r.TransmissionID, f); reason == "" {
 					h, _, _ := audioframe.Parse(f)
