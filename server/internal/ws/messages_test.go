@@ -42,7 +42,7 @@ func (f *fixture) storedSenderKey(p page) []byte {
 func TestFloorRequestClipField(t *testing.T) {
 	f := newFixture(t)
 	p := f.page()
-	// Required in protocol 2, and a boolean.
+	// Required, and a boolean.
 	for _, bad := range []string{
 		`{"type":"floor_request","transmission_id":"` + uuid.NewString() + `"}`,
 		`{"type":"floor_request","transmission_id":"` + uuid.NewString() + `","clip":"true"}`,

@@ -34,7 +34,8 @@ import (
 	"github.com/jonwilkey/ptt/server/internal/db/sqlcdb"
 )
 
-// ProtocolVersion is the highest protocol this server speaks, and the lowest it accepts (protocol section 11.1).
+// ProtocolVersion is the highest protocol this server speaks, and the lowest it accepts
+// (protocol section 11.1).
 const ProtocolVersion = 2
 
 // Limits and timers of protocol sections 8 and 11.

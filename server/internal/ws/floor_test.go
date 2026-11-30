@@ -189,7 +189,12 @@ func TestFloorRequestWithoutAPeerStaysNoPeer(t *testing.T) {
 	a.request(uuid.NewString())
 	a.want("error", "code", "no_peer")
 	f.answer("S1", p)
-	a.want("page_state")
+	a.want("page_state", "state", "answered")
+	// Once answered, the sender is granted the floor while the answerer is away (protocol 13.7).
+	tx := uuid.NewString()
+	a.request(tx)
+	a.want("floor_granted", "transmission_id", tx)
+	a.want("listener_gap", "transmission_id", tx)
 }
 
 // ---- timers --------------------------------------------------------------------------
@@ -351,23 +356,6 @@ func TestGrantAndReleaseResetTheIdleTimer(t *testing.T) {
 	f.clk.Advance(time.Second)
 	a.want("session_end", "reason", "idle")
 	s.want("session_end", "reason", "idle")
-}
-
-func TestExplicitReleaseResetsTheIdleTimer(t *testing.T) {
-	f := newFixture(t)
-	p, a, s := f.both()
-	f.advance(100*time.Second, a, s)
-	tx := f.grant(a, s, "A")
-	f.clk.Advance(2 * time.Second)
-	a.release(tx)
-	a.want("floor_released", "reason", "released")
-	s.want("floor_released")
-	f.advance(2*time.Minute-time.Second, a, s)
-	if f.pageGone(p) {
-		t.Fatal("ended early")
-	}
-	f.clk.Advance(time.Second)
-	a.want("session_end", "reason", "idle")
 }
 
 // gateEnder blocks EndIdle until released, to hold it "in flight".

@@ -47,19 +47,6 @@ func clipVector(t *testing.T) (string, [][]byte) {
 	return v.TransmissionID, out
 }
 
-// bothP2 is both with both participants on protocol 2.
-func (f *fixture) bothP2() (page, *client, *client) {
-	f.t.Helper()
-	p := f.page()
-	a, _ := f.joined("A", p)
-	f.answer("S1", p)
-	a.want("page_state", "state", "answered")
-	s, _ := f.joined("S1", p)
-	s.want("peer_joined", "device_id", f.ids["A"])
-	a.want("peer_joined", "device_id", f.ids["S1"])
-	return p, a, s
-}
-
 func (c *client) requestClip(tx string, clip bool) {
 	c.send(map[string]any{"type": "floor_request", "transmission_id": tx, "clip": clip})
 }
@@ -80,7 +67,7 @@ func (f *fixture) bufferBytes(want int64) {
 
 func TestListenerGapThenTheRestAsAClipOnRejoin(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	tx, fr := clipVector(t)
 	a.requestClip(tx, false)
 	a.want("floor_granted", "transmission_id", tx)
@@ -121,7 +108,7 @@ func TestListenerGapThenTheRestAsAClipOnRejoin(t *testing.T) {
 func TestPeerAwayGrantAndClipsAfterThePeerJoins(t *testing.T) {
 	f := newFixture(t)
 	p := f.page()
-	// Before the answer a protocol-2 request is still no_peer.
+	// Before the answer a request is still no_peer.
 	a, _ := f.joined("A", p)
 	a.requestClip(uuid.NewString(), false)
 	a.want("error", "code", "no_peer")
@@ -160,7 +147,7 @@ func TestPeerAwayGrantAndClipsAfterThePeerJoins(t *testing.T) {
 
 func TestQueuingAClipResetsTheIdleTimer(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	_ = s.ws.CloseNow()
 	a.want("peer_left")
 	tx := uuid.NewString()
@@ -219,7 +206,7 @@ func TestClipsOutliveTheAnswererClosingEverySocket(t *testing.T) {
 
 func TestClipModeIsNeverRelayedLiveAndGets5sOfSilence(t *testing.T) {
 	f := newFixture(t)
-	_, a, s := f.bothP2()
+	_, a, s := f.both()
 	tx := uuid.NewString()
 	a.requestClip(tx, true)
 	a.want("floor_granted")
@@ -246,7 +233,7 @@ func TestClipModeIsNeverRelayedLiveAndGets5sOfSilence(t *testing.T) {
 
 func TestNextFloorRequestClosesTheOpenTransmission(t *testing.T) {
 	f := newFixture(t)
-	_, a, s := f.bothP2()
+	_, a, s := f.both()
 	tx := uuid.NewString()
 	a.requestClip(tx, false)
 	a.want("floor_granted")
@@ -268,7 +255,7 @@ func TestNextFloorRequestClosesTheOpenTransmission(t *testing.T) {
 
 func TestSessionEndFreesTheBuffers(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	_ = s.ws.CloseNow()
 	a.want("peer_left")
 	tx := uuid.NewString()
@@ -291,7 +278,7 @@ func TestSessionEndFreesTheBuffers(t *testing.T) {
 
 func TestRestartDropsTheBuffers(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	_ = s.ws.CloseNow()
 	a.want("peer_left")
 	tx := uuid.NewString()

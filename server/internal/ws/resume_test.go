@@ -19,7 +19,7 @@ func resume(h *Hub, s *session, c *conn, tx string) {
 
 func TestResumeOfAnOpenTransmissionReportsNextAndAppendsFromThere(t *testing.T) {
 	h, s, a, b := queueSession(t)
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 4)
 	h.mu.Lock()
 	s.releaseLocked(reasonDisconnected)
@@ -39,7 +39,7 @@ func TestResumeOfAnOpenTransmissionReportsNextAndAppendsFromThere(t *testing.T) 
 
 func TestResumeWithNoFramesYetReportsMinusOne(t *testing.T) {
 	h, s, a, _ := queueSession(t)
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	h.mu.Lock()
 	s.releaseLocked(reasonSilence)
 	h.mu.Unlock()
@@ -53,7 +53,7 @@ func TestResumeWindowRestartsAtTheResume(t *testing.T) {
 	if !ok {
 		t.Fatal("not a fake clock")
 	}
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 0)
 	h.mu.Lock()
 	s.releaseLocked(reasonDisconnected)
@@ -78,7 +78,7 @@ func TestResumeOfAClosedHeldTransmissionRepliesThenReleases(t *testing.T) {
 	h, s, a, b := queueSession(t)
 	s.everBoth = true
 	away(h, s, b)
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 2)
 	a.onFloorRelease(tx)
 	drain(a)
@@ -103,12 +103,12 @@ func TestResumeOfAClosedHeldTransmissionRepliesThenReleases(t *testing.T) {
 func TestResumeOfAnotherDevicesOrUnknownOrEmptyTransmissionIsBadTransmissionID(t *testing.T) {
 	h, s, a, b := queueSession(t)
 	away(h, s, b)
-	mine := grantP2(h, s, a, false)
+	mine := grantDirect(h, s, a, false)
 	frames(h, a, mine, 0, 1)
 	h.mu.Lock()
 	s.releaseLocked(reasonSilence)
 	h.mu.Unlock()
-	empty := grantP2(h, s, b, false)
+	empty := grantDirect(h, s, b, false)
 	b.onFloorRelease(empty) // closed with no frames: removed at once
 	drain(a)
 	drain(b)
@@ -134,7 +134,7 @@ func TestResumeOfAnotherDevicesOrUnknownOrEmptyTransmissionIsBadTransmissionID(t
 
 func TestResumeOfALiveTransmissionIsBadTransmissionID(t *testing.T) {
 	h, s, a, _ := queueSession(t)
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	drain(a)
 	resume(h, s, a, tx)
 	wantQueue(t, "talker", drain(a), []string{"error"})
@@ -145,7 +145,7 @@ func TestResumeOfALiveTransmissionIsBadTransmissionID(t *testing.T) {
 
 func TestResumeOfARemovedTransmissionIsBadTransmissionID(t *testing.T) {
 	h, s, a, b := queueSession(t)
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	frames(h, a, tx, 0, 1)
 	a.onFloorRelease(tx)
 	b.onHeard(tx, 1) // heard in full: removed
@@ -157,7 +157,7 @@ func TestResumeOfARemovedTransmissionIsBadTransmissionID(t *testing.T) {
 func TestResumeOfAnOpenTransmissionResetsTheIdleTimer(t *testing.T) {
 	h, s, a, _ := queueSession(t)
 	s.everBoth = true
-	tx := grantP2(h, s, a, false)
+	tx := grantDirect(h, s, a, false)
 	h.mu.Lock()
 	s.releaseLocked(reasonSilence)
 	gen := s.idleGen
@@ -172,7 +172,7 @@ func TestResumeOfAnOpenTransmissionResetsTheIdleTimer(t *testing.T) {
 
 func TestTalkerSocketDropsAndResumesOnANewOne(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	tx := uuid.NewString()
 	a.requestClip(tx, false)
 	a.want("floor_granted")
@@ -210,7 +210,7 @@ func TestTalkerSocketDropsAndResumesOnANewOne(t *testing.T) {
 
 func TestResumeAfterTheWindowRanOutLearnsItsTransmissionClosed(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	tx := uuid.NewString()
 	a.requestClip(tx, false)
 	a.want("floor_granted")
@@ -236,7 +236,7 @@ func TestResumeAfterTheWindowRanOutLearnsItsTransmissionClosed(t *testing.T) {
 
 func TestResumeAfterARestartIsBadTransmissionID(t *testing.T) {
 	f := newFixture(t)
-	p, a, s := f.bothP2()
+	p, a, s := f.both()
 	tx := uuid.NewString()
 	a.requestClip(tx, false)
 	a.want("floor_granted")

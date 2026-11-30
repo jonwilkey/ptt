@@ -1,6 +1,8 @@
 package ws
 
 import (
+	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -128,7 +130,17 @@ func TestHelloBelowProtocol2IsClosed(t *testing.T) {
 	f := newFixture(t)
 	c := f.dial()
 	c.sendRaw([]byte(`{"type":"hello","protocol":1,"token":"` + f.tokens["A"] + `","app_version":"1"}`))
-	c.wantClose(4400, "protocol_error")
+	// The very first read must be the close: wantClose would skip data messages.
+	ctx, cancel := context.WithTimeout(t.Context(), recvTimeout)
+	defer cancel()
+	_, _, err := c.ws.Read(ctx)
+	if got := int(websocket.CloseStatus(err)); got != 4400 {
+		t.Fatalf("first read: closed with %d (%v), want 4400", got, err)
+	}
+	var ce websocket.CloseError
+	if !errors.As(err, &ce) || ce.Reason != "protocol_error" {
+		t.Fatalf("close reason: %v, want protocol_error", err)
+	}
 }
 
 func TestSecondHelloIsProtocolError(t *testing.T) {
