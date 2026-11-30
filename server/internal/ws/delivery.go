@@ -6,10 +6,8 @@ import (
 	"github.com/jonwilkey/ptt/server/internal/audioframe"
 )
 
-// Delivery of transmissions (protocol sections 13.3 to 13.6): accepting the talker's
-// frames into the buffer, live relay or gap toward the listener, clip replay, heard, and the
-// open state with its resume window. Everything runs with the hub's mu held and enqueues on the
-// sockets' ordered queues, like floor.go.
+// Delivery of transmissions (protocol sections 13.3 to 13.6). Everything runs with the hub's
+// mu held, like floor.go.
 
 type listenerGapMsg struct {
 	Type           string `json:"type"`
@@ -78,9 +76,7 @@ func (s *session) acceptFrameLocked(t *transmission, seq int, frame []byte) {
 	}
 }
 
-// cursorOf is the listener's cursor (section 13.4): its first held transmission, in grant
-// order, that is unfinished or not yet queued up to its last frame. Unbuffered ones are not
-// delivered from the buffer and are skipped.
+// cursorOf is the listener's cursor (protocol section 13.4).
 func (s *session) cursorOf(listener string) *transmission {
 	for _, t := range s.buf.txs {
 		if t.listener == listener && (t.state != txClosed || t.sent < t.last()) {
@@ -90,8 +86,7 @@ func (s *session) cursorOf(listener string) *transmission {
 	return nil
 }
 
-// gapLocked sends listener_gap to t's talker, once, when section 13.4 allows it: not for a
-// clip transmission.
+// gapLocked sends listener_gap to t's talker, once (protocol section 13.4).
 func (s *session) gapLocked(t *transmission) {
 	if t.gapSent || t.clip {
 		return
@@ -103,8 +98,7 @@ func (s *session) gapLocked(t *transmission) {
 	}
 }
 
-// openTxLocked is t's floor released by the server (silence, max_length, disconnected): the
-// transmission stays open for its talker to finish, for the resume window.
+// openTxLocked leaves t open for its talker to finish (protocol section 13.3).
 func (s *session) openTxLocked(t *transmission) {
 	h := s.h
 	t.state = txOpen
@@ -116,8 +110,7 @@ func (s *session) openTxLocked(t *transmission) {
 	t.window.reset(resumeWindow, func() { h.windowFired(s, t) })
 }
 
-// windowFired closes an open transmission 30 s after the later of entering open, its last
-// accepted frame and its last accepted resume (rule 4 of section 13.3).
+// windowFired closes an open transmission whose resume window ran out (protocol section 13.3).
 func (h *Hub) windowFired(s *session, t *transmission) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -131,8 +124,7 @@ func (h *Hub) windowFired(s *session, t *transmission) {
 	s.closeTxLocked(t)
 }
 
-// closeTxLocked closes a live or open transmission. A live one releases the floor with
-// released to both; an open one tells its talker released, if joined (section 13.3).
+// closeTxLocked closes a live or open transmission (protocol section 13.3).
 func (s *session) closeTxLocked(t *transmission) {
 	switch t.state {
 	case txLive:
@@ -146,8 +138,7 @@ func (s *session) closeTxLocked(t *transmission) {
 	}
 }
 
-// finishTxLocked marks t closed and then either removes it (section 13.3, Freeing) or starts
-// its replay.
+// finishTxLocked marks t closed, then frees it or starts its replay (protocol section 13.3).
 func (s *session) finishTxLocked(t *transmission) {
 	t.state = txClosed
 	t.window.stop()
@@ -161,8 +152,7 @@ func (s *session) finishTxLocked(t *transmission) {
 	}
 }
 
-// closeOpenOfLocked closes dev's open transmission, if any: its next floor_request does
-// (rule 2 of section 13.3), whatever the answer.
+// closeOpenOfLocked closes dev's open transmission, if any (protocol section 13.3).
 func (s *session) closeOpenOfLocked(dev string) {
 	for _, t := range s.buf.txs {
 		if t.talker == dev && t.state == txOpen {
@@ -172,9 +162,8 @@ func (s *session) closeOpenOfLocked(dev string) {
 	}
 }
 
-// pumpLocked replays the listener's closed transmissions from its cursor (section 13.4):
-// clip, then the frames sent+1 ... last as received, while fewer than 25 frames are queued.
-// The writer calls it again (topUp) as the socket drains.
+// pumpLocked replays the listener's closed transmissions from its cursor (protocol section
+// 13.4). The writer calls it again (topUp) as the socket drains.
 func (s *session) pumpLocked(l *conn) {
 	for _, t := range s.buf.txs {
 		if t.listener != l.deviceID {
@@ -213,8 +202,8 @@ func (h *Hub) topUp(c *conn) {
 	}
 }
 
-// listenerJoinedLocked runs after c's join snapshot: every transmission held for c's device
-// restarts from heard on the new socket, which then gets its clips (section 13.4).
+// listenerJoinedLocked runs after c's join snapshot: held transmissions restart from heard on
+// the new socket (protocol section 13.4).
 func (s *session) listenerJoinedLocked(c *conn) {
 	for _, t := range s.buf.txs {
 		if t.listener == c.deviceID {
@@ -233,7 +222,7 @@ func (s *session) listenerLeftLocked(dev string) {
 	}
 }
 
-// onHeard handles heard {transmission_id, last_seq} (section 13.5). It is never forwarded.
+// onHeard handles heard (protocol section 13.5).
 func (c *conn) onHeard(transmissionID string, lastSeq int64) {
 	h := c.h
 	id, err := uuid.Parse(transmissionID)
@@ -265,10 +254,8 @@ func (s *session) findOwnLocked(dev string, id [audioframe.IDSize]byte, state tx
 	return nil
 }
 
-// resumeLocked answers resume {transmission_id} from c (section 13.6). An open transmission of
-// c's device restarts its resume window and resets the idle timer. A closed one that is still
-// held only reports where it ended and that it is closed; its floor_released resets the idle
-// timer like every other (section 11.5). Anything else is bad_transmission_id.
+// resumeLocked answers resume from c (protocol section 13.6). Every floor_released resets the
+// idle timer (section 11.5), including the one re-sent for a closed transmission.
 func (s *session) resumeLocked(c *conn, id [audioframe.IDSize]byte) {
 	h := s.h
 	t := s.buf.find(id)
@@ -288,7 +275,7 @@ func (s *session) resumeLocked(c *conn, id [audioframe.IDSize]byte) {
 	}
 }
 
-// onResume handles resume {transmission_id} (section 13.6).
+// onResume handles resume (protocol section 13.6).
 func (c *conn) onResume(transmissionID string) {
 	id, err := uuid.Parse(transmissionID)
 	if err != nil {

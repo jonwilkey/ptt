@@ -231,8 +231,7 @@ func (c *conn) state() (authed, joined bool) {
 	return c.authed, c.joined
 }
 
-// watch enforces the deadlines of protocol sections 11.1, 11.3 and 11.8 with the hub's clock:
-// 10 s to hello, 30 s from hello to the first successful join, and 30 s without any message.
+// watch enforces the deadlines of protocol sections 11.1, 11.3 and 11.8 with the hub's clock.
 func (c *conn) watch() {
 	h := c.h
 	for {
