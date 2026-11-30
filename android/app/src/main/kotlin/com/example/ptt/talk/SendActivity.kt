@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.ptt.R
+import com.example.ptt.ui.theme.PttTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -118,6 +121,7 @@ class SendActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         // (Process death while the End question is showing closes the screen here without sending: intended, the
         // user can tap again.)
         // Restored after process death: the request was never sent from here (or was, and is no longer ours to
@@ -130,7 +134,7 @@ class SendActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         lifecycleScope.launch { viewModel.events.collect(::onEvent) }
         setContent {
-            MaterialTheme {
+            PttTheme(insets = false) {
                 val ui by viewModel.ui.collectAsState()
                 SendScreen(ui, viewModel::confirmEnd, viewModel::cancel)
             }
@@ -212,7 +216,7 @@ fun SendScreen(ui: SendUi, onConfirm: () -> Unit, onClose: () -> Unit) {
 @Composable
 private fun SendBody(ui: SendUi, onClose: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().padding(24.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

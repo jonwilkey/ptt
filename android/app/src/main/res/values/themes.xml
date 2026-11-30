@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Ptt" parent="android:Theme.Material.NoActionBar" />
+    <!-- Light by default; values-night swaps in the dark parent, so the window and bar icons follow the system. -->
+    <style name="Base.Theme.Ptt" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <style name="Theme.Ptt" parent="Base.Theme.Ptt" />
 
     <!-- The send entry point: no window flash while it sends; its spinner and dialog draw on the screen behind. -->
-    <style name="Theme.Ptt.Translucent" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.Ptt.Translucent" parent="Base.Theme.Ptt">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>
