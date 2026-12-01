@@ -1,6 +1,6 @@
 name: nightly-security
 
-# Daily, 05:00 or 06:00 Pacific. Rescans what is deployed and what main would ship for newly
+# Daily, 05:17 or 06:17 Pacific. Rescans what is deployed and what main would ship for newly
 # published vulnerabilities, and opens an issue for each finding that would fail a release gate
 # (Trivy HIGH or CRITICAL, OSV CVSS >= 7.0 or unscored outside Go, every reachable govulncheck
 # finding; ADR 0014). Findings are not failures: the run pings the `ptt-security` Healthchecks.io
@@ -13,7 +13,8 @@ name: nightly-security
 
 on:
   schedule:
-    - cron: "0 13 * * *"
+    # Minute 17, not 0: GitHub delays or drops more scheduled runs at the top of the hour.
+    - cron: "17 13 * * *"
   workflow_dispatch:
 
 permissions: {}

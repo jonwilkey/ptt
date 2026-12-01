@@ -297,7 +297,7 @@ gh run view <run-id> --log-failed          # its first lines say where it stoppe
 | production changed since this run resolved it | An approved release deployed meanwhile; nothing was changed. Next Monday rebuilds the new release. Nothing to do |
 | build, Trivy, smoke or signing failed | Read the step. A new base-image CVE with no fix needs a waiver PR or a wait; rerun with `gh workflow run weekly-maintenance.yml --ref main` when fixed |
 | deploy failed and rolled back | The job summary says what was restored. Production runs the previous image; use [A bad release or a bad migration](#a-bad-release-or-a-bad-migration) to check it |
-| no run at all (the check went down by itself) | GitHub disabled the schedule after 60 days without activity, or the workflow was disabled: run it once by hand (`gh workflow run weekly-maintenance.yml --ref main`) to re-enable it |
+| no run at all (the check went down by itself) | GitHub dropped that run (it does under load), disabled the schedule after 60 days without repository activity, or the workflow was disabled. `gh workflow enable weekly-maintenance.yml` (harmless if enabled), then `gh workflow run weekly-maintenance.yml --ref main` |
 
 ## The nightly security scan failed
 
@@ -311,6 +311,11 @@ gh issue list --label security             # findings are issues, not alerts on 
 
 - `no deployed tag`: deploy a release through `server-release`.
 - A failed scan job: read the run, then rerun it with `gh workflow run nightly-security.yml --ref main`.
+- **No run at all** (the check went down by itself, nothing in `gh run list`): GitHub delays or drops
+  scheduled runs under load, and disables schedules in a public repository after 60 days without
+  repository activity. `gh workflow enable nightly-security.yml` (harmless if enabled), then
+  `gh workflow run nightly-security.yml --ref main`. A single late or missing night is GitHub's
+  side; the check's grace period absorbs most of them.
 - A **finding** is a GitHub issue labelled `security`, not an alert on this check. Fix it, or
   waive it with an expiring entry in `.trivyignore.yaml` or `osv-scanner.toml`
   ([operations.md](../operations.md#security-scans-as-hard-gates)).
@@ -456,8 +461,8 @@ Each row is a command or a dated action. `scripts/doctor.sh` is read-only.
 - **Redeploy a release.** Actions > server-release > Run workflow, branch `main`, tag
   `server-vX.Y.Z`. The rebuilt image has a new digest; an older tag also copies that tag's
   `compose.yaml` and `Caddyfile`.
-- **Scheduled workflows** are disabled by GitHub after 60 days without repository activity; run
-  them once by hand to re-enable.
+- **Scheduled workflows** are disabled by GitHub after 60 days without repository activity:
+  `gh workflow enable <file>`, then run it once by hand.
 - **Rollback drill caution.** Actions > rollback-drill > Run workflow, `confirm` = `break production`,
   causes a few minutes of downtime.
 - **The infra ansible job** runs the health and smoke checks after `site.yml` once a release is deployed.

@@ -467,7 +467,7 @@ release is rare enough that the second click costs little.
 
 ## weekly-maintenance
 
-Spec: "Monday 03:00 Pacific. Rebuilds the server image on the latest base image even without
+Spec: "Monday 03:07 Pacific. Rebuilds the server image on the latest base image even without
 code changes and ships it through the same pipeline. Auto-promotes to production if the CI smoke
 tests pass."
 
@@ -513,7 +513,7 @@ already running, a release whose deploy was rolled back is never redeployed by t
 it stays where the failed deploy left it, for a person.
 
 **Auto-promote without approval** (decided 2026-11-02). The `production` environment requires an
-admin's approval, which a Monday 03:00 run cannot wait for. A second environment, `maintenance`
+admin's approval, which a Monday 03:07 run cannot wait for. A second environment, `maintenance`
 has no required reviewers, allows only the `main` branch, and holds its own copies of
 the deploy secrets (`TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`, `DEPLOY_SSH_KEY`, `PTT_DOMAIN`, `SOPS_AGE_KEY`).
 Only `weekly-maintenance.yml` uses it. [ADR 0012](adr/0012-weekly-maintenance-deploys-without-approval.md)
@@ -523,19 +523,21 @@ deploy keeps its approval, and the Android release keeps both of its approvals (
 sign, `production` to publish; [Publishing an APK](#the-workflow)); both were decided on
 2026-11-02.
 
-**Schedule.** GitHub cron is UTC, so the workflow has two schedules, `0 10 * * 1` and
-`0 11 * * 1`, and its first step exits successfully unless the schedule that fired is the one
-that is 03:00 in America/Los_Angeles that day (10:00 UTC in PDT, 11:00 UTC in PST).
-`workflow_dispatch` runs always proceed. 03:00 sits after the 02:00 snapshot and before the
-04:00 reboot window.
+**Schedule.** GitHub cron is UTC, so the workflow has two schedules, `7 10 * * 1` and
+`7 11 * * 1`, and its first step exits successfully unless the schedule that fired is the one
+that is 03:07 in America/Los_Angeles that day (10:07 UTC in PDT, 11:07 UTC in PST).
+`workflow_dispatch` runs always proceed. 03:07 sits after the 02:00 snapshot and leaves room
+for the ~20-minute run before the 04:00 reboot window. The minute is not 0 because GitHub
+delays or drops more scheduled runs at the top of the hour.
 
 ## nightly-security
 
 Spec: "Daily. Rescans the deployed image and lockfiles for newly published vulnerabilities;
 opens an issue on any finding."
 
-**Schedule.** `0 13 * * *` (05:00 or 06:00 Pacific), plus `workflow_dispatch`. No secrets beyond
-`HC_PING_KEY`; permissions `contents: read`, `packages: read`, `issues: write`.
+**Schedule.** `17 13 * * *` (05:17 or 06:17 Pacific; off minute 0, as for weekly-maintenance),
+plus `workflow_dispatch`. No secrets beyond `HC_PING_KEY`; permissions `contents: read`,
+`packages: read`, `issues: write`.
 
 **The deployed image.** Trivy on `pttd:deployed` ([The `deployed` tag](#the-deployed-tag)),
 vulnerabilities, all severities collected. Without the tag the run scans the lockfiles only and
