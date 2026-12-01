@@ -17,21 +17,21 @@ check() { # check <name> <expected> <actual>
   fi
 }
 
-# --- maintenance-gate.sh: 03:00 Los Angeles across both DST changes (2026: Mar 8, Nov 1) ---
+# --- maintenance-gate.sh: 03:07 Los Angeles across both DST changes (2026: Mar 8, Nov 1) ---
 # env -u GITHUB_OUTPUT: in Actions the script writes there instead of stdout.
 gate() { env -u GITHUB_OUTPUT EVENT_NAME=schedule SCHEDULE="$1" MAINT_NOW="$2" ./maintenance-gate.sh 2> /dev/null | grep '^run='; }
-check "gate: Mon 2026-03-02 (PST) 11:00 fires"      run=true  "$(gate '0 11 * * 1' '2026-03-02 11:02 UTC')"
-check "gate: Mon 2026-03-02 (PST) 10:00 skips"      run=false "$(gate '0 10 * * 1' '2026-03-02 10:03 UTC')"
-check "gate: Mon 2026-03-09 (PDT) 10:00 fires"      run=true  "$(gate '0 10 * * 1' '2026-03-09 10:05 UTC')"
-check "gate: Mon 2026-03-09 (PDT) 11:00 skips"      run=false "$(gate '0 11 * * 1' '2026-03-09 11:01 UTC')"
-check "gate: Mon 2026-10-26 (PDT) 10:00 fires"      run=true  "$(gate '0 10 * * 1' '2026-10-26 10:30 UTC')"
-check "gate: Mon 2026-10-26 (PDT) 11:00 skips"      run=false "$(gate '0 11 * * 1' '2026-10-26 11:30 UTC')"
-check "gate: Mon 2026-11-02 (PST) 11:00 fires"      run=true  "$(gate '0 11 * * 1' '2026-11-02 11:10 UTC')"
-check "gate: Mon 2026-11-02 (PST) 10:00 skips"      run=false "$(gate '0 10 * * 1' '2026-11-02 10:10 UTC')"
-check "gate: Mon 2027-03-15 (PDT) 10:00 fires"      run=true  "$(gate '0 10 * * 1' '2027-03-15 10:00 UTC')"
-check "gate: Mon 2027-11-08 (PST) 11:00 fires"      run=true  "$(gate '0 11 * * 1' '2027-11-08 11:00 UTC')"
+check "gate: Mon 2026-03-02 (PST) 11:07 fires"      run=true  "$(gate '7 11 * * 1' '2026-03-02 11:02 UTC')"
+check "gate: Mon 2026-03-02 (PST) 10:07 skips"      run=false "$(gate '7 10 * * 1' '2026-03-02 10:03 UTC')"
+check "gate: Mon 2026-03-09 (PDT) 10:07 fires"      run=true  "$(gate '7 10 * * 1' '2026-03-09 10:05 UTC')"
+check "gate: Mon 2026-03-09 (PDT) 11:07 skips"      run=false "$(gate '7 11 * * 1' '2026-03-09 11:01 UTC')"
+check "gate: Mon 2026-10-26 (PDT) 10:07 fires"      run=true  "$(gate '7 10 * * 1' '2026-10-26 10:30 UTC')"
+check "gate: Mon 2026-10-26 (PDT) 11:07 skips"      run=false "$(gate '7 11 * * 1' '2026-10-26 11:30 UTC')"
+check "gate: Mon 2026-11-02 (PST) 11:07 fires"      run=true  "$(gate '7 11 * * 1' '2026-11-02 11:10 UTC')"
+check "gate: Mon 2026-11-02 (PST) 10:07 skips"      run=false "$(gate '7 10 * * 1' '2026-11-02 10:10 UTC')"
+check "gate: Mon 2027-03-15 (PDT) 10:07 fires"      run=true  "$(gate '7 10 * * 1' '2027-03-15 10:00 UTC')"
+check "gate: Mon 2027-11-08 (PST) 11:07 fires"      run=true  "$(gate '7 11 * * 1' '2027-11-08 11:00 UTC')"
 check "gate: manual run always proceeds" run=true "$(env -u GITHUB_OUTPUT EVENT_NAME=workflow_dispatch ./maintenance-gate.sh | grep '^run=')"
-if EVENT_NAME=schedule SCHEDULE='0 12 * * 1' ./maintenance-gate.sh > /dev/null 2>&1; then
+if EVENT_NAME=schedule SCHEDULE='0 10 * * 1' ./maintenance-gate.sh > /dev/null 2>&1; then
   check "gate: unknown schedule fails" fail ran
 else check "gate: unknown schedule fails" fail fail; fi
 if EVENT_NAME=push ./maintenance-gate.sh > /dev/null 2>&1; then

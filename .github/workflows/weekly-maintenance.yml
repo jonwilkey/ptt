@@ -1,6 +1,6 @@
 name: weekly-maintenance
 
-# Monday 03:00 America/Los_Angeles. Rebuilds the release production runs (the version label of
+# Monday 03:07 America/Los_Angeles. Rebuilds the release production runs (the version label of
 # the `deployed` image, `+maint...` dropped) with refreshed base-image digests, runs it through
 # the release gates (Trivy, smoke test, SBOM, cosign), and deploys it with deploy-prod.yml in the
 # `maintenance` environment, which has no required reviewers (ADR 0012). Automatic rollback is
@@ -16,9 +16,10 @@ name: weekly-maintenance
 
 on:
   schedule:
-    # GitHub cron is UTC: 03:00 PDT and 03:00 PST. The gate job lets only the matching one run.
-    - cron: "0 10 * * 1"
-    - cron: "0 11 * * 1"
+    # GitHub cron is UTC: 03:07 PDT and 03:07 PST. The gate job lets only the matching one run.
+    # Minute 7, not 0: GitHub delays or drops more scheduled runs at the top of the hour.
+    - cron: "7 10 * * 1"
+    - cron: "7 11 * * 1"
   workflow_dispatch:
 
 permissions: {}
@@ -37,7 +38,7 @@ env:
 
 jobs:
   gate:
-    name: gate (03:00 Pacific)
+    name: gate (03:07 Pacific)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -59,8 +60,8 @@ jobs:
             exit 1
           fi
 
-      # Exits successfully with run=false unless this is the cron that is 03:00 in Los Angeles.
-      - name: Is it 03:00 in Los Angeles?
+      # Exits successfully with run=false unless this is the cron that is 03:07 in Los Angeles.
+      - name: Is it 03:07 in Los Angeles?
         id: gate
         env:
           EVENT_NAME: ${{ github.event_name }}

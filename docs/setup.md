@@ -485,7 +485,7 @@ and the ping key must reach the server and CI.
    | `ptt-fcm` | about 1 minute after the restart; red `fcm not configured` if FCM is unset | wait (set up FCM first) |
    | `ptt-phones` | about 5 minutes after the restart | wait; red with a list of devices means a phone needs attention |
    | `ptt-snapshot` | after 02:00 Pacific | `sudo systemctl start ptt-snapshot.service` |
-   | `ptt-weekly` | after a Monday 03:00 Pacific run | Actions > weekly-maintenance > Run workflow |
+   | `ptt-weekly` | after a Monday 03:07 Pacific run | Actions > weekly-maintenance > Run workflow |
    | `ptt-security` | after the daily run | Actions > nightly-security > Run workflow |
 
 6. **Alert test, both admins.** Send a failure ping on the server; the key is read from its file and

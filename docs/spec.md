@@ -372,7 +372,7 @@ GitHub Actions builds, tests, and ships everything; a person only merges pull re
 | `server-release` | Tag `server-v*` | amd64 image to GitHub Container Registry, Trivy scan, SBOM, cosign signature. Starts the image in the runner with a fake FCM sender and runs smoke tests, then waits for either admin's approval to deploy to production. |
 | `android-release` | Tag `android-v*` | Builds and signs the release APK (keystore from the protected `release` environment), attaches it to a GitHub Release, uploads it to the server, and updates `/v1/app/latest`. |
 | `infra` | Merge touching `infra/` | `tofu plan`, then `tofu apply` after approval; then runs the Ansible playbook against prod after approval. |
-| `weekly-maintenance` | Monday 03:00 Pacific | Rebuilds the server image on the latest base image even without code changes and ships it through the same pipeline. Auto-promotes to production if the CI smoke tests pass. |
+| `weekly-maintenance` | Monday 03:07 Pacific | Rebuilds the server image on the latest base image even without code changes and ships it through the same pipeline. Auto-promotes to production if the CI smoke tests pass. |
 | `nightly-security` | Daily | Rescans the deployed image and lockfiles for newly published vulnerabilities; opens an issue on any finding. |
 
 **Server deploys**

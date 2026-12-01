@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy-prod's guard for callers that resolved "what production runs" earlier (weekly-maintenance
-# resolves it at 03:00 and deploys ~20 minutes later, behind the deploy-production concurrency
+# resolves it at 03:07 and deploys ~20 minutes later, behind the deploy-production concurrency
 # group): fails if production now runs a different image.
 #
 #   .github/scripts/check-expected-previous.sh <expected> <actual>
