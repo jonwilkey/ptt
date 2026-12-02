@@ -33,7 +33,7 @@ env:
 jobs:
   scan:
     name: scan
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -168,7 +168,7 @@ jobs:
   report:
     name: issues
     needs: scan
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read # the script, from main
@@ -198,7 +198,7 @@ jobs:
     name: ping ptt-security
     needs: [scan, report]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read # the ping script, from main

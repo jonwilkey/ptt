@@ -73,7 +73,7 @@ env:
 jobs:
   deploy:
     name: deploy (${{ inputs.environment }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     # Required reviewers on production are the approval gate (docs/setup.md).
     # No environment URL: it would show the domain on the public run page.
@@ -334,7 +334,7 @@ jobs:
     name: tag deployed
     needs: deploy
     if: needs.deploy.outputs.deployed == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       packages: write # move the deployed tag

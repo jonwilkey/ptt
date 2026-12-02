@@ -39,7 +39,7 @@ env:
 jobs:
   gate:
     name: gate (03:07 Pacific)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -72,7 +72,7 @@ jobs:
     name: resolve the running release
     needs: gate
     if: needs.gate.outputs.run == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -131,7 +131,7 @@ jobs:
   build:
     name: build
     needs: resolve
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -212,7 +212,7 @@ jobs:
   scan:
     name: scan (Trivy)
     needs: [resolve, build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read # sparse checkout of .trivyignore.yaml from main
@@ -246,7 +246,7 @@ jobs:
   smoke:
     name: smoke (image on the runner)
     needs: [resolve, build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -304,7 +304,7 @@ jobs:
   sign:
     name: SBOM and signature
     needs: [resolve, build, scan, smoke]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       packages: write # push the signature and the SBOM attestation
@@ -415,7 +415,7 @@ jobs:
     # A skipped run (the other DST cron) pings nothing; everything else pings, even when a job
     # before it failed.
     if: always() && needs.gate.outputs.run != 'false'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read # the ping script, from main
