@@ -33,6 +33,17 @@ env:
   # Same pin as server-release.yml; Renovate bumps each separately.
   # renovate: datasource=github-releases depName=aquasecurity/trivy
   TRIVY_VERSION: v0.75.0
+  # OpenTofu CLI and the Ansible tooling run against production, so Renovate groups them and a
+  # person merges. Keep TOFU_VERSION and ANSIBLE_CORE_VERSION equal to infra.yml's (and
+  # ANSIBLE_CORE_VERSION to deploy-prod.yml's); one grouped Renovate PR updates every copy.
+  # renovate: datasource=github-releases depName=opentofu/opentofu extractVersion=^v(?<version>.+)$
+  TOFU_VERSION: 1.13.2
+  # renovate: datasource=pypi depName=ansible-core
+  ANSIBLE_CORE_VERSION: 2.21.5
+  # renovate: datasource=pypi depName=ansible-lint
+  ANSIBLE_LINT_VERSION: 26.10.1
+  # renovate: datasource=pypi depName=yamllint
+  YAMLLINT_VERSION: 1.38.0
 
 jobs:
   server:
@@ -383,7 +394,7 @@ jobs:
 
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
-          tofu_version: 1.13.2
+          tofu_version: ${{ env.TOFU_VERSION }}
           tofu_wrapper: false
 
       - name: tofu fmt
@@ -436,7 +447,7 @@ jobs:
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         if: steps.changes.outputs.tofu == 'true'
         with:
-          tofu_version: 1.13.2
+          tofu_version: ${{ env.TOFU_VERSION }}
           tofu_wrapper: false
 
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -551,7 +562,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
           "$RUNNER_TEMP/ansible-venv/bin/pip" install --quiet \
-            ansible-core==2.21.5 ansible-lint==26.10.1 yamllint==1.38.0
+            "ansible-core==${ANSIBLE_CORE_VERSION}" "ansible-lint==${ANSIBLE_LINT_VERSION}" "yamllint==${YAMLLINT_VERSION}"
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
       - name: Install collections
         run: ansible-galaxy collection install -r requirements.yml

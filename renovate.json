@@ -33,10 +33,37 @@
       "automerge": true
     },
     {
+      "description": "Caddy in deploy/compose.yaml: auto-merge minor, patch and digest updates when CI passes. Merging a compose change triggers infra.yml, which waits for a person's approval before site.yml deploys, so a deploy never happens unattended. Majors stay manual (last rule).",
+      "matchManagers": ["docker-compose"],
+      "matchPackageNames": ["caddy", "docker.io/caddy", "docker.io/library/caddy"],
+      "matchUpdateTypes": ["minor", "patch", "pinDigest", "digest"],
+      "automerge": true
+    },
+    {
       "description": "Our own pttd image in compose.yaml: its digest is updated only by the deploy pipeline.",
       "matchManagers": ["docker-compose"],
       "matchPackageNames": ["ghcr.io/*/ptt", "ghcr.io/*/ptt/**"],
       "enabled": false
+    },
+    {
+      "description": "OpenTofu CLI pins (ci.yml, infra.yml): one PR updates every copy; a person merges because they apply to production.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["opentofu/opentofu"],
+      "groupName": "OpenTofu CLI",
+      "automerge": false
+    },
+    {
+      "description": "ansible-core pins (ci.yml, infra.yml, deploy-prod.yml): one PR updates every copy; a person merges because they apply to production.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["ansible-core"],
+      "groupName": "ansible-core",
+      "automerge": false
+    },
+    {
+      "description": "ansible-lint and yamllint (ci.yml): reviewed by a person with the Ansible tooling.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["ansible-lint", "yamllint"],
+      "automerge": false
     },
     {
       "description": "Android and Gradle dependencies: one grouped PR per month, merged by a person after a quick check.",

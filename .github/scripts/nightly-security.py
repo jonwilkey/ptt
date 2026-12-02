@@ -2,6 +2,7 @@
 """nightly-security's findings and issues (docs/operations.md, "nightly-security"; ADR 0014).
 
   nightly-security.py normalize --out findings.json [--trivy FILE --image-ref REF]
+                                [--caddy-trivy FILE --caddy-image-ref REF]
                                 [--osv FILE --osv-outcome OUTCOME] [--govulncheck FILE]
   nightly-security.py sync --findings findings.json [--dry-run]
 
@@ -9,7 +10,8 @@ normalize reads the scanners' JSON and keeps what would fail a release gate: Tri
 CRITICAL, OSV CVSS >= 7.0 or unscored outside Go (the ci / osv-scanner rule), and every
 reachable govulncheck finding. Waived findings never arrive here: the scanners read the waiver
 files themselves. A scanner whose file is not given counts as "did not run", and the result is
-marked incomplete.
+marked incomplete. The Caddy image's Trivy results (--caddy-trivy) are kept apart from pttd's:
+their package keys start with "caddy:", so one CVE in both images opens two issues.
 
 sync opens, closes and reopens GitHub issues (via `gh`) so each finding has one issue:
   - no issue with its marker: open one;
@@ -58,11 +60,11 @@ def inert(value):
     return f"`{text}`" if text else "-"
 
 
-def make(scanner, vuln_id, ecosystem, package, severity, installed, fixed, where):
+def make(scanner, vuln_id, ecosystem, package, severity, installed, fixed, where, prefix=""):
     return {
         "scanner": scanner,
         "id": clean(vuln_id),
-        "package": f"{clean(ecosystem)}/{clean(package)}",
+        "package": f"{prefix}{clean(ecosystem)}/{clean(package)}",
         "severity": str(severity),
         "installed": str(installed or ""),
         "fixed": str(fixed or ""),
@@ -84,14 +86,14 @@ def merge(findings):
     return sorted(merged.values(), key=lambda f: (f["id"], f["package"]))
 
 
-def trivy_findings(doc, image_ref):
+def trivy_findings(doc, image_ref, prefix="", what="deployed image"):
     found, below = [], 0
     for result in doc.get("Results") or []:
         for v in result.get("Vulnerabilities") or []:
             if v.get("Severity") in HIGH:
                 found.append(make("Trivy", v.get("VulnerabilityID", "?"), result.get("Type", "?"),
                                   v.get("PkgName", "?"), v["Severity"], v.get("InstalledVersion"),
-                                  v.get("FixedVersion"), f"deployed image {image_ref}"))
+                                  v.get("FixedVersion"), f"{what} {image_ref}", prefix))
             else:
                 below += 1
     return found, below
@@ -162,6 +164,14 @@ def normalize(args):
         notes.append(f"Trivy: {len(f)} high or critical, {below} lower severity (not reported).")
     else:
         missing.append("trivy (no deployed image was scanned)")
+    if args.caddy_trivy:
+        f, below = trivy_findings(load_json(args.caddy_trivy), args.caddy_image_ref or "?",
+                                  prefix="caddy:", what="caddy image")
+        findings += f
+        ran.append("trivy-caddy")
+        notes.append(f"Trivy (caddy): {len(f)} high or critical, {below} lower severity (not reported).")
+    else:
+        missing.append("trivy-caddy (the Caddy image was not scanned)")
     if args.osv:
         failed = args.osv_outcome == "failure"
         if not os.path.exists(args.osv) or os.path.getsize(args.osv) == 0:
@@ -341,6 +351,8 @@ def main():
     n.add_argument("--out", required=True)
     n.add_argument("--trivy")
     n.add_argument("--image-ref")
+    n.add_argument("--caddy-trivy")
+    n.add_argument("--caddy-image-ref")
     n.add_argument("--osv")
     n.add_argument("--osv-outcome", default="success")
     n.add_argument("--govulncheck")
