@@ -9,4 +9,4 @@ collections:
   - name: community.docker
     version: 5.4.1
   - name: community.sops
-    version: 2.5.0
+    version: 2.5.1
