@@ -18,7 +18,12 @@ object DependencyFloors {
         "org.bitbucket.b_c:jose4j" to "0.9.7",
         "org.jdom:jdom2" to "2.0.6.1",
         "org.apache.commons:commons-lang3" to "3.21.0",
-        "com.google.guava:guava" to "33.7.2-jre"
+        "com.google.guava:guava" to "33.7.2-jre",
+        // Not an advisory: Hilt 2.60.1's compiler depends on kotlin-metadata-jvm 2.3.21, which cannot
+        // read Kotlin 2.5 class metadata. Keep equal to libs.versions.toml `kotlin` (Renovate does not
+        // bump this string; raise it on each Kotlin minor). Remove once Hilt's own dependency is at or
+        // above it (google/dagger#5001, #5059).
+        "org.jetbrains.kotlin:kotlin-metadata-jvm" to "2.5.0"
     )
 
     /** True for the Bouncy Castle artifacts that must all resolve to one version. */

@@ -89,7 +89,10 @@ internal class ImpairedTransport(
             pendingBytes.addAndGet(size)
             outgoing.submit(delayMs) {
                 pendingBytes.addAndGet(-size)
-                if (!cancelled) action(socket)
+                // The queued send's result is not observable to the caller.
+                if (!cancelled) {
+                    val _ = action(socket)
+                }
             }
             return true
         }
