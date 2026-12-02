@@ -330,7 +330,7 @@ class AudioFrameCryptoTest {
             { AudioSession.forAnswerer(ByteArray(31) { 1 }, sid, me, peer) }
         )) {
             try {
-                make()
+                val _ = make()
                 fail("unusable key accepted")
             } catch (_: ProtocolException) {
             }

@@ -18,7 +18,10 @@ object DependencyFloors {
         "org.bitbucket.b_c:jose4j" to "0.9.7",
         "org.jdom:jdom2" to "2.0.6.1",
         "org.apache.commons:commons-lang3" to "3.21.0",
-        "com.google.guava:guava" to "33.7.2-jre"
+        "com.google.guava:guava" to "33.7.2-jre",
+        // Not an advisory: Hilt 2.60.1 bundles 2.4.0, which cannot read Kotlin 2.5.0 class metadata.
+        // Keep at the project's Kotlin version until Hilt ships a newer one.
+        "org.jetbrains.kotlin:kotlin-metadata-jvm" to "2.5.0"
     )
 
     /** True for the Bouncy Castle artifacts that must all resolve to one version. */
