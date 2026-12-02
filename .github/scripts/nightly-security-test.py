@@ -83,6 +83,19 @@ class Normalize(unittest.TestCase):
         self.assertEqual(below, 1)
         self.assertEqual(found[0]["fixed"], "2.41-2")
 
+    def test_caddy_trivy_findings_are_kept_apart(self):
+        found, below = ns.trivy_findings(TRIVY, "caddy:2@sha256:y", prefix="caddy:", what="caddy image")
+        self.assertEqual([(x["id"], x["package"]) for x in found],
+                         [("CVE-2026-0001", "caddy:debian/libc6"), ("CVE-2026-0003", "caddy:debian/zlib")])
+        self.assertEqual(found[0]["where"], ["caddy image caddy:2@sha256:y"])
+        self.assertEqual(below, 1)
+        pttd, _ = ns.trivy_findings(TRIVY, "ghcr.io/o/r/pttd@sha256:x")
+        merged = ns.merge(pttd + found)
+        self.assertEqual(len(merged), 4)  # same CVE and package in both images stays two findings
+        self.assertNotEqual(ns.marker(pttd[0]), ns.marker(found[0]))
+        self.assertNotEqual(ns.title(pttd[0]), ns.title(found[0]))
+        self.assertTrue(ns.MARKER_RE.search(ns.marker(found[0])))
+
     def test_osv_same_rule_as_ci(self):
         found, warnings = ns.osv_findings(OSV)
         merged = ns.merge(found)
@@ -259,7 +272,24 @@ class NormalizeCli(unittest.TestCase):
             out = jload(o)
             self.assertFalse(out["complete"])
             self.assertEqual(len(out["findings"]), 2)
-            self.assertEqual(len(out["missing"]), 2)
+            self.assertEqual(len(out["missing"]), 3)  # caddy, osv, govulncheck
+            self.assertTrue(any("trivy-caddy" in m for m in out["missing"]))
+
+    def test_normalize_two_trivy_inputs(self):
+        with tempfile.TemporaryDirectory() as d:
+            t, c, o = (os.path.join(d, n) for n in ("t.json", "c.json", "out.json"))
+            jdump(TRIVY, t)
+            jdump({"Results": [{"Type": "alpine", "Vulnerabilities": [
+                {"VulnerabilityID": "CVE-2026-0001", "PkgName": "libc6", "Severity": "HIGH"}]}]}, c)
+            r = subprocess.run([sys.executable, "-I", SCRIPT, "normalize", "--out", o, "--trivy", t,
+                                "--image-ref", "pttd@sha256:x", "--caddy-trivy", c,
+                                "--caddy-image-ref", "caddy:2@sha256:y"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = jload(o)
+            self.assertIn("trivy-caddy", out["ran"])
+            self.assertEqual(sorted(x["package"] for x in out["findings"] if x["id"] == "CVE-2026-0001"),
+                             ["caddy:alpine/libc6", "debian/libc6"])
+            self.assertFalse(any("trivy" in m for m in out["missing"]))
 
     def test_osv_failed_without_findings_is_a_broken_scan(self):
         with tempfile.TemporaryDirectory() as d:

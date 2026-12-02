@@ -1,7 +1,8 @@
 name: nightly-security
 
-# Daily, 05:17 or 06:17 Pacific. Rescans what is deployed and what main would ship for newly
-# published vulnerabilities, and opens an issue for each finding that would fail a release gate
+# Daily, 05:17 or 06:17 Pacific. Rescans what is deployed (the pttd image and the Caddy
+# image pinned in main's compose file) and what main would ship for newly published
+# vulnerabilities, and opens an issue for each finding that would fail a release gate
 # (Trivy HIGH or CRITICAL, OSV CVSS >= 7.0 or unscored outside Go, every reachable govulncheck
 # finding; ADR 0014). Findings are not failures: the run pings the `ptt-security` Healthchecks.io
 # check with its own success or failure (a scanner broke, or there is no `deployed` tag).
@@ -87,6 +88,35 @@ jobs:
           format: json
           output: trivy-results.json
 
+      # Caddy is pinned by tag and digest in main's compose file (kept current by Renovate).
+      - name: Find the pinned Caddy image
+        id: caddy
+        run: |
+          set -euo pipefail
+          mapfile -t refs < <(sed -nE 's/^[[:space:]]+image:[[:space:]]+(caddy:[^[:space:]]+)[[:space:]]*$/\1/p' deploy/compose.yaml)
+          if [ "${#refs[@]}" -ne 1 ]; then
+            echo "::error::Expected one caddy image in deploy/compose.yaml, found ${#refs[@]}."
+            exit 1
+          fi
+          echo "image=${refs[0]}" >> "$GITHUB_OUTPUT"
+          echo "Caddy image: ${refs[0]}"
+
+      - name: Trivy on the Caddy image
+        id: trivy-caddy
+        if: steps.caddy.outputs.image != ''
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        continue-on-error: true
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: image
+          image-ref: ${{ steps.caddy.outputs.image }}
+          scanners: vuln
+          ignore-unfixed: false
+          exit-code: "0"
+          trivyignores: .trivyignore.yaml
+          format: json
+          output: trivy-caddy-results.json
+
       # Exits non-zero on any finding; the normalize step applies the severity rule.
       - name: OSV-Scanner on main's lockfiles
         id: osv
@@ -110,13 +140,16 @@ jobs:
         id: normalize
         env:
           IMAGE: ${{ steps.deployed.outputs.image }}
+          CADDY_IMAGE: ${{ steps.caddy.outputs.image }}
           TRIVY_OUTCOME: ${{ steps.trivy.outcome }}
+          TRIVY_CADDY_OUTCOME: ${{ steps.trivy-caddy.outcome }}
           OSV_OUTCOME: ${{ steps.osv.outcome }}
           GOVULN_OUTCOME: ${{ steps.govulncheck.outcome }}
         run: |
           set -euo pipefail
           args=(--out findings.json)
           if [ "$TRIVY_OUTCOME" = success ]; then args+=(--trivy trivy-results.json --image-ref "$IMAGE"); fi
+          if [ "$TRIVY_CADDY_OUTCOME" = success ]; then args+=(--caddy-trivy trivy-caddy-results.json --caddy-image-ref "$CADDY_IMAGE"); fi
           # OSV-Scanner's own exit status is non-zero with findings; the script judges the file.
           if [ -s osv-results.json ]; then args+=(--osv osv-results.json --osv-outcome "$OSV_OUTCOME"); fi
           if [ "$GOVULN_OUTCOME" = success ]; then args+=(--govulncheck govulncheck.json); fi

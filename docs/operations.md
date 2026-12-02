@@ -543,6 +543,13 @@ plus `workflow_dispatch`. No secrets beyond `HC_PING_KEY`; permissions `contents
 vulnerabilities, all severities collected. Without the tag the run scans the lockfiles only and
 pings `ptt-security/fail`.
 
+**The Caddy image.** Trivy on the image `deploy/compose.yaml` pins on `main` (tag and digest, read
+from the file, so a Renovate bump is scanned the next night), with the same severity gate and
+waivers. Its findings carry the package prefix `caddy:` (`caddy:alpine/<package>`), so their
+issues, titles and markers never collide with the same advisory in the pttd image. A failed Caddy
+scan counts as an incomplete run, like the pttd scan: `ptt-security/fail`.
+[ADR 0018](adr/0018-caddy-auto-merge-nightly-scan-and-tool-pins.md).
+
 **Lockfiles.** OSV-Scanner on `main`, recursive, as in `ci` (Go and Gradle lockfiles), and
 `govulncheck` on `main`'s server module. `main`'s lockfiles are what the next release ships; the
 deployed server's Go modules are covered by the image scan, which reads the binary's module

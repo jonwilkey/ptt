@@ -295,7 +295,7 @@ Restrict the Firebase Android API key to this app's package name and signing-cer
 
 **Supply chain**
 
-- Renovate keeps Go modules, Gradle dependencies, the base image, GitHub Actions, and Terraform providers current; GitHub Actions are pinned by commit SHA.
+- Renovate keeps Go modules, Gradle dependencies, the base image, the Caddy image, GitHub Actions, the CI tool pins, and Terraform providers current; GitHub Actions are pinned by commit SHA.
 - CI runs `govulncheck`, OSV-Scanner on both lockfiles, and Trivy on the container image; high or critical findings fail the build.
 - Gradle dependency verification metadata is checked in.
 - Release APKs and images are built only in CI, never on a laptop; the APK's SHA-256 is published with each release and checked by the in-app updater.
@@ -397,7 +397,9 @@ Migrations follow expand-then-contract: add new columns or tables in one release
 **Renovate policy**
 
 - Patch and minor updates for GitHub Actions, Go modules, and Docker base images: auto-merge when CI passes.
+- The Caddy image in `deploy/compose.yaml`: minor, patch and digest updates auto-merge when CI passes. The merge triggers `infra.yml`, which waits for a person's approval before `site.yml` deploys, so a deploy is never unattended ([ADR 0018](adr/0018-caddy-auto-merge-nightly-scan-and-tool-pins.md)).
 - Android and Gradle dependencies: grouped into one PR per month, merged by a person after a quick check.
+- CI tool pins (OpenTofu, ansible-core, ansible-lint, yamllint) are workflow `env` entries Renovate tracks; each tool's copies update in one PR that a person merges, because they apply to production.
 - Major versions: never auto-merged.
 - Yearly reminder issue: raise `targetSdk` to the newest Android version and review new background, notification, and lock-screen restrictions.
 
