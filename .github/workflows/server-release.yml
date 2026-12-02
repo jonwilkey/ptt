@@ -58,7 +58,7 @@ env:
 jobs:
   build:
     name: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -153,7 +153,7 @@ jobs:
   scan:
     name: scan (Trivy)
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read # sparse checkout of .trivyignore.yaml from main
@@ -191,7 +191,7 @@ jobs:
   smoke:
     name: smoke (image on the runner)
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -251,7 +251,7 @@ jobs:
     name: SBOM and signature
     # Only images that passed the scan and the smoke test are signed.
     needs: [build, scan, smoke]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       packages: write # push the signature and the SBOM attestation

@@ -44,7 +44,7 @@ jobs:
     # Only after the bootstrap runbook (docs/setup.md), and only for main
     # (a manual run from another branch would roll out unmerged changes).
     if: vars.TOFU_ENABLED == 'true' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -115,7 +115,7 @@ jobs:
     name: tofu apply (prod)
     needs: plan
     if: needs.plan.outputs.exitcode == '2' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: production
     permissions:
@@ -213,7 +213,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (needs.plan.result == 'success' || needs.plan.result == 'skipped') &&
       (needs.apply.result == 'success' || needs.apply.result == 'skipped')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: production
     concurrency:

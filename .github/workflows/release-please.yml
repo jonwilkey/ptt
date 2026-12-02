@@ -16,7 +16,7 @@ permissions: {}
 jobs:
   release-please:
     name: release-please
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # On the job, not the workflow: server-release (called below) can then run for one release
     # while the next push to main already updates the release PRs.
     concurrency:

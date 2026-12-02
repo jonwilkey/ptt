@@ -48,7 +48,7 @@ concurrency:
 jobs:
   build:
     name: build and sign
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     # Required reviewers on release, and the keystore secrets (docs/setup.md).
     environment: release
@@ -226,7 +226,7 @@ jobs:
   attach:
     name: attach to the GitHub Release
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write # create the release if needed and upload its assets
@@ -264,7 +264,7 @@ jobs:
   publish:
     name: publish to the server
     needs: [build, attach]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # The production approval is the second gate. No environment URL: it would show the domain.
     environment: production
