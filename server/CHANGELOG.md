@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.1](https://github.com/jonwilkey/ptt/compare/server-v0.6.0...server-v0.6.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** update module firebase.google.com/go/v4 to v4.23.0 ([#155](https://github.com/jonwilkey/ptt/issues/155)) ([9aa3092](https://github.com/jonwilkey/ptt/commit/9aa30923dd28f7d743d4fc434a9602fc3d3552ec))
+* **deps:** update module github.com/pressly/goose/v3 to v3.30.2 ([#156](https://github.com/jonwilkey/ptt/issues/156)) ([06cbbe7](https://github.com/jonwilkey/ptt/commit/06cbbe7b79cb047921ba2865247806adc0493fc1))
+* **deps:** update module google.golang.org/api to v0.317.0 ([#157](https://github.com/jonwilkey/ptt/issues/157)) ([af817dd](https://github.com/jonwilkey/ptt/commit/af817dd833737bfbd2f1678bc5596715f9f70f81))
+* **deps:** update module modernc.org/sqlite to v1.64.0 ([#158](https://github.com/jonwilkey/ptt/issues/158)) ([1409163](https://github.com/jonwilkey/ptt/commit/1409163cb766d3a009af6653056a63e2697765a0))
+
 ## [0.6.0](https://github.com/jonwilkey/ptt/compare/server-v0.5.2...server-v0.6.0) (2026-11-30)
 
 
