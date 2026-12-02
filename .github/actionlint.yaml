@@ -1,0 +1,5 @@
+# actionlint v1.7.12 does not know the GA ubuntu-26.04 runner label yet.
+# Remove this file once the pinned ACTIONLINT_VERSION (ci.yml) recognizes ubuntu-26.04.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
