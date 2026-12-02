@@ -37,7 +37,7 @@ env:
   # person merges. Keep TOFU_VERSION and ANSIBLE_CORE_VERSION equal to infra.yml's (and
   # ANSIBLE_CORE_VERSION to deploy-prod.yml's); one grouped Renovate PR updates every copy.
   # renovate: datasource=github-releases depName=opentofu/opentofu extractVersion=^v(?<version>.+)$
-  TOFU_VERSION: 1.13.2
+  TOFU_VERSION: 1.13.11
   # renovate: datasource=pypi depName=ansible-core
   ANSIBLE_CORE_VERSION: 2.21.5
   # renovate: datasource=pypi depName=ansible-lint
