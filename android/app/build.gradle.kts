@@ -140,25 +140,25 @@ detekt {
 }
 
 // Robolectric's android-all jar, resolved by Gradle so it is locked and checksum-verified.
-val robolectricAndroidAll by configurations.creating {
+val robolectricAndroidAll = configurations.create("robolectricAndroidAll") {
     isCanBeConsumed = false
     isCanBeResolved = true
 }
 
 // The same module at other API levels needs its own configurations: one configuration would pick only the
 // highest version.
-val robolectricAndroidAll33 by configurations.creating {
+val robolectricAndroidAll33 = configurations.create("robolectricAndroidAll33") {
     isCanBeConsumed = false
     isCanBeResolved = true
 }
-val robolectricAndroidAll34 by configurations.creating {
+val robolectricAndroidAll34 = configurations.create("robolectricAndroidAll34") {
     isCanBeConsumed = false
     isCanBeResolved = true
 }
 
 val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
 
-val syncRobolectricDeps by tasks.registering(Sync::class) {
+val syncRobolectricDeps = tasks.register<Sync>("syncRobolectricDeps") {
     from(robolectricAndroidAll, robolectricAndroidAll33, robolectricAndroidAll34)
     into(robolectricDepsDir)
 }

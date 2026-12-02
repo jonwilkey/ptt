@@ -82,7 +82,7 @@ what the workflow does is in `docs/operations.md`, "Publishing an APK".
 - JDK 21 (`JAVA_HOME`).
 - Android SDK with platform `android-37.2` and build-tools `37.0.0` (`ANDROID_HOME`, or
   `sdk.dir` in a gitignored `local.properties`).
-- Use the wrapper: `./gradlew` (Gradle 9.8.2, checksum-pinned in
+- Use the wrapper: `./gradlew` (Gradle 9.9.3, checksum-pinned in
   `gradle/wrapper/gradle-wrapper.properties`).
 
 ## Checks
