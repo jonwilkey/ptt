@@ -1,5 +1,5 @@
 terraform {
-  # 1.10+ is needed for S3-native state locking (use_lockfile). CI runs 1.13.2.
+  # 1.10+ is needed for S3-native state locking (use_lockfile). CI's version is TOFU_VERSION in .github/workflows/ci.yml and infra.yml.
   required_version = "~> 1.13"
 
   required_providers {

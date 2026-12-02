@@ -545,7 +545,7 @@ pings `ptt-security/fail`.
 
 **The Caddy image.** Trivy on the image `deploy/compose.yaml` pins on `main` (tag and digest, read
 from the file, so a Renovate bump is scanned the next night), with the same severity gate and
-waivers. Its findings carry the package prefix `caddy:` (`caddy:alpine/<package>`), so their
+waivers. Its findings carry the package prefix `caddy:` (`caddy:<type>/<package>`, e.g. `caddy:alpine/...` or `caddy:gobinary/...`), so their
 issues, titles and markers never collide with the same advisory in the pttd image. A failed Caddy
 scan counts as an incomplete run, like the pttd scan: `ptt-security/fail`.
 [ADR 0018](adr/0018-caddy-auto-merge-nightly-scan-and-tool-pins.md).

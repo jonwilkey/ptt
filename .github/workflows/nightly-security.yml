@@ -95,11 +95,12 @@ jobs:
           set -euo pipefail
           mapfile -t refs < <(sed -nE 's/^[[:space:]]+image:[[:space:]]+(caddy:[^[:space:]]+)[[:space:]]*$/\1/p' deploy/compose.yaml)
           if [ "${#refs[@]}" -ne 1 ]; then
-            echo "::error::Expected one caddy image in deploy/compose.yaml, found ${#refs[@]}."
-            exit 1
+            # No exit: the other scanners still run, and normalize marks the run incomplete.
+            echo "::error::Expected one caddy image in deploy/compose.yaml, found ${#refs[@]}: not scanning Caddy."
+          else
+            echo "image=${refs[0]}" >> "$GITHUB_OUTPUT"
+            echo "Caddy image: ${refs[0]}"
           fi
-          echo "image=${refs[0]}" >> "$GITHUB_OUTPUT"
-          echo "Caddy image: ${refs[0]}"
 
       - name: Trivy on the Caddy image
         id: trivy-caddy
