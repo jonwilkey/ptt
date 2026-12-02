@@ -240,10 +240,13 @@ jobs:
           vars="$RUNNER_TEMP/site-vars.yml"
           (umask 077 && printf '%s\n' "$ANSIBLE_SITE_VARS" > "$vars")
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
       - name: Install Ansible
         working-directory: infra/ansible
         run: |
-          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          python -m venv "$RUNNER_TEMP/ansible-venv"
           "$RUNNER_TEMP/ansible-venv/bin/pip" install --quiet "ansible-core==${ANSIBLE_CORE_VERSION}"
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/ansible-venv/bin/ansible-galaxy" collection install -r requirements.yml

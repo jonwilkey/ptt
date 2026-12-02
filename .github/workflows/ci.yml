@@ -36,6 +36,7 @@ env:
   # OpenTofu CLI and the Ansible tooling run against production, so Renovate groups them and a
   # person merges. Keep TOFU_VERSION and ANSIBLE_CORE_VERSION equal to infra.yml's (and
   # ANSIBLE_CORE_VERSION to deploy-prod.yml's); one grouped Renovate PR updates every copy.
+  # ansible-core 2.22+ needs controller Python >= 3.13, so the Ansible jobs use setup-python 3.13.
   # renovate: datasource=github-releases depName=opentofu/opentofu extractVersion=^v(?<version>.+)$
   TOFU_VERSION: 1.13.2
   # renovate: datasource=pypi depName=ansible-core
@@ -558,9 +559,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
       - name: Install Ansible tooling
         run: |
-          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          python -m venv "$RUNNER_TEMP/ansible-venv"
           "$RUNNER_TEMP/ansible-venv/bin/pip" install --quiet \
             "ansible-core==${ANSIBLE_CORE_VERSION}" "ansible-lint==${ANSIBLE_LINT_VERSION}" "yamllint==${YAMLLINT_VERSION}"
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
