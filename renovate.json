@@ -79,6 +79,12 @@
       "enabled": false
     },
     {
+      "description": "CI's JDK (setup-java java-version) stays on 21: detekt 1.23.x fails on JDK 25 and detekt 2.0 is still alpha, and the app builds with jvmToolchain(21) anyway. Remove this rule when the Android build moves to a detekt release that runs on the newer JDK.",
+      "matchDepNames": ["java-jdk"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "OpenTofu/Terraform: kept current, merged by a person.",
       "matchManagers": ["terraform"],
       "automerge": false
