@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/jonwilkey/ptt/compare/android-v0.7.1...android-v0.7.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** update android and gradle dependencies to v2.5.0 ([#174](https://github.com/jonwilkey/ptt/issues/174)) ([be0100c](https://github.com/jonwilkey/ptt/commit/be0100c98c899b5b63946952db69b49113a1dfda))
+
 ## [0.7.1](https://github.com/jonwilkey/ptt/compare/android-v0.7.0...android-v0.7.1) (2026-12-02)
 
 
