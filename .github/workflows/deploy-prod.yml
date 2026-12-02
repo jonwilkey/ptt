@@ -68,7 +68,7 @@ env:
   # Same pins as the ci workflow's ansible job. The rollback runs older releases' deploy.yml with
   # this ansible-core too.
   # renovate: datasource=pypi depName=ansible-core
-  ANSIBLE_CORE_VERSION: 2.21.5
+  ANSIBLE_CORE_VERSION: 2.22.1
 
 jobs:
   deploy:

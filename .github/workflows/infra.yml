@@ -34,7 +34,7 @@ env:
   # renovate: datasource=github-releases depName=opentofu/opentofu extractVersion=^v(?<version>.+)$
   TOFU_VERSION: 1.13.2
   # renovate: datasource=pypi depName=ansible-core
-  ANSIBLE_CORE_VERSION: 2.21.5
+  ANSIBLE_CORE_VERSION: 2.22.1
   # renovate: datasource=github-releases depName=tailscale/tailscale extractVersion=^v(?<version>.+)$
   TAILSCALE_VERSION: 1.104.1
 
