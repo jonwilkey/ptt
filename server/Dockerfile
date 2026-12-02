@@ -31,7 +31,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # An empty /data owned by nonroot: a fresh named volume mounted there inherits the ownership.
 RUN mkdir -p /out/data
 
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 COPY --from=build /out/pttd /pttd
 COPY --from=build --chown=65532:65532 /out/data /data
