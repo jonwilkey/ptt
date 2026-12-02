@@ -16,6 +16,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.example.ptt.R
 
 /** Debug builds only (emulators have no QR to scan): enroll from pasted QR text. The text is never shown. */
+// Compose 2026.11 deprecates VisualTransformation on TextField in favour of SecureTextField; this debug-only
+// field keeps the simple String state, so the deprecation is suppressed rather than rewriting it.
+@Suppress("DEPRECATION")
 @Composable
 fun PasteQrField(enabled: Boolean, onSubmit: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
