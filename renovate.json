@@ -9,6 +9,7 @@
   "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
   "osvVulnerabilityAlerts": true,
   "platformAutomerge": true,
+  "rebaseWhen": "conflicted",
   "customManagers": [
     {
       "customType": "regex",
