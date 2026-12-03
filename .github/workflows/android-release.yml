@@ -276,7 +276,7 @@ jobs:
       contents: read
     env:
       # renovate: datasource=github-releases depName=tailscale/tailscale extractVersion=^v(?<version>.+)$
-      TAILSCALE_VERSION: 1.104.7
+      TAILSCALE_VERSION: 1.106.3
     steps:
       # The pipeline scripts come from the commit this workflow file was loaded from (main for
       # release-please and manual runs, the tag for a tag push), as in deploy-prod.
