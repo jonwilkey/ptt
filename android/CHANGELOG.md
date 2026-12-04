@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.3](https://github.com/jonwilkey/ptt/compare/android-v0.7.2...android-v0.7.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** update android and gradle dependencies ([#182](https://github.com/jonwilkey/ptt/issues/182)) ([429d633](https://github.com/jonwilkey/ptt/commit/429d633d71ad44798a0d4c6af9cd9f0ac12630c0))
+
 ## [0.7.2](https://github.com/jonwilkey/ptt/compare/android-v0.7.1...android-v0.7.2) (2026-12-02)
 
 
