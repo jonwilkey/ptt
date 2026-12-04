@@ -19,7 +19,7 @@ object DependencyFloors {
         "org.jdom:jdom2" to "2.0.6.1",
         "org.apache.commons:commons-lang3" to "3.21.0",
         "com.google.guava:guava" to "33.7.2-jre",
-        // Not an advisory: Hilt 2.60.1's compiler depends on kotlin-metadata-jvm 2.3.21, which cannot
+        // Not an advisory: Hilt 2.61's compiler depends on kotlin-metadata-jvm 2.3.21, which cannot
         // read Kotlin 2.5 class metadata. Keep equal to libs.versions.toml `kotlin` (Renovate does not
         // bump this string; raise it on each Kotlin minor). Remove once Hilt's own dependency is at or
         // above it (google/dagger#5001, #5059).
