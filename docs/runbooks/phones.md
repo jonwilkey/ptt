@@ -71,7 +71,9 @@ Check on the server:
 After an android release, phones update within a day or on the next app start. Tapping "Update" on
 the "Update required" screen, or on the "Update ready" notification, updates at once. Pass when the
 VERSION column of `admin devices` shows the new version and the phone kept its enrollment, with no
-re-install.
+re-install. Home shows the installed version and a "Check for update" button that runs the check
+at once, ignoring the 6-hour limit, and opens the install prompt directly, like the "Update
+required" button; use it when the daily update has failed.
 
 ## Release device tests
 

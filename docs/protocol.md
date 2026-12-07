@@ -1849,11 +1849,16 @@ A periodic WorkManager job runs once a day (network required); the `update` pack
 Any failure is logged by class only and retried on the next run; nothing is reported to the
 server beyond the `app_version` the next registration sends.
 
+The home screen shows the installed version and a "Check for update" button that runs the check
+at once, ignoring the 6-hour limit, and opens the install prompt directly, like the Update button
+in §14.5.
+
 ### 14.5 `min_supported_version_code`
 
 If the installed version code is below `min_supported_version_code`, the app shows a blocking
 "Update required" screen in place of its home screen, with an Update button that runs the update
-check at once (and the install prompt if needed). While it shows:
+check at once (and the install prompt if needed), as home's "Check for update" button does
+(§14.4). While it shows:
 
 - incoming pages still alert, can be acknowledged and answered, and the talk screen works for
   them, so an outdated phone is never unreachable;
