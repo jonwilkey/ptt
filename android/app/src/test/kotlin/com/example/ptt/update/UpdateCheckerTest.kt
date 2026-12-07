@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.example.ptt.data.SettingsRepository
 import com.example.ptt.net.ApiResult
 import com.example.ptt.net.AppLatestResponse
+import com.example.ptt.net.NotEnrolledReason
 import com.example.ptt.net.PttApi
 import com.example.ptt.outbox.FakePttApi
 import java.io.File
@@ -231,6 +232,14 @@ class UpdateCheckerTest {
         latest = ApiResult.Retryable(null)
         assertEquals(UpdateOutcome.Failed("network"), checker().check())
         assertEquals(0, downloads)
+    }
+
+    @Test(timeout = 60_000)
+    fun aCheckBeforeEnrollmentFailsButLeavesTheStatusAlone() = runBlocking {
+        latest = ApiResult.NotEnrolled(NotEnrolledReason.NOT_ENROLLED)
+        val c = checker()
+        assertEquals(UpdateOutcome.Failed("not_enrolled"), c.check())
+        assertNull(c.status.value)
     }
 
     @Test(timeout = 60_000)

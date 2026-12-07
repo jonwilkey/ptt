@@ -96,13 +96,15 @@ class UpdateChecker(
         mutableStatus.value = UpdateOutcome.Running
         try {
             val outcome = runCheck()
-            mutableStatus.value = outcome
+            // A device that is not enrolled (the app-start run on the enrollment screen) could not ask; that
+            // says nothing about updates, so the status is left as it was.
+            if (outcome != NOT_ENROLLED) mutableStatus.value = outcome
             if (outcome is UpdateOutcome.Rejected || outcome is UpdateOutcome.Failed) {
                 Log.w(TAG, "update check: ${outcome.javaClass.simpleName} ${detail(outcome)}")
             }
             return outcome
         } finally {
-            // A cancelled run (the daily job stopped by the system) must not leave the status at Running.
+            // Not set by a cancelled run (the daily job stopped by the system) or a not-enrolled one.
             if (mutableStatus.value == UpdateOutcome.Running) mutableStatus.value = previous
             running.unlock()
         }
@@ -121,7 +123,7 @@ class UpdateChecker(
             is ApiResult.Success -> result.body
             is ApiResult.Final -> return if (result.status == HTTP_NOT_FOUND) nothingPublished() else failed("http")
             is ApiResult.Retryable -> return failed("network")
-            is ApiResult.NotEnrolled -> return failed("not_enrolled")
+            is ApiResult.NotEnrolled -> return NOT_ENROLLED
         }
         settings.setLastUpdateCheck(clock.millis())
         val installed = packages.installed()
@@ -200,7 +202,7 @@ class UpdateChecker(
 
             is ApiResult.Retryable -> Downloaded.Refused(failed("network"))
 
-            is ApiResult.NotEnrolled -> Downloaded.Refused(failed("not_enrolled"))
+            is ApiResult.NotEnrolled -> Downloaded.Refused(NOT_ENROLLED)
         }
     }
 
@@ -209,5 +211,6 @@ class UpdateChecker(
         private const val TAG = "UpdateChecker"
         private const val APK_NAME = "update.apk"
         private const val HTTP_NOT_FOUND = 404
+        private val NOT_ENROLLED = UpdateOutcome.Failed("not_enrolled")
     }
 }
