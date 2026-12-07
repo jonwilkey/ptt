@@ -77,7 +77,8 @@ cmd_setup() {
   # API 36, not 37: the API 37 image cannot run headless (SurfaceFlinger crash-loops and screencap
   # asserts under every GPU mode), API 36 works with swiftshader_indirect.
   yes | "$sdkmanager" --install emulator "$image" >/dev/null || true
-  "$sdkmanager" --list_installed 2>/dev/null | grep -q "system-images;android-36;google_apis;x86_64" \
+  # cmdline-tools 24 (the Android CLI wrapper) lists packages with / instead of ;
+  "$sdkmanager" --list_installed 2>/dev/null | grep -qE "system-images[;/]android-36[;/]google_apis[;/]x86_64" \
     || die "system image did not install"
   if ! "$sdk/cmdline-tools/latest/bin/avdmanager" list avd -c 2>/dev/null | grep -qx "$avd"; then
     echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n "$avd" -k "$image" -d pixel_7 >/dev/null
