@@ -55,7 +55,7 @@ class AlertEngine(
         var elsewhere = false
         var repeat: Job? = null
 
-        /** The sound of the current round of a normal page; cancelled wherever [repeat] is. */
+        /** The sound of the current round of a normal page; cancelled wherever [repeat] is and by the next round. */
         var sound: Job? = null
         var missed: Job? = null
     }
@@ -322,6 +322,8 @@ class AlertEngine(
         notices.incoming(alert.page, alerting = true)
         // While an urgent page rings, a one-shot pulse would replace its repeating vibration for good.
         if (urgentRinging()) return@synchronized s.normalRepeat.intervalMs
+        // A round shorter than the sound must not play two at once (ADR 0019).
+        stopSound(alert)
         if (!devices.ringer.quiet() && s.normalSound != AlertSoundChoice.Off) {
             alert.sound = scope.launch {
                 withTimeoutOrNull(SOUND_ROUND_MAX_MS) {

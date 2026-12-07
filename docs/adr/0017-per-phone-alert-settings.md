@@ -1,6 +1,6 @@
 # 0017. Per-phone alert settings; the app plays page sounds and vibration itself
 
-- Status: Accepted
+- Status: Accepted. Amended by [0019](0019-alert-repeat-sliders.md): repeat and urgent gap are sliders.
 - Date: 2026-11-30
 
 ## Context

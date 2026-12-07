@@ -100,7 +100,6 @@ class SettingsRepositoryTest {
         val d = repo().alertSettings.first()
         assertEquals(AlertSoundChoice.Default, d.normalSound)
         assertEquals(AlertVibration.SHORT, d.normalVibration)
-        assertEquals(NormalRepeat.EVERY_30_S, d.normalRepeat)
         assertEquals(30_000L, d.normalRepeat.intervalMs)
         assertEquals(AlertSoundChoice.Default, d.urgentSound)
         assertEquals(AlertVibration.LONG, d.urgentVibration)
@@ -118,7 +117,7 @@ class SettingsRepositoryTest {
         s.setNormalRepeat(NormalRepeat.ONCE)
         s.setUrgentSound(AlertSoundChoice.Off)
         s.setUrgentVibration(AlertVibration.SHORT)
-        s.setUrgentGap(UrgentGap.S10)
+        s.setUrgentGap(UrgentGap.of(7))
         assertEquals(
             AlertSettings(
                 picked,
@@ -126,12 +125,51 @@ class SettingsRepositoryTest {
                 NormalRepeat.ONCE,
                 AlertSoundChoice.Off,
                 AlertVibration.SHORT,
-                UrgentGap.S10
+                UrgentGap.of(7)
             ),
             s.alertSettings.first()
         )
+        assertNull(s.alertSettings.first().normalRepeat.intervalMs)
+        assertEquals(7_000L, s.alertSettings.first().urgentGap.ms)
         s.setNormalSound(AlertSoundChoice.Off)
-        assertEquals(AlertSoundChoice.Off, s.alertSettings.first().normalSound)
+        s.setNormalRepeat(NormalRepeat.of(45))
+        s.alertSettings.first().let {
+            assertEquals(AlertSoundChoice.Off, it.normalSound)
+            assertEquals(45_000L, it.normalRepeat.intervalMs)
+        }
+    }
+
+    private suspend fun storedAs(repeat: String, gap: String): AlertSettings {
+        val store = PreferenceDataStoreFactory.create { tmp.newFile("r${System.nanoTime()}.preferences_pb") }
+        store.edit {
+            it[stringPreferencesKey("alert_normal_repeat")] = repeat
+            it[stringPreferencesKey("alert_urgent_gap")] = gap
+        }
+        return SettingsRepository(store).alertSettings.first()
+    }
+
+    @Test
+    fun repeatsStoredByAdr0017NamesKeepTheirMeaning() = runBlocking {
+        mapOf("ONCE" to null, "EVERY_15_S" to 15_000L, "EVERY_30_S" to 30_000L, "EVERY_60_S" to 60_000L)
+            .forEach { (name, ms) ->
+                assertEquals(name, ms, storedAs(repeat = name, gap = "S3").normalRepeat.intervalMs)
+            }
+        mapOf("NONE" to 0L, "S3" to 3_000L, "S10" to 10_000L)
+            .forEach { (name, ms) -> assertEquals(name, ms, storedAs(repeat = "ONCE", gap = name).urgentGap.ms) }
+    }
+
+    @Test
+    fun storedSecondsOffTheSliderClampOrSnapToTheNearestStep() = runBlocking {
+        storedAs(repeat = "600", gap = "99").let {
+            assertEquals(60_000L, it.normalRepeat.intervalMs)
+            assertEquals(10_000L, it.urgentGap.ms)
+        }
+        storedAs(repeat = "-5", gap = "-1").let {
+            assertNull(it.normalRepeat.intervalMs)
+            assertEquals(0L, it.urgentGap.ms)
+        }
+        assertEquals(10_000L, storedAs(repeat = "12", gap = "3").normalRepeat.intervalMs)
+        assertEquals(15_000L, storedAs(repeat = "13", gap = "3").normalRepeat.intervalMs)
     }
 
     @Test

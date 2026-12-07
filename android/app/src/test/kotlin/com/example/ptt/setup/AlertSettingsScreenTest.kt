@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.example.ptt.MainActivity
 import com.example.ptt.R
@@ -79,8 +80,8 @@ class AlertSettingsScreenTest {
         // Both levels start on their default sound.
         compose.onAllNodesWithText(str(R.string.alerts_sound, str(R.string.alerts_sound_default)))
             .assertCountEquals(2)
-        compose.onNodeWithText(str(R.string.alerts_repeat_30)).assertExists()
-        compose.onNodeWithText(str(R.string.alerts_gap_3)).assertExists()
+        compose.onNodeWithText(str(R.string.alerts_repeat, str(R.string.alerts_repeat_every, 30))).assertExists()
+        compose.onNodeWithText(str(R.string.alerts_gap, str(R.string.alerts_gap_seconds, 3))).assertExists()
         compose.onNodeWithText(str(R.string.alerts_reset)).performScrollTo().assertExists()
         compose.onNodeWithText(str(R.string.back)).performScrollTo().assertExists()
 
@@ -88,6 +89,65 @@ class AlertSettingsScreenTest {
         awaitStored("vibration") { it.normalVibration == AlertVibration.OFF }
         assertEquals(AlertVibration.LONG, runBlocking { repo.alertSettings.first().urgentVibration })
         assertEquals(AlertSettings().urgentGap, runBlocking { repo.alertSettings.first().urgentGap })
+    }
+
+    private fun slide(description: String, to: Float) = compose.onNodeWithContentDescription(description)
+        .performScrollTo()
+        .performSemanticsAction(SemanticsActions.SetProgress) { check(it(to)) { "$description refused $to" } }
+
+    @Test
+    fun theSlidersStoreAndShowTheirValue() {
+        start()
+        val repeat = str(R.string.alerts_cd_normal_repeat)
+        slide(repeat, 5f)
+        awaitStored("5 s repeat") { it.normalRepeat.intervalMs == 5_000L }
+        compose.onNodeWithText(str(R.string.alerts_repeat, str(R.string.alerts_repeat_every, 5))).assertExists()
+
+        slide(repeat, 0f)
+        awaitStored("repeat once") { it.normalRepeat.intervalMs == null }
+        compose.onNodeWithText(str(R.string.alerts_repeat, str(R.string.alerts_repeat_once))).assertExists()
+
+        val gap = str(R.string.alerts_cd_urgent_gap)
+        slide(gap, 7f)
+        awaitStored("7 s gap") { it.urgentGap.ms == 7_000L }
+        compose.onNodeWithText(str(R.string.alerts_gap, str(R.string.alerts_gap_seconds, 7))).assertExists()
+
+        slide(gap, 0f)
+        awaitStored("no gap") { it.urgentGap.ms == 0L }
+        compose.onNodeWithText(str(R.string.alerts_gap, str(R.string.alerts_gap_none))).assertExists()
+    }
+
+    @Test
+    fun aDragShowsTheValueAtOnceAndStoresItOnRelease() {
+        start()
+        val slider = compose.onNodeWithContentDescription(str(R.string.alerts_cd_normal_repeat)).performScrollTo()
+        slider.performTouchInput {
+            down(center)
+            moveTo(centerLeft)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(str(R.string.alerts_repeat, str(R.string.alerts_repeat_once))).assertExists()
+
+        slider.performTouchInput { up() }
+        awaitStored("released") { it.normalRepeat.intervalMs == null }
+    }
+
+    @Test
+    fun resetMovesTheSlidersBackToTheDefaults() {
+        start()
+        slide(str(R.string.alerts_cd_normal_repeat), 5f)
+        slide(str(R.string.alerts_cd_urgent_gap), 7f)
+        awaitStored("5 s repeat and 7 s gap") { it.normalRepeat.intervalMs == 5_000L && it.urgentGap.ms == 7_000L }
+
+        compose.onNodeWithText(str(R.string.alerts_reset)).performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        awaitStored("defaults") { it == AlertSettings() }
+        val repeatLabel = str(R.string.alerts_repeat, str(R.string.alerts_repeat_every, 30))
+        val gapLabel = str(R.string.alerts_gap, str(R.string.alerts_gap_seconds, 3))
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(repeatLabel).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText(gapLabel).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

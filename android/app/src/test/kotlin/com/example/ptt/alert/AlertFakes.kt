@@ -19,6 +19,10 @@ class FakeDevices(val log: DeviceLog = DeviceLog(), startVolume: Int = 3, val ma
     var tonePlaying = false
     var acquires = 0
 
+    /** The most sounds that played at the same time. */
+    var maxTonesAtOnce = 0
+    private var tonesPlaying = 0
+
     /** Every sound round started (what, on which usage) and every vibration pattern, in order. */
     val tones = mutableListOf<Pair<com.example.ptt.data.AlertSoundChoice, AlertSoundUsage>>()
     val patterns = mutableListOf<List<Long>>()
@@ -37,10 +41,12 @@ class FakeDevices(val log: DeviceLog = DeviceLog(), startVolume: Int = 3, val ma
             log.events += "tone"
             tones += sound to usage
             tonePlaying = true
+            maxTonesAtOnce = maxOf(maxTonesAtOnce, ++tonesPlaying)
             try {
                 delay(toneMs)
             } finally {
                 tonePlaying = false
+                tonesPlaying--
             }
         },
         vibrator = object : AlertVibrator {

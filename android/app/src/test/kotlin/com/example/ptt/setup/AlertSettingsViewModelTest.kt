@@ -66,13 +66,13 @@ class AlertSettingsViewModelTest {
     @Test
     fun eachSetterPersists() {
         vm.setNormalVibration(AlertVibration.OFF)
-        vm.setNormalRepeat(NormalRepeat.EVERY_60_S)
+        vm.setNormalRepeat(NormalRepeat.of(55))
         vm.setUrgentVibration(AlertVibration.SHORT)
-        vm.setUrgentGap(UrgentGap.S10)
+        vm.setUrgentGap(UrgentGap.of(7))
         waitFor("setters") {
             stored().let {
-                it.normalVibration == AlertVibration.OFF && it.normalRepeat == NormalRepeat.EVERY_60_S &&
-                    it.urgentVibration == AlertVibration.SHORT && it.urgentGap == UrgentGap.S10
+                it.normalVibration == AlertVibration.OFF && it.normalRepeat.intervalMs == 55_000L &&
+                    it.urgentVibration == AlertVibration.SHORT && it.urgentGap.ms == 7_000L
             }
         }
         vm.soundPicked(AlertLevel.NORMAL, AlertSoundChoice.Custom("content://media/internal/audio/1"))
@@ -125,6 +125,8 @@ class AlertSettingsViewModelTest {
         waitFor("changed") { stored() != AlertSettings() }
         vm.resetToDefaults()
         waitFor("reset") { stored() == AlertSettings() }
+        assertEquals(30_000L, stored().normalRepeat.intervalMs)
+        assertEquals(3_000L, stored().urgentGap.ms)
     }
 
     @Test

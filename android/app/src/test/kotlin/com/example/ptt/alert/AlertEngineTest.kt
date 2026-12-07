@@ -536,13 +536,28 @@ class AlertEngineTest {
         assertEquals(1, phone.log.count("tone"))
         rig.engine.end(NORMAL)
 
-        alertSettings = AlertSettings(normalRepeat = NormalRepeat.EVERY_15_S)
+        alertSettings = AlertSettings(normalRepeat = NormalRepeat.of(15))
         val other = IncomingPage("66666666-6666-4666-8666-666666666666", "normal", PEER, "Mom")
         notices.events.clear()
         rig.engine.start(other)
         advanceTimeBy(60_000)
         runCurrent()
         assertEquals(5, notices.count("incoming:"))
+    }
+
+    @Test
+    fun aFiveSecondRepeatStopsTheLastRoundsSoundBeforeTheNext() = runTest {
+        alertSettings = AlertSettings(normalRepeat = NormalRepeat.of(5))
+        phone.toneMs = 8_000
+        val rig = rig()
+        rig.engine.start(normal)
+        advanceTimeBy(20_000)
+        runCurrent()
+        // Rounds at 0, 5, 10, 15 and 20 s; each 8 s sound is cut by the next round.
+        assertEquals(5, notices.count("incoming:"))
+        assertEquals(5, phone.log.count("tone"))
+        assertEquals(1, phone.maxTonesAtOnce)
+        assertTrue(phone.tonePlaying)
     }
 
     @Test
@@ -582,14 +597,15 @@ class AlertEngineTest {
         alertSettings = AlertSettings(
             urgentSound = picked,
             urgentVibration = AlertVibration.SHORT,
-            urgentGap = UrgentGap.S10
+            urgentGap = UrgentGap.of(7)
         )
         val rig = rig()
         rig.engine.start(urgent)
         runCurrent()
         assertEquals(listOf(picked to AlertSoundUsage.ALARM), phone.tones)
         assertEquals(listOf(AlertVibration.SHORT.pattern.toList()), phone.patterns)
-        advanceTimeBy(10_999)
+        // A 1 s round, then the 7 s gap.
+        advanceTimeBy(7_999)
         runCurrent()
         assertEquals(1, phone.log.count("tone"))
         advanceTimeBy(1)

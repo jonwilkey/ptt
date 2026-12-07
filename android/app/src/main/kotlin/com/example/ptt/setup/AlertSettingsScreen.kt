@@ -24,6 +24,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -41,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -49,7 +53,9 @@ import com.example.ptt.data.AlertSettings
 import com.example.ptt.data.AlertSoundChoice
 import com.example.ptt.data.AlertVibration
 import com.example.ptt.data.NormalRepeat
+import com.example.ptt.data.SecondSteps
 import com.example.ptt.data.UrgentGap
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -134,17 +140,14 @@ private fun NormalSection(settings: AlertSettings, viewModel: AlertSettingsViewM
         onChoose = onChoose
     )
     VibrationRow(R.string.alerts_cd_normal_vibration, settings.normalVibration, viewModel::setNormalVibration)
-    Choice(
+    SecondsSlider(
         title = R.string.alerts_repeat,
         description = R.string.alerts_cd_normal_repeat,
-        options = listOf(
-            NormalRepeat.ONCE to R.string.alerts_repeat_once,
-            NormalRepeat.EVERY_15_S to R.string.alerts_repeat_15,
-            NormalRepeat.EVERY_30_S to R.string.alerts_repeat_30,
-            NormalRepeat.EVERY_60_S to R.string.alerts_repeat_60
-        ),
-        selected = settings.normalRepeat,
-        onSelect = viewModel::setNormalRepeat
+        steps = NormalRepeat.STEPS,
+        seconds = settings.normalRepeat.seconds,
+        zero = R.string.alerts_repeat_once,
+        nonZero = R.string.alerts_repeat_every,
+        onDone = { viewModel.setNormalRepeat(NormalRepeat.of(it)) }
     )
 }
 
@@ -159,16 +162,47 @@ private fun UrgentSection(settings: AlertSettings, viewModel: AlertSettingsViewM
         onChoose = onChoose
     )
     VibrationRow(R.string.alerts_cd_urgent_vibration, settings.urgentVibration, viewModel::setUrgentVibration)
-    Choice(
+    SecondsSlider(
         title = R.string.alerts_gap,
         description = R.string.alerts_cd_urgent_gap,
-        options = listOf(
-            UrgentGap.NONE to R.string.alerts_gap_none,
-            UrgentGap.S3 to R.string.alerts_gap_3,
-            UrgentGap.S10 to R.string.alerts_gap_10
-        ),
-        selected = settings.urgentGap,
-        onSelect = viewModel::setUrgentGap
+        steps = UrgentGap.STEPS,
+        seconds = settings.urgentGap.seconds,
+        zero = R.string.alerts_gap_none,
+        nonZero = R.string.alerts_gap_seconds,
+        onDone = { viewModel.setUrgentGap(UrgentGap.of(it)) }
+    )
+}
+
+/**
+ * A slider over [steps] (ADR 0019), its left end labelled [zero] and every other value [nonZero] with its
+ * seconds. [title] shows the value under the thumb while it is dragged; [onDone] stores it when the drag ends.
+ */
+@Suppress("LongParameterList")
+@Composable
+private fun SecondsSlider(
+    @StringRes title: Int,
+    @StringRes description: Int,
+    steps: SecondSteps,
+    seconds: Int,
+    @StringRes zero: Int,
+    @StringRes nonZero: Int,
+    onDone: (Int) -> Unit
+) {
+    // Follows the stored value (a reset, the first read), and the thumb in between.
+    val state = remember(seconds) { SliderState(seconds.toFloat(), steps.between, 0f..steps.max.toFloat()) }
+    val thumb = steps.snap(state.value.roundToInt())
+    val shown = if (thumb == 0) stringResource(zero) else stringResource(nonZero, thumb)
+    val described = stringResource(description)
+    Text(stringResource(title, shown), style = MaterialTheme.typography.bodyLarge)
+    Slider(
+        state = state,
+        onValueChange = { state.value = it },
+        // Reads the state, not `thumb`: the last move may not have recomposed yet.
+        onValueChangeFinished = { onDone(steps.snap(state.value.roundToInt())) },
+        modifier = Modifier.semantics {
+            contentDescription = described
+            stateDescription = shown
+        }
     )
 }
 
