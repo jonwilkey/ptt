@@ -546,6 +546,21 @@ class AlertEngineTest {
     }
 
     @Test
+    fun aFiveSecondRepeatStopsTheLastRoundsSoundBeforeTheNext() = runTest {
+        alertSettings = AlertSettings(normalRepeat = NormalRepeat.of(5))
+        phone.toneMs = 8_000
+        val rig = rig()
+        rig.engine.start(normal)
+        advanceTimeBy(20_000)
+        runCurrent()
+        // Rounds at 0, 5, 10, 15 and 20 s; each 8 s sound is cut by the next round.
+        assertEquals(5, notices.count("incoming:"))
+        assertEquals(5, phone.log.count("tone"))
+        assertEquals(1, phone.maxTonesAtOnce)
+        assertTrue(phone.tonePlaying)
+    }
+
+    @Test
     fun aNormalSoundOffStillVibratesAndTheChosenSoundIsPlayed() = runTest {
         val picked = AlertSoundChoice.Custom("content://media/picked")
         alertSettings = AlertSettings(normalSound = picked, normalVibration = AlertVibration.LONG)
