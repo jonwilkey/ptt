@@ -22,21 +22,44 @@ enum class AlertVibration(val pattern: LongArray) {
     LONG(longArrayOf(0, 900, 300, 900, 300, 900))
 }
 
-/** How often a ringing normal page repeats its sound and vibration. */
-@Suppress("MagicNumber")
-enum class NormalRepeat(val intervalMs: Long?) {
-    ONCE(null),
-    EVERY_15_S(15_000L),
-    EVERY_30_S(30_000L),
-    EVERY_60_S(60_000L)
+/** A setting's slider (ADR 0019): whole seconds from 0 to [max] in steps of [step], its only legal values. */
+class SecondSteps(val step: Int, val max: Int) {
+    /** The slider positions strictly between its two ends, as Material3's `Slider(steps = ...)` counts them. */
+    val between: Int get() = max / step - 1
+
+    /** The legal value nearest [seconds]; a value outside 0..[max] clamps to the nearer end. */
+    fun snap(seconds: Int): Int = (seconds.coerceIn(0, max) + step / 2) / step * step
 }
 
-/** The pause between rounds of the urgent sound. */
-@Suppress("MagicNumber")
-enum class UrgentGap(val ms: Long) {
-    NONE(0L),
-    S3(3_000L),
-    S10(10_000L)
+private const val MS_PER_S = 1_000L
+
+/** How often a ringing normal page repeats its sound and vibration: [ONCE], or every 5 to 60 s in 5 s steps. */
+@JvmInline
+value class NormalRepeat private constructor(val seconds: Int) {
+    /** Milliseconds between rounds; null for [ONCE]. */
+    val intervalMs: Long? get() = if (seconds == 0) null else seconds * MS_PER_S
+
+    companion object {
+        val STEPS = SecondSteps(step = 5, max = 60)
+        val ONCE = NormalRepeat(0)
+        val DEFAULT = NormalRepeat(30)
+
+        fun of(seconds: Int) = NormalRepeat(STEPS.snap(seconds))
+    }
+}
+
+/** The pause between rounds of the urgent sound: [NONE], or 1 to 10 s in 1 s steps. */
+@JvmInline
+value class UrgentGap private constructor(val seconds: Int) {
+    val ms: Long get() = seconds * MS_PER_S
+
+    companion object {
+        val STEPS = SecondSteps(step = 1, max = 10)
+        val NONE = UrgentGap(0)
+        val DEFAULT = UrgentGap(3)
+
+        fun of(seconds: Int) = UrgentGap(STEPS.snap(seconds))
+    }
 }
 
 /**
@@ -46,10 +69,10 @@ enum class UrgentGap(val ms: Long) {
 data class AlertSettings(
     val normalSound: AlertSoundChoice = AlertSoundChoice.Default,
     val normalVibration: AlertVibration = AlertVibration.SHORT,
-    val normalRepeat: NormalRepeat = NormalRepeat.EVERY_30_S,
+    val normalRepeat: NormalRepeat = NormalRepeat.DEFAULT,
     val urgentSound: AlertSoundChoice = AlertSoundChoice.Default,
     val urgentVibration: AlertVibration = AlertVibration.LONG,
-    val urgentGap: UrgentGap = UrgentGap.S3
+    val urgentGap: UrgentGap = UrgentGap.DEFAULT
 ) {
     /** An urgent page cannot be fully silent: sound Off together with vibration Off reads as the defaults. */
     fun effective(): AlertSettings {

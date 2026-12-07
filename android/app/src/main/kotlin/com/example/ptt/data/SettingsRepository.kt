@@ -207,7 +207,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) : Enrollment
     }
 
     suspend fun setNormalRepeat(value: NormalRepeat) {
-        store.edit { it[NORMAL_REPEAT] = value.name }
+        store.edit { it[NORMAL_REPEAT] = value.seconds.toString() }
     }
 
     suspend fun setUrgentSound(value: AlertSoundChoice) {
@@ -219,7 +219,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) : Enrollment
     }
 
     suspend fun setUrgentGap(value: UrgentGap) {
-        store.edit { it[URGENT_GAP] = value.name }
+        store.edit { it[URGENT_GAP] = value.seconds.toString() }
     }
 
     private fun Preferences.toAlertSettings(): AlertSettings {
@@ -227,14 +227,21 @@ class SettingsRepository(private val store: DataStore<Preferences>) : Enrollment
         return AlertSettings(
             normalSound = decodeSound(this[NORMAL_SOUND]),
             normalVibration = decodeEnum(this[NORMAL_VIBRATION], defaults.normalVibration),
-            normalRepeat = decodeEnum(this[NORMAL_REPEAT], defaults.normalRepeat),
+            normalRepeat = storedSeconds(this[NORMAL_REPEAT], LEGACY_REPEAT)?.let(NormalRepeat::of)
+                ?: defaults.normalRepeat,
             urgentSound = decodeSound(this[URGENT_SOUND]),
             urgentVibration = decodeEnum(this[URGENT_VIBRATION], defaults.urgentVibration),
-            urgentGap = decodeEnum(this[URGENT_GAP], defaults.urgentGap)
+            urgentGap = storedSeconds(this[URGENT_GAP], LEGACY_GAP)?.let(UrgentGap::of) ?: defaults.urgentGap
         )
     }
 
+    /** Decimal seconds, or a choice ADR 0017 stored by name ([legacy]); anything else is null. */
+    private fun storedSeconds(text: String?, legacy: Map<String, Int>): Int? =
+        text?.let { it.toIntOrNull() ?: legacy[it] }
+
     private companion object {
+        val LEGACY_REPEAT = mapOf("ONCE" to 0, "EVERY_15_S" to 15, "EVERY_30_S" to 30, "EVERY_60_S" to 60)
+        val LEGACY_GAP = mapOf("NONE" to 0, "S3" to 3, "S10" to 10)
         val NORMAL_SOUND = stringPreferencesKey("alert_normal_sound")
         val NORMAL_VIBRATION = stringPreferencesKey("alert_normal_vibration")
         val NORMAL_REPEAT = stringPreferencesKey("alert_normal_repeat")
