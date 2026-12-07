@@ -185,7 +185,7 @@ start_server "$(matching UTC)"
 rc=$(sync)
 if [ "$rc" = 1 ] && [ "$(grep -c '^UPDATE ' "$tmp/out")" = 1 ] && grep -q '^UPDATE ptt-security tz: UTC -> America/Los_Angeles' "$tmp/out"; then ok "UTC drift reports one UPDATE for tz"; else bad "drift rc=$rc: $(grep UPDATE "$tmp/out")"; fi
 rc=$(sync --apply)
-if [ "$rc" = 0 ] && [ "$(writes)" = 1 ] && grep -q '^POST /checks/u5 {.*"tz": "America/Los_Angeles"' "$tmp/req.log" && grep -q '"grace": 10800' "$tmp/req.log"; then ok "--apply updates the drifted check by uuid with the full field set"; else bad "drift apply rc=$rc: $(grep POST "$tmp/req.log")"; fi
+if [ "$rc" = 0 ] && [ "$(writes)" = 1 ] && grep -q '^POST /checks/u5 {.*"tz": "America/Los_Angeles"' "$tmp/req.log" && grep -q '"grace": 86400' "$tmp/req.log"; then ok "--apply updates the drifted check by uuid with the full field set"; else bad "drift apply rc=$rc: $(grep POST "$tmp/req.log")"; fi
 : >"$tmp/req.log"
 rc=$(sync --apply)
 if [ "$rc" = 0 ] && [ "$(writes)" = 0 ]; then ok "no writes once the drift is fixed"; else bad "after drift fix rc=$rc"; fi
