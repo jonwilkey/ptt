@@ -79,7 +79,7 @@ class UpdateChecker(
     private val running = Mutex()
     private val mutableStatus = MutableStateFlow<UpdateOutcome?>(null)
 
-    /** The outcome of the latest run, for the "Update required" screen; null before the first one. */
+    /** [UpdateOutcome.Running] while a run is under way, then its outcome; null before the first run. */
     val status: StateFlow<UpdateOutcome?> = mutableStatus.asStateFlow()
 
     /** The app-start run: skipped when the server was reached less than six hours ago. */
@@ -92,6 +92,8 @@ class UpdateChecker(
     /** The daily job's run and the Update button's run: no throttle. */
     suspend fun check(): UpdateOutcome {
         if (!running.tryLock()) return UpdateOutcome.Running
+        val previous = mutableStatus.value
+        mutableStatus.value = UpdateOutcome.Running
         try {
             val outcome = runCheck()
             mutableStatus.value = outcome
@@ -100,6 +102,8 @@ class UpdateChecker(
             }
             return outcome
         } finally {
+            // A cancelled run (the daily job stopped by the system) must not leave the status at Running.
+            if (mutableStatus.value == UpdateOutcome.Running) mutableStatus.value = previous
             running.unlock()
         }
     }

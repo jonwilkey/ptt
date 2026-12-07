@@ -12,8 +12,13 @@ import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +40,9 @@ class UpdateCheckerTest {
     private val installed = ApkFacts("com.example.ptt", 4000, listOf("c1"))
     private val archive = ApkFacts("com.example.ptt", 5000, listOf("c1"))
     private var latest: ApiResult<AppLatestResponse> = ApiResult.Success(release())
+
+    /** Runs inside the server request, while the check is under way. */
+    private var duringRequest: suspend () -> Unit = {}
     private var archiveFacts: ApkFacts? = archive
     private var busy = false
     private var now = 1_000_000_000L
@@ -48,7 +56,10 @@ class UpdateCheckerTest {
         AppLatestResponse("0.5.0", code, sha, size, min, "/v1/app/apk/0.5.0")
 
     private val api = object : PttApi by FakePttApi() {
-        override suspend fun getAppLatest() = latest
+        override suspend fun getAppLatest(): ApiResult<AppLatestResponse> {
+            duringRequest()
+            return latest
+        }
 
         override suspend fun downloadApk(downloadPath: String, sink: OutputStream, maxBytes: Long): ApiResult<Long> {
             downloads++
@@ -256,5 +267,47 @@ class UpdateCheckerTest {
         c.check()
         assertEquals(0L, settings.minSupportedCode.first())
         assertFalse(MinSupported(settings, 4000).isRequired())
+    }
+
+    @Test(timeout = 60_000)
+    fun theStatusIsRunningWhileACheckRunsAndItsOutcomeAfter() = runBlocking {
+        latest = ApiResult.Success(release(code = 4000))
+        val c = checker()
+        val inRequest = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        duringRequest = {
+            inRequest.complete(Unit)
+            proceed.await()
+        }
+        assertNull(c.status.value)
+        val run = async { c.check() }
+        inRequest.await()
+        assertEquals(UpdateOutcome.Running, c.status.value)
+        // A second press while the first run is under way changes nothing.
+        assertEquals(UpdateOutcome.Running, c.check())
+        assertEquals(UpdateOutcome.Running, c.status.value)
+        proceed.complete(Unit)
+        assertEquals(UpdateOutcome.UpToDate, run.await())
+        assertEquals(UpdateOutcome.UpToDate, c.status.value)
+    }
+
+    @Test(timeout = 60_000)
+    fun aCancelledCheckLeavesTheEarlierOutcomeAndTheNextCheckRuns() = runBlocking {
+        latest = ApiResult.Success(release(code = 4000))
+        val c = checker()
+        c.check()
+        val inRequest = CompletableDeferred<Unit>()
+        duringRequest = {
+            inRequest.complete(Unit)
+            awaitCancellation()
+        }
+        val run = launch { c.check() }
+        inRequest.await()
+        run.cancelAndJoin()
+        assertEquals(UpdateOutcome.UpToDate, c.status.value)
+        duringRequest = {}
+        latest = ApiResult.Retryable(status = 503)
+        assertEquals(UpdateOutcome.Failed("network"), c.check())
+        assertEquals(UpdateOutcome.Failed("network"), c.status.value)
     }
 }
