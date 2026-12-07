@@ -188,7 +188,7 @@
     <string name="update_required_title">Update required</string>
     <string name="update_required_text">This version is too old to send pages. Pages sent to you still ring and can be answered.</string>
     <string name="update_button">Update</string>
-    <string name="update_checking">Checking for the update…</string>
+    <string name="update_checking">Checking for updates…</string>
     <string name="update_status_installing">Installing. If Android asks, confirm the install.</string>
     <string name="update_status_deferred">A page is active. The update installs when it ends, or try again then.</string>
     <string name="update_status_latest">No newer version is available yet. Try again later.</string>
