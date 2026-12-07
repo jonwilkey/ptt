@@ -14,5 +14,5 @@ checks:
   - {slug: ptt-fcm, timeout: 21600, grace: 3600}
   - {slug: ptt-phones, timeout: 3600, grace: 1800}
   - {slug: ptt-snapshot, schedule: "0 2 * * *", tz: America/Los_Angeles, grace: 3600}
-  - {slug: ptt-weekly, schedule: "0 3 * * 1", tz: America/Los_Angeles, grace: 10800}
-  - {slug: ptt-security, schedule: "0 5 * * *", tz: America/Los_Angeles, grace: 10800}
+  - {slug: ptt-weekly, schedule: "0 3 * * 1", tz: America/Los_Angeles, grace: 86400}
+  - {slug: ptt-security, schedule: "0 5 * * *", tz: America/Los_Angeles, grace: 86400}

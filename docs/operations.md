@@ -36,11 +36,14 @@ with `?create=1` is not used, because it would create checks with default timing
 | `ptt-fcm` | `pttd`, every 6 h (first run 1 min after start) | period 6 h | 1 h | the FCM validate-only send fails, or FCM is not configured; body: the error class |
 | `ptt-phones` | `pttd`, every hour (first run 5 min after start) | period 1 h | 30 min | a phone needs attention ([Phone heartbeat](#phone-heartbeat)); body: the devices |
 | `ptt-snapshot` | host systemd timer | cron `0 2 * * *`, America/Los_Angeles | 1 h | the nightly snapshot failed; body: the last lines of its output |
-| `ptt-weekly` | `weekly-maintenance` workflow | cron `0 3 * * 1`, America/Los_Angeles | 3 h | the run failed (build, scan, smoke, deploy, or rolled back) |
-| `ptt-security` | `nightly-security` workflow | cron `0 5 * * *`, America/Los_Angeles | 3 h | the scan itself failed, or there is no `deployed` tag (not a finding: findings open issues) |
+| `ptt-weekly` | `weekly-maintenance` workflow | cron `0 3 * * 1`, America/Los_Angeles | 24 h | the run failed (build, scan, smoke, deploy, or rolled back) |
+| `ptt-security` | `nightly-security` workflow | cron `0 5 * * *`, America/Los_Angeles | 24 h | the scan itself failed, or there is no `deployed` tag (not a finding: findings open issues) |
 
 The two workflow checks exist because GitHub emails a failed scheduled run only to the person
-who last edited its cron line, which is one admin.
+who last edited its cron line, which is one admin. Their grace is 24 h because GitHub starts
+scheduled runs late, on a best-effort basis: in late 2026 `nightly-security` regularly started 8 h
+after its cron, and once about 22 h after it. A 3 h grace marked both checks down on most runs.
+With 24 h, a run that never happens still alerts before the next one is due.
 
 A missed ping (late beyond the grace) and a `/fail` both email both admins. The email includes
 the last ping's body: the alert email template shows the last 10 000 bytes of it
