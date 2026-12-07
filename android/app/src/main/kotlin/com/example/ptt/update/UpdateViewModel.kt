@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-/** Drives the "Update required" screen. The check runs on the application scope, so it survives leaving it. */
+/** Drives the update buttons on home and "Update required". The check runs on the application scope. */
 @HiltViewModel
 class UpdateViewModel @Inject constructor(
     minSupported: MinSupported,
@@ -20,11 +20,17 @@ class UpdateViewModel @Inject constructor(
 
     val status: StateFlow<UpdateOutcome?> = checker.status
 
-    /** The Update button: the check at once, and the install confirmation opened directly when one is needed. */
+    /**
+     * An update button: the check at once, and the install confirmation opened directly when one is needed.
+     * A press during a run leaves the flag to that run.
+     */
     fun updateNow() {
         InstallPrompt.expectDirect()
         scope.launch {
-            if (checker.check() !is UpdateOutcome.Installing) InstallPrompt.clearDirect()
+            when (checker.check()) {
+                is UpdateOutcome.Installing, UpdateOutcome.Running -> Unit
+                else -> InstallPrompt.clearDirect()
+            }
         }
     }
 }

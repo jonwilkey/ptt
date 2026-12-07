@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -36,6 +38,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.ptt.R
 import com.example.ptt.talk.FamilyHost
+import com.example.ptt.update.AppVersionSection
 import com.example.ptt.update.UpdateRequiredScreen
 import com.example.ptt.update.UpdateViewModel
 import kotlinx.coroutines.delay
@@ -64,7 +67,7 @@ private fun HomeOrUpdateRequired(viewModel: SetupViewModel, onSecureScreen: (Boo
     if (required) {
         UpdateRequiredScreen(status, updates::updateNow)
     } else {
-        HomeHost(viewModel, onSecureScreen)
+        HomeHost(viewModel, updates, onSecureScreen)
     }
 }
 
@@ -172,7 +175,7 @@ private enum class HomePage { HOME, FAMILY, SETUP, ALERTS, ADD_DEVICE, DEVICES }
  * screen (the activity does not opt in to that).
  */
 @Composable
-private fun HomeHost(viewModel: SetupViewModel, onSecureScreen: (Boolean) -> Unit) {
+private fun HomeHost(viewModel: SetupViewModel, updates: UpdateViewModel, onSecureScreen: (Boolean) -> Unit) {
     val info by remember { viewModel.home }.collectAsState(initial = null)
     var page by rememberSaveable { mutableStateOf(HomePage.HOME) }
     val isAdmin = info?.isAdmin == true
@@ -184,7 +187,7 @@ private fun HomeHost(viewModel: SetupViewModel, onSecureScreen: (Boolean) -> Uni
     }
     BackHandler(enabled = page != HomePage.HOME) { page = HomePage.HOME }
     when (page) {
-        HomePage.HOME -> HomeScreen(viewModel, info) { page = it }
+        HomePage.HOME -> HomeScreen(viewModel, updates, info) { page = it }
 
         HomePage.FAMILY -> FamilyHost { page = HomePage.HOME }
 
@@ -201,9 +204,12 @@ private fun HomeHost(viewModel: SetupViewModel, onSecureScreen: (Boolean) -> Uni
 }
 
 @Composable
-private fun HomeScreen(viewModel: SetupViewModel, info: HomeInfo?, open: (HomePage) -> Unit) {
+private fun HomeScreen(viewModel: SetupViewModel, updates: UpdateViewModel, info: HomeInfo?, open: (HomePage) -> Unit) {
     val checklist by viewModel.checklistState.collectAsState()
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Text(stringResource(R.string.home_title), style = MaterialTheme.typography.headlineMedium)
         info?.let {
             Text(it.profile.displayName, style = MaterialTheme.typography.titleLarge)
@@ -224,5 +230,6 @@ private fun HomeScreen(viewModel: SetupViewModel, info: HomeInfo?, open: (HomePa
             Button(onClick = { open(HomePage.ADD_DEVICE) }) { Text(stringResource(R.string.home_add_device)) }
             Button(onClick = { open(HomePage.DEVICES) }) { Text(stringResource(R.string.home_devices)) }
         }
+        AppVersionSection(updates)
     }
 }
