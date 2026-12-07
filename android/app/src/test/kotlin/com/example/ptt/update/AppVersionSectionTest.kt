@@ -19,10 +19,10 @@ import com.example.ptt.net.PttApi
 import com.example.ptt.outbox.FakePttApi
 import java.io.File
 import java.time.Clock
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -38,11 +38,12 @@ class AppVersionSectionTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    /** The server's answer to the update check, held back until the test completes it. */
-    private val answer = CompletableDeferred<ApiResult<AppLatestResponse>>()
+    /** The server's answers to the update checks, one per check, held back until the test sends them. */
+    private val answers = Channel<ApiResult<AppLatestResponse>>(Channel.UNLIMITED)
     private val api = object : PttApi by FakePttApi() {
-        override suspend fun getAppLatest() = answer.await()
+        override suspend fun getAppLatest() = answers.receive()
     }
+    private val upToDate = ApiResult.Success(AppLatestResponse("0.4.0", 4000, "00", 1, 0, "/v1/app/apk/0.4.0"))
     private val packages = object : PackageFacts {
         override fun installed() = ApkFacts("com.example.ptt", 4000, listOf("c1"))
 
@@ -87,7 +88,7 @@ class AppVersionSectionTest {
         compose.onNodeWithText(str(R.string.update_checking)).assertExists()
         compose.onNodeWithText(str(R.string.home_check_update)).assertIsNotEnabled()
 
-        answer.complete(ApiResult.Success(AppLatestResponse("0.4.0", 4000, "00", 1, 0, "/v1/app/apk/0.4.0")))
+        answers.trySend(upToDate)
         awaitText(str(R.string.update_status_current))
         compose.onNodeWithText(str(R.string.update_checking)).assertDoesNotExist()
         compose.onNodeWithText(str(R.string.home_check_update)).assertIsEnabled()
@@ -97,8 +98,13 @@ class AppVersionSectionTest {
     fun aFailedCheckIsReportedAndCanBeRetried() {
         show()
         compose.onNodeWithText(str(R.string.home_check_update)).performClick()
-        answer.complete(ApiResult.Retryable(status = 503))
+        answers.trySend(ApiResult.Retryable(status = 503))
         awaitText(str(R.string.update_status_failed))
-        compose.onNodeWithText(str(R.string.home_check_update)).assertIsEnabled()
+
+        compose.onNodeWithText(str(R.string.home_check_update)).performClick()
+        compose.onNodeWithText(str(R.string.update_checking)).assertExists()
+        answers.trySend(upToDate)
+        awaitText(str(R.string.update_status_current))
+        compose.onNodeWithText(str(R.string.update_status_failed)).assertDoesNotExist()
     }
 }

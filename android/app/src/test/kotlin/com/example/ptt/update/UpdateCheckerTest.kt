@@ -236,10 +236,12 @@ class UpdateCheckerTest {
 
     @Test(timeout = 60_000)
     fun aCheckBeforeEnrollmentFailsButLeavesTheStatusAlone() = runBlocking {
-        latest = ApiResult.NotEnrolled(NotEnrolledReason.NOT_ENROLLED)
+        latest = ApiResult.Success(release(code = 4000))
         val c = checker()
+        assertEquals(UpdateOutcome.UpToDate, c.check())
+        latest = ApiResult.NotEnrolled(NotEnrolledReason.NOT_ENROLLED)
         assertEquals(UpdateOutcome.Failed("not_enrolled"), c.check())
-        assertNull(c.status.value)
+        assertEquals(UpdateOutcome.UpToDate, c.status.value)
     }
 
     @Test(timeout = 60_000)
