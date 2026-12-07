@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/jonwilkey/ptt/compare/android-v0.7.3...android-v0.8.0) (2026-12-07)
+
+
+### Features
+
+* **android:** set alert repeat and urgent gap with sliders ([#184](https://github.com/jonwilkey/ptt/issues/184)) ([5fbf418](https://github.com/jonwilkey/ptt/commit/5fbf418201d43a0072725f477e2c99e166f18dfe))
+* **android:** show the app version and a Check for update button on home ([#185](https://github.com/jonwilkey/ptt/issues/185)) ([d0ae377](https://github.com/jonwilkey/ptt/commit/d0ae377ba42f5b80ca5f1275ba296e2e7333d85d))
+
 ## [0.7.3](https://github.com/jonwilkey/ptt/compare/android-v0.7.2...android-v0.7.3) (2026-12-04)
 
 
