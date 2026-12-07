@@ -8,6 +8,7 @@ import com.example.ptt.net.PttApi
 import com.example.ptt.outbox.FakePttApi
 import java.io.File
 import java.time.Clock
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,9 +27,10 @@ class UpdateViewModelTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private var latest: ApiResult<AppLatestResponse> = ApiResult.Retryable(status = 503)
+    /** The server's answer to the update check, held back until the test completes it. */
+    private val answer = CompletableDeferred<ApiResult<AppLatestResponse>>()
     private val api = object : PttApi by FakePttApi() {
-        override suspend fun getAppLatest() = latest
+        override suspend fun getAppLatest() = answer.await()
     }
     private val packages = object : PackageFacts {
         override fun installed() = ApkFacts("com.example.ptt", 4000, listOf("c1"))
@@ -58,10 +60,20 @@ class UpdateViewModelTest {
 
     @Test(timeout = 60_000)
     fun aPressThatDoesNotEndInstallingLeavesNoDirectFlagBehind() {
+        answer.complete(ApiResult.Retryable(status = 503))
         val vm = viewModel()
         vm.updateNow()
         assertTrue(vm.status.value is UpdateOutcome.Failed)
         assertFalse(InstallPrompt.consumeDirect())
+    }
+
+    @Test(timeout = 60_000)
+    fun aSecondPressDuringARunLeavesTheDirectFlagToThatRun() {
+        val vm = viewModel()
+        vm.updateNow()
+        vm.updateNow()
+        assertEquals(UpdateOutcome.Running, vm.status.value)
+        assertTrue(InstallPrompt.consumeDirect())
     }
 
     @Test(timeout = 60_000)
