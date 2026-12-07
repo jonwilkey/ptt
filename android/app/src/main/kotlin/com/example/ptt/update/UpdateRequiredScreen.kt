@@ -23,15 +23,16 @@ fun UpdateRequiredScreen(status: UpdateOutcome?, onUpdate: () -> Unit) {
     ) {
         Text(stringResource(R.string.update_required_title), style = MaterialTheme.typography.headlineMedium)
         Text(stringResource(R.string.update_required_text))
-        statusText(status)?.let { Text(stringResource(it)) }
+        updateStatusText(status, R.string.update_status_latest)?.let { Text(stringResource(it)) }
         Button(onClick = onUpdate, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.update_button)) }
     }
 }
 
-private fun statusText(status: UpdateOutcome?): Int? = when (status) {
+/** The line that says how the latest update check went; [noNewer] is the text for "nothing newer to install". */
+internal fun updateStatusText(status: UpdateOutcome?, noNewer: Int): Int? = when (status) {
     UpdateOutcome.Installing -> R.string.update_status_installing
     UpdateOutcome.Deferred -> R.string.update_status_deferred
-    UpdateOutcome.UpToDate, UpdateOutcome.NothingPublished -> R.string.update_status_latest
+    UpdateOutcome.UpToDate, UpdateOutcome.NothingPublished -> noNewer
     is UpdateOutcome.Failed -> R.string.update_status_failed
     is UpdateOutcome.Rejected -> R.string.update_status_rejected
     UpdateOutcome.Running -> R.string.update_checking

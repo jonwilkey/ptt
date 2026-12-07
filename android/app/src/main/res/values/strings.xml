@@ -28,6 +28,8 @@
     <string name="home_admin_badge">Admin</string>
     <string name="home_server">Server: %1$s</string>
     <string name="home_roster_version">Roster version: %1$d</string>
+    <string name="home_app_version">Version %1$s</string>
+    <string name="home_check_update">Check for update</string>
     <string name="loading">Loading\u2026</string>
 
     <!-- Home entries -->
@@ -190,6 +192,7 @@
     <string name="update_status_installing">Installing. If Android asks, confirm the install.</string>
     <string name="update_status_deferred">A page is active. The update installs when it ends; tap Update to try again.</string>
     <string name="update_status_latest">No newer version is available yet. Try again later.</string>
+    <string name="update_status_current">You have the latest version.</string>
     <string name="update_status_failed">The update did not work. Check your connection and try again.</string>
     <string name="update_status_rejected">The downloaded update was refused because it did not pass the checks. Ask an admin.</string>
     <string name="send_update_required">Update the app to send pages.</string>
