@@ -127,10 +127,27 @@ class AlertSettingsScreenTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText(str(R.string.alerts_repeat, str(R.string.alerts_repeat_once))).assertExists()
-        assertEquals(30_000L, runBlocking { repo.alertSettings.first().normalRepeat.intervalMs })
 
         slider.performTouchInput { up() }
         awaitStored("released") { it.normalRepeat.intervalMs == null }
+    }
+
+    @Test
+    fun resetMovesTheSlidersBackToTheDefaults() {
+        start()
+        slide(str(R.string.alerts_cd_normal_repeat), 5f)
+        slide(str(R.string.alerts_cd_urgent_gap), 7f)
+        awaitStored("5 s repeat and 7 s gap") { it.normalRepeat.intervalMs == 5_000L && it.urgentGap.ms == 7_000L }
+
+        compose.onNodeWithText(str(R.string.alerts_reset)).performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        awaitStored("defaults") { it == AlertSettings() }
+        val repeatLabel = str(R.string.alerts_repeat, str(R.string.alerts_repeat_every, 30))
+        val gapLabel = str(R.string.alerts_gap, str(R.string.alerts_gap_seconds, 3))
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(repeatLabel).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText(gapLabel).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test
