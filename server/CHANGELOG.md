@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/jonwilkey/ptt/compare/server-v0.6.1...server-v0.6.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/coder/websocket to v1.8.16 ([#186](https://github.com/jonwilkey/ptt/issues/186)) ([05d2ffb](https://github.com/jonwilkey/ptt/commit/05d2ffb25e1587d2277fc231633162697060b7ae))
+
 ## [0.6.1](https://github.com/jonwilkey/ptt/compare/server-v0.6.0...server-v0.6.1) (2026-12-02)
 
 
