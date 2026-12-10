@@ -22,7 +22,7 @@ env:
   # renovate: datasource=github-releases depName=sqlc-dev/sqlc extractVersion=^v(?<version>.+)$
   SQLC_VERSION: 1.31.1
   # renovate: datasource=go depName=golang.org/x/vuln
-  GOVULNCHECK_VERSION: v1.10.0
+  GOVULNCHECK_VERSION: v1.11.0
   # renovate: datasource=go depName=github.com/rhysd/actionlint
   ACTIONLINT_VERSION: v1.7.12
   # A Renovate bump of this version fails the gitleaks job until GITLEAKS_SHA256 is updated
