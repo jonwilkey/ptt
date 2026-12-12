@@ -12,6 +12,7 @@ GitHub Actions workflows. Actions are pinned by commit digest (Renovate keeps th
 | `rollback-drill` | Manual only, from `main`, input `confirm: break production` | Deploys a deliberately broken build of the running release and passes only if production rolled back ([docs/operations.md](../../docs/operations.md#proving-it-the-rollback-drill)) |
 | `weekly-maintenance` | Mondays 03:07 America/Los_Angeles (two UTC crons plus a DST check), or manual from `main` | Rebuilds the running release (the `deployed` image's version, `+maint` dropped) with refreshed base-image digests, same gates as a release, deploys through `deploy-prod` in the reviewer-free `maintenance` environment ([ADR 0012](../../docs/adr/0012-weekly-maintenance-deploys-without-approval.md)), pings `ptt-weekly` |
 | `nightly-security` | Daily 13:17 UTC, or manual | Trivy on the `deployed` image, OSV-Scanner and `govulncheck` on `main`; opens, closes and reopens `security` issues for findings a release gate would fail ([ADR 0014](../../docs/adr/0014-nightly-security-reports-release-gate-findings.md)); pings `ptt-security` |
+| `renovate-retry` | Daily 11:41 UTC, or manual from `main` | Ticks Renovate's rebase/retry checkbox on open Renovate PRs that failed while `main` moved on (`rebaseWhen` is `conflicted`), pings `ptt-renovate` with the PRs still stuck ([ADR 0021](../../docs/adr/0021-renovate-auto-merges-tools-collections-providers.md)) |
 | `infra` | Push to `main` touching `infra/` (or `deploy/compose.yaml`, `deploy/Caddyfile`), or manual | `tofu plan`, `tofu apply` after approval (only with changes), then `site.yml` after approval |
 
 Shared pieces:
@@ -19,8 +20,8 @@ Shared pieces:
 - `.github/actions/docker-daemon-prod` and `.github/actions/compose-smoke` (the compose smoke test
   used by `ci` and `server-release`).
 - `.github/scripts/`, one script per job step (SSH over Tailscale, rollback, APK publish, health
-  check, scheduled-run gates, nightly findings). Each script's header says what it does and
-  `scheduled-test.sh`, `rollback-host-test.sh` and `publish-apk-test.sh` test the ones with logic.
+  check, scheduled-run gates, nightly findings, Renovate retries). Each script's header says what
+  it does and `scheduled-test.sh`, `rollback-host-test.sh` and `publish-apk-test.sh` test the ones with logic.
 
 `weekly-maintenance`'s `build`, `scan`, `smoke` and `sign` jobs are copies of `server-release`'s.
 When one changes (a Trivy flag, the smoke steps, the signing commands), change the other in the

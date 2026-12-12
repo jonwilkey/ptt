@@ -28,7 +28,7 @@ check (OK, WARN, FAIL, SKIP). The rows that matter in an incident:
 | Row | What it tells you |
 | --- | --- |
 | `public` | Whether production `/healthz` answers 200 from outside |
-| `healthchecks` | Which of the six Healthchecks.io checks are down |
+| `healthchecks` | Which of the seven Healthchecks.io checks are down |
 | `deploy` | Whether the latest `server-v*` release is the deployed image, and the latest result of each scheduled workflow |
 | `secrets`, `sops`, `github` | Drift between sops, GitHub secrets and repository settings (usually not the cause of an outage) |
 
@@ -43,6 +43,7 @@ table:
 | `ptt-snapshot` | The nightly snapshot failed or did not run | [The nightly snapshot failed](#the-nightly-snapshot-failed) |
 | `ptt-weekly` | The Monday maintenance run failed, rolled back, or did not run | [The weekly maintenance run failed](#the-weekly-maintenance-run-failed) |
 | `ptt-security` | The nightly scan failed or the `deployed` tag is missing (findings are GitHub issues, not this check) | [The nightly security scan failed](#the-nightly-security-scan-failed) |
+| `ptt-renovate` | A Renovate PR is stuck failing (the body names it), or the daily retry run failed or did not run | [A Renovate PR is stuck](#a-renovate-pr-is-stuck) |
 
 A quick look at the server itself: `ssh <admin>@ptt-prod 'sudo docker compose -f /opt/ptt/compose.yaml exec -T pttd /pttd admin status'`
 (version, uptime, database, schema version, active sessions and pages, published app version).
@@ -320,6 +321,27 @@ gh issue list --label security             # findings are issues, not alerts on 
   waive it with an expiring entry in `.trivyignore.yaml` or `osv-scanner.toml`
   ([operations.md](../operations.md#security-scans-as-hard-gates)).
 
+## A Renovate PR is stuck
+
+The `ptt-renovate` body lists the stuck PRs: still failing after a retry on current `main`, or
+failing for 7 days ([operations.md](../operations.md#renovate-retry)). Nothing is broken in
+production; dependency updates have stopped flowing for those packages.
+
+```sh
+gh pr checks <pr>
+gh run view <run-id> --log-failed
+gh run list --workflow renovate-retry.yml --limit 5    # when the body says the run itself failed
+```
+
+- A sops or gitleaks bump: copy the new hash from the release's checksums file into
+  `.github/scripts/install-sops.sh` (`SOPS_SHA256`) or `ci.yml` (`GITLEAKS_SHA256`) on the PR
+  branch, then merge.
+- A new lint finding or a breaking change: fix the code on the PR branch (or in a PR to `main`,
+  after which the next daily run retries the Renovate PR), or close the PR: Renovate then skips
+  that version and opens a new PR for the next one.
+- The run failed or did not run: read it, then `gh workflow run renovate-retry.yml --ref main`.
+  `.github/scripts/renovate-retry.sh --dry-run` shows what it would do without changing anything.
+
 ## Android release
 
 1. Close and reopen the android release PR (release-please) so `ci` runs (ADR 0005), then merge
@@ -369,7 +391,7 @@ Project Settings > API Access, `scripts/sops-prompt.sh HEALTHCHECKS_API_KEY`, ru
 The ping key (after a suspected leak, or when an admin leaves): create a new one in Project Settings > Ping
 key, re-encrypt it into `infra/secrets/healthchecks-ping-key.sops.txt` (setup guide,
 [ping key](../setup.md#44-the-ci-age-key-and-the-encrypted-secrets)), `scripts/gh-secrets-sync.sh --apply --only HC_PING_KEY`, let `infra`
-deploy it, check that all six checks still receive pings, then revoke the old key.
+deploy it, check that all seven checks still receive pings, then revoke the old key.
 
 ### Deploy key
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests for the scripts behind weekly-maintenance and nightly-security: the DST gate, the
-# version-label parsing, the base-digest refresh (fake docker), the Healthchecks ping (fake curl;
-# the key must never be printed), and the issue open/close/reopen decisions (fake gh).
+# Tests for the scripts behind weekly-maintenance, nightly-security and renovate-retry: the DST
+# gate, the version-label parsing, the base-digest refresh (fake docker), the Healthchecks ping
+# (fake curl; the key must never be printed), the issue open/close/reopen decisions, and which
+# Renovate PRs get retried or reported stuck (fake gh).
 # Runs on any machine with bash, jq and python3; nothing touches the network.
 
 set -euo pipefail
@@ -119,6 +120,55 @@ check "ping: failure warns" 1 "$(grep -c '::warning::' <<< "$ping_out")"
 check "ping: no key skips" 1 "$(env -u HC_PING_KEY PATH="$tmp/bin:$PATH" ./hc-ping.sh ptt-weekly ok 2>&1 | grep -c 'is not set')"
 if HC_PING_KEY=k ./hc-ping.sh 'bad/slug' ok > /dev/null 2>&1; then check "ping: bad slug" rejected accepted
 else check "ping: bad slug" rejected rejected; fi
+
+# --- renovate-retry.sh with a fake gh: which PRs get the rebase/retry box ticked, which are stuck ---
+rr="$tmp/rr" && mkdir -p "$rr/bin"
+cat > "$rr/bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "pr list") cat "$RR/prs.json" ;;
+  "pr view") cat "$RR/body.$3" ;;
+  "pr edit") cp "$7" "$RR/edited.$3" ;; # gh pr edit <n> --repo <r> --body-file <f>
+  "api "*) sha="${2#*/compare/}" && cat "$RR/behind.${sha%%...*}" ;;
+  *) exit 1 ;;
+esac
+FAKE
+chmod +x "$rr/bin/gh"
+export RR="$rr"
+day=86400 now=1797076800 # 2026-12-12T12:00:00Z
+pr() { # pr <number> <age days> <rollup json> -> one PR object
+  jq -n --argjson n "$1" --arg c "$(date -u -d "@$((now - $2 * day))" +%Y-%m-%dT%H:%M:%SZ)" --argjson r "$3" \
+    '{number: $n, title: "chore(deps): update thing \($n)", createdAt: $c, headRefOid: "sha\($n)", baseRefName: "main", statusCheckRollup: $r}'
+}
+fail='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]'
+running='[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":""},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]'
+green='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"StatusContext","state":"PENDING"}]'
+status_err='[{"__typename":"StatusContext","state":"ERROR"}]'
+{ pr 1 1 "$fail"; pr 2 3 "$fail"; pr 3 1 "$fail"; pr 4 1 "$running"; pr 5 9 "$green"; pr 6 8 "$fail"; pr 7 1 "$status_err"; } | jq -s . > "$rr/prs.json"
+printf '3\n' > "$rr/behind.sha1"; printf '0\n' > "$rr/behind.sha2"; printf '0\n' > "$rr/behind.sha3"
+printf '2\n' > "$rr/behind.sha6"; printf '1\n' > "$rr/behind.sha7"
+printf 'Update.\n\n---\n\n - [ ] <!-- rebase-check -->If you want to rebase/retry this PR, check this box\n' > "$rr/body.1"
+printf 'Update.\n\n - [x] <!-- rebase-check -->If you want to rebase/retry this PR, check this box\n' > "$rr/body.6"
+printf 'Edited by hand.\n' > "$rr/body.7"
+retry() { PATH="$rr/bin:$tmp/bin:$PATH" GH_REPO=o/r RENOVATE_RETRY_NOW=$now RUN_URL=https://example.com/run HC_PING_KEY=K ./renovate-retry.sh "$@" 2>&1; }
+rr_out="$(retry --dry-run)"
+check "retry: dry run edits nothing" 0 "$(find "$rr" -name 'edited.*' | wc -l)"
+check "retry: dry run would tick #1" 1 "$(grep -c '^#1: .*would tick' <<< "$rr_out")"
+check "retry: dry run does not ping" 1 "$(grep -c '^Would ping ptt-renovate fail' <<< "$rr_out")"
+: > "$tmp/curl.stdin"
+rr_out="$(retry)"
+check "retry: ticks #1 (failing, behind)" " - [x] <!-- rebase-check -->If you want to rebase/retry this PR, check this box" "$(tail -n 1 "$rr/edited.1")"
+check "retry: #1 body otherwise unchanged" "$(head -n 4 "$rr/body.1")" "$(head -n 4 "$rr/edited.1")"
+check "retry: edits only #1" "edited.1" "$(cd "$rr" && ls edited.*)"
+check "retry: #4 still running is left alone" 1 "$(grep -c '^#4: CI running' <<< "$rr_out")"
+check "retry: #6 already ticked" 1 "$(grep -c '^#6: .*already requested' <<< "$rr_out")"
+check "retry: #7 no checkbox warns" 1 "$(grep -c '::warning::#7: .*no rebase/retry checkbox' <<< "$rr_out")"
+check "retry: pings ptt-renovate/fail" 'url = "https://hc-ping.com/K/ptt-renovate/fail"' "$(cat "$tmp/curl.stdin")"
+check "retry: stuck = #2 (on main, 3 d) and #6 (8 d)" "#2 #6" "$(grep -o '#[0-9] chore' "$tmp/curl.args" | cut -d' ' -f1 | xargs)"
+check "retry: body has the run URL" 1 "$(grep -c 'https://example.com/run' "$tmp/curl.args")"
+jq '[.[] | select(.number == 1 or .number == 3 or .number == 5)]' "$rr/prs.json" > "$rr/p" && mv "$rr/p" "$rr/prs.json"
+retry > /dev/null
+check "retry: nothing stuck pings ok" 'url = "https://hc-ping.com/K/ptt-renovate"' "$(cat "$tmp/curl.stdin")"
 
 # --- nightly-security.py ---
 if python3 -I nightly-security-test.py > "$tmp/py.out" 2>&1; then

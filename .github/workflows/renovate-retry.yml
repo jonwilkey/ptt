@@ -1,0 +1,61 @@
+name: renovate-retry
+
+# Daily, 03:41 or 04:41 Pacific. renovate.json rebases a Renovate PR only on a conflict
+# (rebaseWhen: conflicted), so a PR that failed because of something since fixed on main stays
+# red. This ticks Renovate's rebase/retry checkbox on every open Renovate PR whose CI failed while
+# main has commits it lacks, and pings the `ptt-renovate` Healthchecks.io check: fail when a
+# Renovate PR is stuck (still failing on current main, or for a week), ok otherwise.
+# Details: docs/operations.md, "renovate-retry"; ADR 0021.
+
+on:
+  schedule:
+    # 11:41 UTC. Minute 41, not 0: GitHub delays or drops more scheduled runs at the top of the
+    # hour. Clear of weekly-maintenance (03:07 Pacific) and nightly-security (05:17 Pacific).
+    - cron: "41 11 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: renovate-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: retry
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # the script, from main
+      pull-requests: write # tick the rebase/retry checkbox in a PR body
+      checks: read # the PRs' check runs
+      statuses: read # the PRs' commit statuses
+    steps:
+      - name: Only from main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::renovate-retry runs only from main, not ${GITHUB_REF}."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: true
+          persist-credentials: false
+
+      - name: Retry failing Renovate PRs, ping ptt-renovate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HC_PING_KEY: ${{ secrets.HC_PING_KEY }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/renovate-retry.sh
+
+      - name: Ping ptt-renovate (run failed)
+        if: failure() && github.ref == 'refs/heads/main'
+        env:
+          HC_PING_KEY: ${{ secrets.HC_PING_KEY }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/hc-ping.sh ptt-renovate fail "renovate-retry did not finish. ${RUN_URL}"

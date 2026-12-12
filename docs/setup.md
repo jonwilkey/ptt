@@ -342,7 +342,8 @@ age-keygen -o ci-age.key                         # prints the public key age1...
 
 ### 4.5 The Healthchecks ping key secret
 
-`HC_PING_KEY` is a repository secret read by `weekly-maintenance` and `nightly-security`. Without
+`HC_PING_KEY` is a repository secret read by `weekly-maintenance`, `nightly-security` and
+`renovate-retry`. Without
 it they warn and skip the ping, and the check goes down. It is pushed from the encrypted file in
 4.4 (step 4); nothing else to do here. The scheduled workflows are switched on in 6.4.
 
@@ -459,9 +460,9 @@ and the ping key must reach the server and CI.
 
 1. **Checks** (already created in 2.5; re-run to confirm or to attach new integrations):
    `scripts/healthchecks-sync.sh` (report) then `scripts/healthchecks-sync.sh --apply`.
-   It creates the six checks in `infra/healthchecks/checks.yaml` (`ptt-uptime`, `ptt-fcm`,
-   `ptt-phones`, `ptt-snapshot`, `ptt-weekly`, `ptt-security`), attaches every email integration to
-   each, and never deletes or pauses a check. Add integrations (2.5) first, or re-run to attach
+   It creates the seven checks in `infra/healthchecks/checks.yaml` (`ptt-uptime`, `ptt-fcm`,
+   `ptt-phones`, `ptt-snapshot`, `ptt-weekly`, `ptt-security`, `ptt-renovate`), attaches every
+   email integration to each, and never deletes or pauses a check. Add integrations (2.5) first, or re-run to attach
    them. If the yaml and the table in [operations.md](operations.md#healthchecksio) differ, the table wins.
 2. **Ping key.** Already encrypted and pushed in 4.4 (it lets anyone mark our checks up or down;
    treat it like the FCM key). Nothing to do here; if the pings fail, check that file and
@@ -487,6 +488,7 @@ and the ping key must reach the server and CI.
    | `ptt-snapshot` | after 02:00 Pacific | `sudo systemctl start ptt-snapshot.service` |
    | `ptt-weekly` | after a Monday 03:07 Pacific run | Actions > weekly-maintenance > Run workflow |
    | `ptt-security` | after the daily run | Actions > nightly-security > Run workflow |
+   | `ptt-renovate` | after the daily run (03:41 or 04:41 Pacific) | Actions > renovate-retry > Run workflow |
 
 6. **Alert test, both admins.** Send a failure ping on the server; the key is read from its file and
    passed on stdin, so it stays off the command line:
