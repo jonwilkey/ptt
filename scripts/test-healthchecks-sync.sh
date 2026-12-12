@@ -155,16 +155,16 @@ print(json.dumps({"checks": out}))
 PY
 }
 
-# Empty project: report lists 6 CREATE and exits 1 with no writes.
+# Empty project: report lists 7 CREATE and exits 1 with no writes.
 start_server '{"checks": []}'
 rc=$(sync)
 n=$(grep -c '^CREATE ' "$tmp/out")
-if [ "$rc" = 1 ] && [ "$n" = 6 ] && [ "$(writes)" = 0 ]; then ok "report on an empty project: 6 CREATE, exit 1, no writes"; else bad "empty report rc=$rc creates=$n"; fi
+if [ "$rc" = 1 ] && [ "$n" = 7 ] && [ "$(writes)" = 0 ]; then ok "report on an empty project: 7 CREATE, exit 1, no writes"; else bad "empty report rc=$rc creates=$n"; fi
 
-# --apply creates all six with the full field set, and a second --apply writes nothing.
+# --apply creates all seven with the full field set, and a second --apply writes nothing.
 rc=$(sync --apply)
 w=$(writes)
-if [ "$rc" = 0 ] && [ "$w" = 6 ] && [ "$(grep -c '^POST /checks/ ' "$tmp/req.log")" = 6 ]; then ok "--apply creates the six checks"; else bad "apply rc=$rc writes=$w"; fi
+if [ "$rc" = 0 ] && [ "$w" = 7 ] && [ "$(grep -c '^POST /checks/ ' "$tmp/req.log")" = 7 ]; then ok "--apply creates the seven checks"; else bad "apply rc=$rc writes=$w"; fi
 if grep -q 'POST /checks/ {"channels": "\*", "grace": 3600, "name": "ptt-snapshot", "schedule": "0 2 \* \* \*", "slug": "ptt-snapshot", "tz": "America/Los_Angeles"}' "$tmp/req.log" &&
   grep -q 'POST /checks/ {"channels": "\*", "grace": 300, "name": "ptt-uptime", "slug": "ptt-uptime", "timeout": 300}' "$tmp/req.log"; then
   ok "create bodies carry name, slug, timing, tz and channels *"
