@@ -300,6 +300,8 @@ Restrict the Firebase Android API key to this app's package name and signing-cer
 - Gradle dependency verification metadata is checked in.
 - Release APKs and images are built only in CI, never on a laptop; the APK's SHA-256 is published with each release and checked by the in-app updater.
 
+Amended by [ADR 0020](adr/0020-govulncheck-gates-only-the-server-release-pr.md): `govulncheck` in `ci` fails the build only on the server release PR; on other PRs and pushes to `main` a finding is a warning, and `nightly-security` opens an issue for it.
+
 ## Infrastructure as code
 
 Every piece of infrastructure is declared in the repo, so the whole server can be rebuilt from scratch in under an hour: OpenTofu creates the cloud resources, Ansible configures the host, and Docker Compose runs the services.

@@ -43,3 +43,4 @@ ADR that supersedes the old one.
 - [0017 — Per-phone alert settings; the app plays page sounds and vibration itself](0017-per-phone-alert-settings.md)
 - [0018 — Caddy auto-merges non-major updates, is scanned nightly, and CI tool pins are tracked](0018-caddy-auto-merge-nightly-scan-and-tool-pins.md)
 - [0019 — Alert repeat and urgent gap are sliders](0019-alert-repeat-sliders.md)
+- [0020 — govulncheck fails CI only on the server release PR](0020-govulncheck-gates-only-the-server-release-pr.md)

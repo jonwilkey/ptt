@@ -606,7 +606,7 @@ image; high or critical findings fail the build."
 
 | Gate | Where it runs | Fails on |
 | --- | --- | --- |
-| `govulncheck` | `ci` / `server` (`make vuln`), a required check | any reachable vulnerability, any severity |
+| `govulncheck` | `ci` / `server` (`make vuln`), a required check | any reachable vulnerability, any severity, but only on the server release PR (head branch `release-please--branches--main--components--server`). On other PRs and pushes to `main` the step has `continue-on-error` and a finding is a warning annotation and job-summary note; `nightly-security` opens its issue ([ADR 0020](adr/0020-govulncheck-gates-only-the-server-release-pr.md)) |
 | OSV-Scanner | `ci` / `osv-scanner`, a required check | CVSS 7.0 or higher, and unscored advisories outside Go. Unscored Go advisories only warn, because `govulncheck` gates them by reachability. The scan step has `continue-on-error: true` only so the next step can apply the threshold |
 | Trivy on pull requests | `ci` / `server-image`, against the `pttd:ci` image, a required check | high or critical in the image (`ignore-unfixed: false`) |
 | Trivy on releases | `server-release` / `scan`, and `weekly-maintenance` after it rebuilds, before it deploys | high or critical in the release image |
