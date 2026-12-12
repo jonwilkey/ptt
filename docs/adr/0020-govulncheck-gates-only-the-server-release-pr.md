@@ -20,8 +20,8 @@ without CI having to block unrelated work.
 
 The `govulncheck` step in `ci` / `server` fails the job only on release-please's server release
 PR, whose head branch is `release-please--branches--main--components--server`. Server releases
-are cut from that PR, so a reachable vulnerability still blocks a server release, which is the
-build the spec's gate protects.
+are normally cut from that PR, so a reachable vulnerability known when its `ci` runs keeps a
+release-please server release from shipping, which is the build the spec's gate protects.
 
 On every other run (other PRs, pushes to `main`) the step still runs, with `continue-on-error`
 keyed on `github.head_ref`. If it finds something, the next step writes a warning annotation and
@@ -42,7 +42,11 @@ Alternatives considered:
   a separate Go toolchain bump, is still open.
 - A PR that newly makes a vulnerable symbol reachable, or a Go module bump to a vulnerable
   version, can merge to `main` with only a warning. `nightly-security` opens an issue the same
-  night, and the server release PR stays red until it is fixed, so it cannot ship.
+  night, and the server release PR stays red until it is fixed, so a release through
+  release-please cannot ship a known reachable finding.
+- The gate covers only that path. A manually pushed `server-v*` tag or a manual run of
+  `server-release` bypasses it (neither runs `govulncheck`), and an advisory published after the
+  release PR's last `ci` run is caught only by `nightly-security`.
 - The release branch name is part of the rule. If release-please's branch naming changes, the
   gate silently stops applying; the name is kept in one place, the `server` job's
   `SERVER_RELEASE_BRANCH`.

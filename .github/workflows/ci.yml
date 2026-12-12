@@ -104,11 +104,12 @@ jobs:
       - name: govulncheck finding (not blocking)
         if: steps.govulncheck.outcome == 'failure'
         run: |
-          echo "::warning title=govulncheck::Reachable vulnerability found; it does not block this run. It blocks the server release PR until fixed (ADR 0020)."
+          echo "::warning title=govulncheck::Reachable vulnerability found; it does not block this run. Once it is on main, nightly-security opens an issue for it (ADR 0014). It blocks the server release PR until fixed (ADR 0020)."
           {
             echo "### govulncheck found a reachable vulnerability"
             echo
-            echo "It does not block this PR or push. nightly-security opens an issue for it (ADR 0014),"
+            echo "It does not block this PR or push. Once it is on main, nightly-security opens an issue"
+            echo "for it (ADR 0014),"
             echo "and it blocks the server release PR until it is fixed (ADR 0020)."
             echo "See the govulncheck step's log for details."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -309,7 +310,8 @@ jobs:
             ./
 
       # Fails on CVSS >= 7.0 (high or critical) and on unscored findings outside Go. Unscored Go
-      # advisories are warnings; govulncheck in the server job gates those by reachability.
+      # advisories are warnings; govulncheck in the server job gates those by reachability on the
+      # server release PR (ADR 0020), and nightly-security reports them.
       # A false positive is waived in osv-scanner.toml.
       - name: Fail on high or critical findings
         env:
