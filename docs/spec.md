@@ -401,7 +401,9 @@ Migrations follow expand-then-contract: add new columns or tables in one release
 - Patch and minor updates for GitHub Actions, Go modules, and Docker base images: auto-merge when CI passes.
 - The Caddy image in `deploy/compose.yaml`: minor, patch and digest updates auto-merge when CI passes. The merge triggers `infra.yml`, which waits for a person's approval before `site.yml` deploys, so a deploy is never unattended ([ADR 0018](adr/0018-caddy-auto-merge-nightly-scan-and-tool-pins.md)).
 - Android and Gradle dependencies: grouped into one PR per month, merged by a person after a quick check.
-- CI tool pins (OpenTofu, ansible-core, ansible-lint, yamllint) are workflow `env` entries Renovate tracks; each tool's copies update in one PR that a person merges, because they apply to production.
+- CI tool pins are workflow `env` entries (and `.github/scripts` defaults) Renovate tracks. Minor and patch updates auto-merge when CI passes, except: OpenTofu and ansible-core, whose copies update in one PR that a person merges because they apply to production, and sops and gitleaks, whose pinned sha256 a person must update ([ADR 0021](adr/0021-renovate-auto-merges-tools-collections-providers.md), amending [ADR 0018](adr/0018-caddy-auto-merge-nightly-scan-and-tool-pins.md)).
+- Ansible Galaxy collections and OpenTofu providers and modules: minor and patch updates auto-merge when CI passes; the merge triggers `infra.yml`, which waits for a person's approval before applying anything. The OpenTofu `required_version` stays manual, like the OpenTofu CLI (ADR 0021).
+- Failed Renovate PRs are retried daily: the `renovate-retry` workflow ticks Renovate's rebase/retry checkbox on a failing PR that is behind `main`, and alerts through `ptt-renovate` on one that stays stuck (ADR 0021). Renovate itself rebases only on conflicts (`rebaseWhen: conflicted`), so it does not cancel auto-merge CI every time `main` moves.
 - Major versions: never auto-merged.
 - Yearly reminder issue: raise `targetSdk` to the newest Android version and review new background, notification, and lock-screen restrictions.
 
