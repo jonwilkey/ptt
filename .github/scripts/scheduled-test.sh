@@ -128,7 +128,8 @@ cat > "$rr/bin/gh" <<'FAKE'
 case "$1 $2" in
   "pr list") cat "$RR/prs.json" ;;
   "pr view") cat "$RR/body.$3" ;;
-  "pr edit") cp "$7" "$RR/edited.$3" ;; # gh pr edit <n> --repo <r> --body-file <f>
+  # gh api -X PATCH repos/<r>/pulls/<n> -F body=@<file>
+  "api -X") [ "$3 $5" = "PATCH -F" ] && [ "${6#body=@}" != "$6" ] && cp "${6#body=@}" "$RR/edited.${4##*/}" ;;
   "api "*) sha="${2#*/compare/}" && cat "$RR/behind.${sha%%...*}" ;;
   *) exit 1 ;;
 esac

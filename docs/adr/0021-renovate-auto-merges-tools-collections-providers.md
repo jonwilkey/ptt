@@ -45,8 +45,8 @@ merged by hand. Two causes:
 3. `rebaseWhen` stays `conflicted`. A daily workflow, `renovate-retry`, ticks the rebase/retry
    checkbox of every open Renovate PR whose CI has failed while `main` has commits the PR lacks,
    and Renovate rebases and reruns it. A failing Renovate PR opened more than two days ago that is
-   already on current `main`, or that is still failing after seven days of retries, is stuck: the
-   run fails the `ptt-renovate` Healthchecks.io check with the PR numbers
+   already on current `main`, or that was opened more than seven days ago and is still failing, is
+   stuck: the run fails the `ptt-renovate` Healthchecks.io check with the PR numbers
    ([ADR 0013](0013-healthchecks-carries-every-alert.md)).
 
 ## Consequences

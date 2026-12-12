@@ -82,7 +82,9 @@ while IFS=$'\t' read -r number created head base state title; do
         echo "#${number}: failing, ${behind} commit(s) behind ${base}: would tick rebase/retry."
       else
         printf '%s\n' "${body/"$unticked"/"$ticked"}" > "$tmp/body.md"
-        gh pr edit "$number" --repo "$repo" --body-file "$tmp/body.md" > /dev/null
+        # REST, not `gh pr edit`: its GraphQL path also queries classic Projects, which fails
+        # under GITHUB_TOKEN. With -F, "@file" sends the file's contents as the value.
+        gh api -X PATCH "repos/${repo}/pulls/${number}" -F body=@"$tmp/body.md" > /dev/null
         echo "#${number}: failing, ${behind} commit(s) behind ${base}: ticked rebase/retry."
       fi
     elif [[ "$body" == *"$ticked"* ]]; then
