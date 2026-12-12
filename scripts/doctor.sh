@@ -350,7 +350,7 @@ check_deploy() {
       row WARN deploy "latest release $latest; cannot look up the 'deployed' or $ver image on ghcr.io"
     fi
   fi
-  for wf in server-release weekly-maintenance nightly-security infra; do
+  for wf in server-release weekly-maintenance nightly-security renovate-retry infra; do
     if ! out=$(gh run list -R "$repo" --workflow "$wf.yml" -L 1 --json status,conclusion \
       --jq '.[0] | select(. != null) | .status + " " + (.conclusion // "")' 2>/dev/null); then
       row WARN deploy "$wf: cannot list runs"

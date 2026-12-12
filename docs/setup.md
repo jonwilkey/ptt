@@ -272,7 +272,8 @@ deletion, admin bypass); and three environments:
 Admins come from the local `GITHUB_ADMIN_LOGINS` (empty means the repo owner). If the script says
 `UNKNOWN` for the fork-approval setting, set it by hand in Settings > Actions. The scheduled
 workflows (`weekly-maintenance`, `nightly-security`) are enabled by `--only workflows` later, once
-the maintenance environment, its secrets and `HC_PING_KEY` exist (4.5).
+the maintenance environment, its secrets and `HC_PING_KEY` exist (4.5). `renovate-retry` is not
+gated: it runs as soon as it is on `main` (without `HC_PING_KEY` it only skips its ping).
 
 **Warning:** anyone who can change a workflow on `main` can deploy through `maintenance` without
 approval. Keep `main` protected and the admin list short.
@@ -342,9 +343,10 @@ age-keygen -o ci-age.key                         # prints the public key age1...
 
 ### 4.5 The Healthchecks ping key secret
 
-`HC_PING_KEY` is a repository secret read by `weekly-maintenance` and `nightly-security`. Without
-it they warn and skip the ping, and the check goes down. It is pushed from the encrypted file in
-4.4 (step 4); nothing else to do here. The scheduled workflows are switched on in 6.4.
+`HC_PING_KEY` is a repository secret read by `weekly-maintenance`, `nightly-security` and
+`renovate-retry`. Without it they warn and skip the ping, and the check goes down. It is pushed
+from the encrypted file in 4.4 (step 4); nothing else to do here. The scheduled workflows are
+switched on in 6.4.
 
 ## 5. Production apply, Ansible and the first deploy
 
@@ -459,10 +461,11 @@ and the ping key must reach the server and CI.
 
 1. **Checks** (already created in 2.5; re-run to confirm or to attach new integrations):
    `scripts/healthchecks-sync.sh` (report) then `scripts/healthchecks-sync.sh --apply`.
-   It creates the six checks in `infra/healthchecks/checks.yaml` (`ptt-uptime`, `ptt-fcm`,
-   `ptt-phones`, `ptt-snapshot`, `ptt-weekly`, `ptt-security`), attaches every email integration to
-   each, and never deletes or pauses a check. Add integrations (2.5) first, or re-run to attach
-   them. If the yaml and the table in [operations.md](operations.md#healthchecksio) differ, the table wins.
+   It creates the seven checks in `infra/healthchecks/checks.yaml` (`ptt-uptime`, `ptt-fcm`,
+   `ptt-phones`, `ptt-snapshot`, `ptt-weekly`, `ptt-security`, `ptt-renovate`), attaches every
+   email integration to each, and never deletes or pauses a check. Add integrations (2.5) first,
+   or re-run to attach them. If the yaml and the table in
+   [operations.md](operations.md#healthchecksio) differ, the table wins.
 2. **Ping key.** Already encrypted and pushed in 4.4 (it lets anyone mark our checks up or down;
    treat it like the FCM key). Nothing to do here; if the pings fail, check that file and
    `HC_PING_KEY` first.
@@ -472,8 +475,9 @@ and the ping key must reach the server and CI.
    recreates `pttd`.
 4. **Seed the `deployed` tag if needed, then enable the schedule.** A deployed release creates the
    `deployed` tag; see the [operating notes](runbooks/operations.md#notes) to seed it by hand. Then:
-   `scripts/github-configure.sh --apply --only workflows` and run `weekly-maintenance` and
-   `nightly-security` once each by hand at a quiet time (the weekly run deploys).
+   `scripts/github-configure.sh --apply --only workflows` and run `weekly-maintenance`,
+   `nightly-security` and `renovate-retry` once each by hand at a quiet time (the weekly run
+   deploys).
 5. **Confirm each check goes green** (on the server, `ssh <admin>@ptt-prod`):
    `sudo docker compose -f /opt/ptt/compose.yaml logs --tail 50 pttd | grep -i -E 'healthchecks|ping'`
    must show no unset-key or `ping failed` lines. Also
@@ -487,6 +491,7 @@ and the ping key must reach the server and CI.
    | `ptt-snapshot` | after 02:00 Pacific | `sudo systemctl start ptt-snapshot.service` |
    | `ptt-weekly` | after a Monday 03:07 Pacific run | Actions > weekly-maintenance > Run workflow |
    | `ptt-security` | after the daily run | Actions > nightly-security > Run workflow |
+   | `ptt-renovate` | after the daily run (03:41 or 04:41 Pacific) | Actions > renovate-retry > Run workflow |
 
 6. **Alert test, both admins.** Send a failure ping on the server; the key is read from its file and
    passed on stdin, so it stays off the command line:

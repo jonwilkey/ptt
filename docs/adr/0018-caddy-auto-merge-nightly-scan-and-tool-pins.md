@@ -25,7 +25,8 @@ Renovate now runs on the repo. An audit found three gaps:
 3. The OpenTofu, ansible-core, ansible-lint and yamllint versions are annotated workflow `env`
    entries (`ci.yml`, `infra.yml`, `deploy-prod.yml`). Renovate groups the copies of OpenTofu and
    of ansible-core into one PR each. These PRs are never auto-merged, because they apply to
-   production.
+   production. (Amended by [ADR 0021](0021-renovate-auto-merges-tools-collections-providers.md):
+   ansible-lint and yamllint only lint in CI, so their minor and patch updates auto-merge.)
 
 ## Consequences
 

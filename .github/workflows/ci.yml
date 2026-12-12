@@ -275,7 +275,8 @@ jobs:
         run: .github/scripts/rollback-host-test.sh
 
       # weekly-maintenance's 03:07 Pacific gate, version-label parsing and base-digest refresh,
-      # the Healthchecks ping, and nightly-security's issue open/close/reopen decisions.
+      # the Healthchecks ping, nightly-security's issue open/close/reopen decisions, and
+      # renovate-retry's retry and stuck decisions.
       - name: Scheduled workflow script tests
         run: .github/scripts/scheduled-test.sh
 

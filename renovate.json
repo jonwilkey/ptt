@@ -23,11 +23,6 @@
   ],
   "packageRules": [
     {
-      "description": "sops is pinned with a sha256 next to its version in .github/scripts/install-sops.sh; the ci Ansible job fails until the hash is updated, so a reviewer must copy the new linux.amd64 hash from the release's checksums file.",
-      "matchPackageNames": ["getsops/sops"],
-      "automerge": false
-    },
-    {
       "description": "GitHub Actions, Go modules, and Dockerfile base images: auto-merge patch and minor updates (and digest pins/refreshes) when CI passes.",
       "matchManagers": ["github-actions", "gomod", "dockerfile"],
       "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
@@ -41,10 +36,40 @@
       "automerge": true
     },
     {
+      "description": "CLI tool pins (the regex custom manager: golangci-lint, sqlc, govulncheck, actionlint, Trivy, cosign, syft, Tailscale, ansible-lint, yamllint, ...): auto-merge minor and patch updates when CI passes. A lint tool whose new release flags our code fails CI, which blocks the merge. The rules below keep the pins that carry a hash or apply to production manual (ADR 0021).",
+      "matchManagers": ["custom.regex"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "Ansible Galaxy collections (infra/ansible/requirements.yml): auto-merge minor and patch updates when CI (syntax check, ansible-lint) passes. Merging an infra/** change triggers infra.yml, which waits for a person's approval of the production environment before site.yml runs, so nothing deploys unattended (ADR 0021).",
+      "matchManagers": ["ansible-galaxy"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "OpenTofu providers and modules: auto-merge minor and patch updates when CI passes; ci.yml's tofu-plan job posts the prod plan on the PR. Merging an infra/** change triggers infra.yml, which waits for a person's approval of the production environment before tofu apply, so nothing is applied unattended; bootstrap is applied by hand (ADR 0021).",
+      "matchManagers": ["terraform"],
+      "matchDepTypes": ["provider", "required_provider", "module"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
       "description": "Our own pttd image in compose.yaml: its digest is updated only by the deploy pipeline.",
       "matchManagers": ["docker-compose"],
       "matchPackageNames": ["ghcr.io/*/ptt", "ghcr.io/*/ptt/**"],
       "enabled": false
+    },
+    {
+      "description": "sops is pinned with a sha256 next to its version in .github/scripts/install-sops.sh; the ci Ansible job fails until the hash is updated, so a reviewer must copy the new linux.amd64 hash from the release's checksums file.",
+      "matchPackageNames": ["getsops/sops"],
+      "automerge": false
+    },
+    {
+      "description": "gitleaks is pinned with GITLEAKS_SHA256 next to its version in .github/workflows/ci.yml; the gitleaks job fails until the hash is updated, so a reviewer must copy the new linux_x64 hash from the release's checksums file.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["gitleaks/gitleaks"],
+      "automerge": false
     },
     {
       "description": "OpenTofu CLI pins (ci.yml, infra.yml): one PR updates every copy; a person merges because they apply to production.",
@@ -58,12 +83,6 @@
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["ansible-core"],
       "groupName": "ansible-core",
-      "automerge": false
-    },
-    {
-      "description": "ansible-lint and yamllint (ci.yml): reviewed by a person with the Ansible tooling.",
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": ["ansible-lint", "yamllint"],
       "automerge": false
     },
     {
@@ -86,8 +105,9 @@
       "enabled": false
     },
     {
-      "description": "OpenTofu/Terraform: kept current, merged by a person.",
+      "description": "required_version in the OpenTofu configs tracks the OpenTofu CLI, which applies to production: merged by a person, like the OpenTofu CLI pins. Everything else from the terraform manager that no auto-merge rule covers stays manual too.",
       "matchManagers": ["terraform"],
+      "matchDepTypes": ["required_version"],
       "automerge": false
     },
     {

@@ -38,8 +38,9 @@ with `?create=1` is not used, because it would create checks with default timing
 | `ptt-snapshot` | host systemd timer | cron `0 2 * * *`, America/Los_Angeles | 1 h | the nightly snapshot failed; body: the last lines of its output |
 | `ptt-weekly` | `weekly-maintenance` workflow | cron `0 3 * * 1`, America/Los_Angeles | 24 h | the run failed (build, scan, smoke, deploy, or rolled back) |
 | `ptt-security` | `nightly-security` workflow | cron `0 5 * * *`, America/Los_Angeles | 24 h | the scan itself failed, or there is no `deployed` tag (not a finding: findings open issues) |
+| `ptt-renovate` | `renovate-retry` workflow | cron `0 3 * * *`, America/Los_Angeles | 24 h | a Renovate PR is stuck: failing on current `main` and open over 2 days, or failing for 7 days; or the run itself failed ([renovate-retry](#renovate-retry)); body: the PRs |
 
-The two workflow checks exist because GitHub emails a failed scheduled run only to the person
+The workflow checks exist because GitHub emails a failed scheduled run only to the person
 who last edited its cron line, which is one admin. Their grace is 24 h because GitHub starts
 scheduled runs late, on a best-effort basis: in late 2026 `nightly-security` regularly started 8 h
 after its cron, and once about 22 h after it. A 3 h grace marked both checks down on most runs.
@@ -598,6 +599,33 @@ itself when its scanner stops reporting it, and the issue says which scanner and
 GitHub emails new issues to watchers, and both admins watch the repository, so a finding reaches
 both of them with no extra setup. The run pings `ptt-security` with its own success or failure;
 findings are not failures.
+
+## renovate-retry
+
+Renovate auto-merges most minor and patch updates when CI passes (`renovate.json`; spec,
+"Renovate policy"; [ADR 0021](adr/0021-renovate-auto-merges-tools-collections-providers.md)). It
+rebases a PR only on a merge conflict (`rebaseWhen: conflicted`), because rebasing on every move
+of `main` cancelled auto-merge CI over and over. So a Renovate PR that failed because of a problem
+later fixed on `main` would stay red until someone ticked its rebase/retry checkbox.
+
+`.github/workflows/renovate-retry.yml` does that once a day (11:41 UTC: 03:41 PST, 04:41 PDT, or
+manual from `main`) with `.github/scripts/renovate-retry.sh`. For each open Renovate PR:
+
+1. CI still running (a check run not completed): left alone.
+2. A check run failed, timed out or was cancelled, or a commit status failed, **and** `main` has
+   commits the PR head lacks: tick ` - [ ] <!-- rebase-check -->` in the PR body. Renovate notices
+   the edit, rebases onto `main` and CI reruns. A box already ticked is left for Renovate; a PR
+   without the box gets a warning in the run log.
+3. **Stuck**: failing and open more than 2 days while already on current `main` (a retry cannot
+   help), or failing and open more than 7 days (daily retries have not helped). The run pings
+   `ptt-renovate/fail` with the stuck PRs' numbers and titles and the run URL; with nothing
+   stuck it pings `ptt-renovate`. A run that errors pings `/fail` too.
+
+The PRs that need a person on purpose (sops and gitleaks bumps, whose pinned sha256 CI checks)
+fail until someone updates the hash, so they turn `ptt-renovate` down after 2 days as a reminder.
+The job's token has `pull-requests: write` (to edit PR bodies) and read access to checks and
+statuses; `.github/scripts/renovate-retry.sh --dry-run` prints what it would tick and ping
+without changing anything (needs `gh` signed in).
 
 ## Security scans as hard gates
 
