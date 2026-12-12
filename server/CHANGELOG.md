@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.3](https://github.com/jonwilkey/ptt/compare/server-v0.6.2...server-v0.6.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* **server:** Go 1.27.5 and golang.org/x/net v0.64.0 for govulncheck ([#213](https://github.com/jonwilkey/ptt/issues/213)) ([d2c71da](https://github.com/jonwilkey/ptt/commit/d2c71dab32d72a9100e69c3b11953483b0cea27f))
+
 ## [0.6.2](https://github.com/jonwilkey/ptt/compare/server-v0.6.1...server-v0.6.2) (2026-12-07)
 
 
