@@ -6,13 +6,14 @@ Oct 23, 2026
 
 Build a family-only Android app that recreates Nextel-style paging and push-to-talk: one tap pages a family member and opens a talk screen, their phone alerts until they tap the notification, and that tap drops them straight into a radio-style conversation. It is sideloaded (no Play Store), backed by one small server in Seattle, and must be easy for one person to keep updated and secure.
 
-The app is for "I need to talk to you soon, or right now." Less urgent messages stay in the texting apps the family already uses, so this app has no texting and keeps no history.
+The app is for "I need to talk to you soon, or right now." Less urgent messages stay in the texting apps the family already uses, so this app keeps no history. When a phone call or a text suits the conversation better than push-to-talk, a page can ask for one instead: the receiver is alerted the same way, and answering hands off to their own Phone or SMS app ([ADR 0022](adr/0022-call-and-text-pages.md)).
 
 **Goals**
 
-- Page a family member from a home-screen widget in one tap, at normal or urgent priority; the same tap opens the talk screen on the sender's phone.
+- Page a family member from a home-screen widget in two taps: the level (normal or urgent), then the kind (Talk, Call or Text). Talk opens the talk screen on the sender's phone.
 - Alert the receiver repeatedly until they answer; the sender sees Delivered and then Answered.
 - Answer with one tap on the notification, even on a locked phone, landing in a half-duplex voice session (one talker at a time) where the receiver speaks first.
+- Page for a phone call or a text instead of a talk: answering calls the sender back, or opens the receiver's SMS thread with the sender, after an unlock.
 - Encrypt audio end to end, so the server relays voice it cannot hear.
 - Keep nothing after a conversation ends: no history, recordings, or page records on the phones or the server.
 - Keep maintenance low: automated builds, updates, and monitoring.
@@ -21,7 +22,7 @@ The app is for "I need to talk to you soon, or right now." Less urgent messages 
 
 - iOS, desktop, or web clients.
 - Play Store distribution.
-- Text messages, location sharing, images, or video.
+- A messenger of our own: the app never stores or relays message text (text pages send a normal SMS, [ADR 0022](adr/0022-call-and-text-pages.md)). Also no location sharing, images, or video.
 - History of pages or conversations, on the phones or the server.
 - Offsite backups, and a standby or staging server.
 
@@ -35,8 +36,9 @@ The app is for "I need to talk to you soon, or right now." Less urgent messages 
 | Live voice | Opus audio, encrypted end to end on the phones, relayed through our server over WebSocket, half-duplex with floor control | No NAT traversal, \~0.5 s latency, simple; the server forwards only ciphertext |
 | Bad signal | Fall back to buffered clips that auto-play on arrival; clips live only in memory and are dropped when the session ends | Works when live streaming can't keep up, without storing audio |
 | Server | Single Go binary in a Docker container, SQLite, on a Seattle VPS (\~$5–6/mo) | Close to carrier exchanges; not affected by home power or ISP outages |
-| Server data | Accounts, devices, the signed family roster, and in-flight pages only; no audio, history, or message metadata | Nothing sensitive to leak, and little to back up |
-| Widget | Two buttons per family member, Page and Urgent; each sends the page and opens the talk screen | Widgets can't detect press-and-hold, and the sender's next step is always to wait and talk |
+| Server data | Accounts, devices, the signed family roster (including family phone numbers, [ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md)), and in-flight pages only; no audio, message text, history, or message metadata | Nothing sensitive to leak, and little to back up |
+| Widget | Two buttons per family member, Page and Urgent; each opens a chooser of Talk, Call or Text ([ADR 0022](adr/0022-call-and-text-pages.md)) | Widgets can't detect press-and-hold, and the second tap says what the sender wants to happen next |
+| Call and text pages | Alert exactly like a talk page; answering unlocks the phone and hands off to the phone's own dialer (`ACTION_CALL`) or SMS app (`smsto:`); the sender's text goes out as an SMS through `SmsManager` ([ADR 0022](adr/0022-call-and-text-pages.md)) | Persistent alerting for conversations better suited to a call or a text, without building a phone or messenger |
 | Admins | Both parents | No single point of failure for enrollment, approvals, or secrets |
 | Expected load | 2–6 users, \~20 sessions/day | Sizing and cost assume this |
 
@@ -50,12 +52,12 @@ A page goes from the sender's phone to `pttd`, which asks FCM to wake the receiv
 
 ## User experience
 
-Everything starts with one tap: the sender taps a button on the home-screen widget, the receiver taps the notification, and both land on the talk screen. Talking itself happens on the talk screen because widgets can't detect press-and-hold.
+Everything starts with two taps on the sender's side: a level on the home-screen widget, then a kind. For a talk page the receiver taps the notification and both land on the talk screen. Talking itself happens on the talk screen because widgets can't detect press-and-hold. Call and text pages are described under "Call and text pages" below.
 
 **Family widget (resizable, default 4x2)**
 
 - One row per family member: name, presence dot, and two buttons, **Page** and **Urgent**.
-- Either button sends the page at that level and opens the talk screen, which shows the page's progress.
+- Either button opens a small chooser for that person and level with three large buttons, **Talk**, **Call** and **Text** ([ADR 0022](adr/0022-call-and-text-pages.md)). Talk sends the page and opens the talk screen, which shows the page's progress. Call and Text are disabled unless the roster holds a phone number for both that person and the sender.
 - The widget never changes for incoming pages; those arrive as notifications.
 - A warning badge appears if the setup checklist regresses.
 
@@ -87,6 +89,16 @@ Sound, vibration and repeats are per-phone settings (Home › Settings: Alerts);
 - Answering stops the alert on all of the receiver's phones and tells the sender, whose screen shows Answered.
 - An **Acknowledged** action on the notification means "seen, can't talk yet." It stops the ringing on all of the receiver's phones, and the sender's talk screen shows Acknowledged, so they can wait, switch to Urgent, or call. The notification stays, and tapping it still answers until the page ends.
 - A missed normal page leaves a "Missed page from Dad" notification. Nothing else is kept.
+
+**Call and text pages** ([ADR 0022](adr/0022-call-and-text-pages.md))
+
+- They alert exactly like a talk page: the same levels, sounds, repeats, Acknowledged action, 15-minute timeout for normal pages, and urgent full-screen screen.
+- **Call (sender):** the page is sent at once. A status screen shows the same progress as the talk screen (Sending, Delivered, Acknowledged, Not delivered yet, No answer, Failed) and End, with no hold-to-talk. When the receiver answers it shows "Mom is calling you" and closes; the sender's phone then rings with an ordinary incoming call.
+- **Text (sender):** a compose screen takes the message. **Send** sends it as an SMS from the sender's own number, on the phone's default SMS subscription, then sends the page and shows the status screen; when the receiver answers it shows "Mom opened your text" and closes. If the SMS fails to send, the screen shows the error and no page is sent. The text exists only in the app's memory while it is composed; it is never written to the app's database or outbox and never reaches the server.
+- **Receiver:** the notification reads "Dad wants a call back" or "Dad sent you a text", and its tap (or the urgent screen's **Call back** / **Open message** button) asks Android to unlock the phone. Once it is unlocked, the app answers the page and either places a call to the sender (`ACTION_CALL`, or the prefilled dialer if the call permission is missing) or opens the conversation with the sender in the default SMS app (`smsto:`). If the unlock is cancelled, nothing is sent and the page keeps alerting.
+- Answering ends the page at once on both sides: there is no talk session. The waiting notification and the one-page-at-a-time rule apply as for talk pages.
+- A missed call or text page leaves "Missed call request from Dad" or "Missed text from Dad"; its tap still calls back or opens the thread.
+- Phone numbers come from the signed roster, set by an admin ([ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md)).
 
 **Talk screen**
 
@@ -122,10 +134,11 @@ One Kotlin app module with clear packages; the project is family-sized, so multi
 | `talk` | `TalkActivity` (can show over the lock screen) + `TalkService` (foreground, microphone type): outgoing-page progress, urgent Answer screen, WebSocket session, floor control, clip fallback |
 | `audio` | Recorder (AudioRecord + MediaCodec Opus), player (MediaCodec decode + AudioTrack), jitter buffer, in-memory transmission buffer |
 | `crypto` | Device keys, family roster verification and signing, page envelopes, per-frame audio encryption |
-| `widget` | Glance widget whose Page and Urgent buttons launch `TalkActivity`; checklist warning badge |
+| `handoff` | Call and text pages ([ADR 0022](adr/0022-call-and-text-pages.md)): the Talk/Call/Text chooser, the text compose screen and its `SmsManager` send, the sender's status screen, and `HandoffActivity` (can show over the lock screen), which unlocks, answers, and starts the dialer or SMS app |
+| `widget` | Glance widget whose Page and Urgent buttons open the chooser; checklist warning badge |
 | `data` | Room DB (contacts, roster, outbox, active page), repositories |
 | `net` | REST client, WebSocket client, auth interceptor, certificate pinning |
-| `setup` | Enrollment, permission checklist, health check, test alert, admin tools (add device, revoke device) |
+| `setup` | Enrollment, permission checklist, health check, test alert, admin tools (add device, revoke device, set a person's phone number) |
 | `update` | Self-update check and install prompt |
 
 **Alerting mechanics**
@@ -166,6 +179,8 @@ The setup screen checks each item, explains why it's needed, deep-links to the r
 | Ignore battery optimizations | Prevent Doze and OEM battery savers from delaying alerts |
 | OEM background and lock-screen settings (e.g. Samsung "Never sleeping apps", Xiaomi "Show on lock screen") | Per-manufacturer checklist with instructions; empty for the family's Pixels, kept for future phones |
 | Install unknown apps (`REQUEST_INSTALL_PACKAGES`) | Self-updates |
+| Phone calls (`CALL_PHONE`) | Answering a call page places the call back without another tap ([ADR 0022](adr/0022-call-and-text-pages.md)) |
+| SMS (`SEND_SMS`) | Sending a text page's message |
 | Foreground service types: `specialUse`, `microphone` | Alert and talk services |
 
 A **Test alert** button sends a normal and an urgent page to the same phone through the server, proving the whole path end to end, including answering from the lock screen.
@@ -193,7 +208,7 @@ One Go service, `pttd`, does everything: REST API, WebSocket audio relay, FCM se
 | `GET /v1/contacts` | Family members and presence |
 | `GET /v1/roster` | Latest signed family roster |
 | `PUT /v1/roster` | Admin devices only: publish a new signed roster (signature and version checked) |
-| `POST /v1/pages` | Send a page: `{id, to, level: normal\|urgent, session_id, envelope}`; `id` is the client UUID and idempotency key |
+| `POST /v1/pages` | Send a page: `{id, to, level: normal\|urgent, kind: talk\|call\|text, session_id, envelope}`; `id` is the client UUID and idempotency key; `kind` defaults to `talk` |
 | `GET /v1/pages/{id}` | Sender only: the page's envelope and the sender's own wrapped session key, so it can rejoin after its app was killed ([ADR 0010](adr/0010-sender-wraps-session-key-for-itself.md)) |
 | `POST /v1/pages/{id}/delivered` | Receiver's phone confirms it got the push |
 | `POST /v1/pages/{id}/acknowledge` | Receiver has seen the page but can't talk yet |
@@ -214,6 +229,7 @@ Day-to-day administration happens in the app on either admin's phone: creating e
 5. If the sender's phone isn't connected when the answer arrives, the server sends `page_answered` by FCM. Its notification reopens the talk screen, and anything the receiver already said plays as a clip.
 6. A receiver `acknowledge` stops the alert on all of the receiver's devices and tells the sender; the page stays answerable. A sender `cancel` stops the alert everywhere. Unanswered normal pages become missed after 15 min, acknowledged or not; urgent pages never time out.
 7. When the page is cancelled or missed, or its session ends, the server deletes the page row and any buffered audio. Only the page ID remains, as an idempotency tombstone for 24 h.
+8. A call or text page ([ADR 0022](adr/0022-call-and-text-pages.md)) follows steps 2, 3 and 6, but nobody joins it over WebSocket: the sender learns progress by FCM. Its first `answer` ends it at once (the sender still gets `page_answered`, and the other devices `page_cancel`), and the server refuses a `join` for it.
 
 **WebSocket protocol** (`/v1/ws`, opened by `TalkService` only while a page or session is active)
 
@@ -232,7 +248,7 @@ Day-to-day administration happens in the app on either admin's phone: creating e
 | `devices` | id, user\_id, name, token\_hash, fcm\_token, app\_version, checklist\_status, last\_seen\_at, revoked\_at, is\_test |
 | `enrollment_codes` | code\_hash, display\_name, make\_admin, created\_by\_device, expires\_at, used\_at |
 | `roster` | version, signed\_roster, signer\_device, updated\_at (latest only) |
-| `active_pages` | id (client UUID), session\_id, from\_device, to\_user, level, envelope, sender\_key (nullable, ADR 0010), state, created\_at, delivered\_at, push\_attempts |
+| `active_pages` | id (client UUID), session\_id, from\_device, to\_user, level, kind, envelope, sender\_key (nullable, ADR 0010), state, created\_at, delivered\_at, push\_attempts |
 | `page_tombstones` | id, expires\_at |
 | `audit_log` | at, actor\_device, action, detail (enrollment, revocation, roster changes, and auth failures only) |
 
@@ -256,7 +272,7 @@ Only enrolled family devices can page or talk; audio is encrypted end to end, so
 **End-to-end encryption**
 
 - Each phone has an X25519 key for receiving session keys and an Ed25519 key for signing, generated on the phone with Tink and wrapped by an Android Keystore key. Private keys never leave the phone.
-- The **family roster** lists every device (device ID, person, public keys, admin flag) with a version number. A phone accepts a new roster only if an admin device from its current roster (or, at enrollment, from the QR code) signed it and its version is higher. The server can serve the roster but cannot forge, alter, or roll it back; it also checks signatures before accepting one.
+- The **family roster** lists every device (device ID, person, public keys, admin flag) and each person's optional phone number ([ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md)) with a version number. Because the roster is signed, a server cannot redirect a call back or a text page to another number. A phone accepts a new roster only if an admin device from its current roster (or, at enrollment, from the QR code) signed it and its version is higher. The server can serve the roster but cannot forge, alter, or roll it back; it also checks signatures before accepting one.
 - Each page carries a fresh random 256-bit session key, wrapped with HPKE (RFC 9180: X25519, HKDF-SHA256, ChaCha20-Poly1305) for each of the receiver's roster devices. The envelope (page ID, session ID, sender device, level, time, wrapped keys) is signed with the sender's Ed25519 key; receivers drop pages that don't verify. The sender also wraps the key for its own device, in a separate signed object the server keeps with the page, so it can rejoin after its app was killed ([ADR 0010](adr/0010-sender-wraps-session-key-for-itself.md)).
 - Each transmission derives its own key from the session key and transmission ID (HKDF). Each frame is encrypted with AES-256-GCM, using the sequence number as the nonce and the frame header as associated data. The server cannot hear or alter audio; it can only drop or delay it.
 - Session keys live only in memory and are discarded when the session ends. There is no ratchet: someone who captured the encrypted traffic and later stole a device's private key could decrypt that device's past sessions. This is accepted for v1 because the server keeps no traffic.
@@ -470,6 +486,7 @@ The riskiest behavior is "a page reaches a sleeping phone, keeps alerting, and o
 - Fuzz test for the binary audio frame parser.
 - Android unit tests: outbox retries, alert-level policy, first-talker rule, clip-mode switching thresholds, update verification (wrong hash or signer must be rejected), crypto (envelope and frame round trips; wrong key, tampered header or frame, unsigned roster, and rolled-back roster must all be rejected).
 - Robolectric tests: notification channels, incoming-page notification contents and tap intent, widget rendering.
+- Call and text pages: server tests that `kind` must match the envelope, that `answer` ends a call or text page at once and that `join` is refused for one, and that roster `phones` are validated. Android tests for the chooser's enabled states, envelope format 2, the handoff intents, the fallback without `CALL_PHONE`, and that the composed text never reaches the database, the outbox or a request.
 - Debug builds include a test-only receiver that injects fake push payloads, so alert and answer flows can be tested on an emulator without Firebase, and a network impairment setting that adds delay and frame loss in the client's WebSocket layer.
 
 **Manual, on both family phone models (Pixel 10a and the older Pixel) before a release that touches alerting, answering, or audio**
@@ -481,6 +498,7 @@ The riskiest behavior is "a page reaches a sleeping phone, keeps alerting, and o
 - Bluetooth headset connected and disconnected mid-session.
 - After a session, confirm the app's files and cache directories hold no audio.
 - Self-update from the previous release.
+- Call and text pages, normal and urgent, to a locked phone: Call back places the call after the unlock, and Open message opens the thread with the sender in the default SMS app; the sent text appears in the sender's own thread.
 
 **Release acceptance targets**
 
@@ -494,6 +512,7 @@ The riskiest behavior is "a page reaches a sleeping phone, keeps alerting, and o
 - [ ] No duplicate pages after forced retries.
 - [ ] After a session ends, no audio or page record remains on either phone or on the server.
 - [ ] Idle battery drain from the app under 1% per day (Android battery usage screen).
+- [ ] From the notification of a call or text page on a locked phone, one tap and an unlock place the call back or open the thread with the sender.
 
 ## Milestones
 
@@ -513,6 +532,12 @@ Build in this order so paging and answering (the most valuable and riskiest part
    - Exit: a deliberately broken release rolls back automatically; a Vultr backup restores onto a scratch VPS.
 7. **Family rollout.** Enroll every phone with both parents as admins, walk each person through setup, run Test alert on each, and write a one-page "how to use it" guide in `docs/`.
    - Exit: all release acceptance targets met.
+8. **Call and text pages** ([ADR 0022](adr/0022-call-and-text-pages.md), [ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md)). First a spike on both Pixels checks that an SMS sent with `SmsManager` appears in the sender's thread and that handing off after an unlock works. Then, in this order, with each Android release installed on every phone before the next goes out:
+   1. the server (`kind`, ending on answer, roster `phones`);
+   2. the roster phone field and the admin screen for numbers;
+   3. the receiver (envelope format 2, `HandoffActivity`, `CALL_PHONE`);
+   4. the sender (chooser, compose and status screens, `SEND_SMS`).
+   - Exit: the call and text release device tests pass on both family phone models.
 
 ## Open questions
 
