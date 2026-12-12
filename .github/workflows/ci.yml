@@ -51,6 +51,10 @@ jobs:
     name: server
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    env:
+      # release-please's server release PR branch. govulncheck fails the job only on that PR
+      # (ADR 0020); everywhere else a finding is a warning.
+      SERVER_RELEASE_BRANCH: release-please--branches--main--components--server
     defaults:
       run:
         working-directory: server
@@ -89,8 +93,26 @@ jobs:
       - name: sqlc drift check
         run: make sqlc-check
 
+      # govulncheck reads the live vulnerability database, so a new advisory would turn every
+      # open PR red at once. It is a hard gate only on the server release PR; on other PRs and
+      # on pushes to main (head_ref is empty) a finding only warns (ADR 0020).
       - name: govulncheck
+        id: govulncheck
+        continue-on-error: ${{ github.head_ref != env.SERVER_RELEASE_BRANCH }}
         run: make vuln GOVULNCHECK="go run golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+
+      - name: govulncheck finding (not blocking)
+        if: steps.govulncheck.outcome == 'failure'
+        run: |
+          echo "::warning title=govulncheck::Reachable vulnerability found; it does not block this run. Once it is on main, nightly-security opens an issue for it (ADR 0014). It blocks the server release PR until fixed (ADR 0020)."
+          {
+            echo "### govulncheck found a reachable vulnerability"
+            echo
+            echo "It does not block this PR or push. Once it is on main, nightly-security opens an issue"
+            echo "for it (ADR 0014),"
+            echo "and it blocks the server release PR until it is fixed (ADR 0020)."
+            echo "See the govulncheck step's log for details."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build
         run: make build VERSION="ci-${GITHUB_SHA::12}"
@@ -288,7 +310,8 @@ jobs:
             ./
 
       # Fails on CVSS >= 7.0 (high or critical) and on unscored findings outside Go. Unscored Go
-      # advisories are warnings; govulncheck in the server job gates those by reachability.
+      # advisories are warnings; govulncheck in the server job gates those by reachability on the
+      # server release PR (ADR 0020), and nightly-security reports them.
       # A false positive is waived in osv-scanner.toml.
       - name: Fail on high or critical findings
         env:

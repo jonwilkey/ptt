@@ -606,8 +606,8 @@ image; high or critical findings fail the build."
 
 | Gate | Where it runs | Fails on |
 | --- | --- | --- |
-| `govulncheck` | `ci` / `server` (`make vuln`), a required check | any reachable vulnerability, any severity |
-| OSV-Scanner | `ci` / `osv-scanner`, a required check | CVSS 7.0 or higher, and unscored advisories outside Go. Unscored Go advisories only warn, because `govulncheck` gates them by reachability. The scan step has `continue-on-error: true` only so the next step can apply the threshold |
+| `govulncheck` | `ci` / `server` (`make vuln`), a required check | any reachable vulnerability, but only on the server release PR; elsewhere a warning ([ADR 0020](adr/0020-govulncheck-gates-only-the-server-release-pr.md)) |
+| OSV-Scanner | `ci` / `osv-scanner`, a required check | CVSS 7.0 or higher, and unscored advisories outside Go. Unscored Go advisories only warn, because `govulncheck` gates them by reachability on the server release PR ([ADR 0020](adr/0020-govulncheck-gates-only-the-server-release-pr.md)) and `nightly-security` reports them. The scan step has `continue-on-error: true` only so the next step can apply the threshold |
 | Trivy on pull requests | `ci` / `server-image`, against the `pttd:ci` image, a required check | high or critical in the image (`ignore-unfixed: false`) |
 | Trivy on releases | `server-release` / `scan`, and `weekly-maintenance` after it rebuilds, before it deploys | high or critical in the release image |
 | Waiver limits | `ci` / `waivers` runs `.github/scripts/check-waivers.py` | a waiver with no statement or reason, or a date past the limit of 30 days (`.trivyignore.yaml`) or 90 days (`osv-scanner.toml`) |
