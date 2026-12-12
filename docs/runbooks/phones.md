@@ -36,7 +36,10 @@ see [../setup.md](../setup.md) section 8). To publish an android release, see
    - If the phone shows "Waiting for an admin to approve this phone", tap "Check now". "Start over"
      forgets the setup and needs a new QR.
 5. Tap Setup (it reads "Setup, needs attention" until done). For every row that is not OK, tap
-   "Open settings", fix, and come back. The list rechecks. Rows, in order:
+   "Open settings", fix, and come back. The list rechecks. If Android refuses a permission as a
+   restricted setting (Android 13 and later restrict some permissions for apps installed from an
+   APK file), open Settings, Apps, Family PTT, the three-dot menu, "Allow restricted settings",
+   confirm, and try the row again. Rows, in order:
    - Notifications: allow.
    - Notifications on the lock screen: allow this app's notifications on the lock screen (the app can
      only guess, so check it by hand).

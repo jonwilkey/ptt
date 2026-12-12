@@ -532,7 +532,7 @@ Build in this order so paging and answering (the most valuable and riskiest part
    - Exit: a deliberately broken release rolls back automatically; a Vultr backup restores onto a scratch VPS.
 7. **Family rollout.** Enroll every phone with both parents as admins, walk each person through setup, run Test alert on each, and write a one-page "how to use it" guide in `docs/`.
    - Exit: all release acceptance targets met.
-8. **Call and text pages** ([ADR 0022](adr/0022-call-and-text-pages.md), [ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md)). First a spike on both Pixels checks that an SMS sent with `SmsManager` appears in the sender's thread and that handing off after an unlock works. Then, in this order, with each Android release installed on every phone before the next goes out:
+8. **Call and text pages** ([ADR 0022](adr/0022-call-and-text-pages.md), [ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md)). In this order, with each Android release installed on every phone before the next goes out:
    1. the server (`kind`, ending on answer, roster `phones`);
    2. the roster phone field and the admin screen for numbers;
    3. the receiver (envelope format 2, `HandoffActivity`, `CALL_PHONE`);

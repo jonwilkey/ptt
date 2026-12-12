@@ -8,7 +8,8 @@ subagents to accomplish each task and have the full spec in context. You create 
 subagents:
 
 1. implementer: receives a fully scoped task to implement with just the context needed to
-  accomplish that task
+  accomplish that task. The brief names the data shape (types and signatures) the change
+  introduces or alters, chosen by the orchestrator before the implementer writes logic
 2. reviewer: checks the implementers work, has all of the context that the orchestrator deems
   necessary to rigorously review the implementers work and ensure that it meets all requirements
 

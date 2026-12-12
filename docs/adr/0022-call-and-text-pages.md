@@ -81,10 +81,16 @@ badge like any other checklist item.
 
 - Talk pages take one more tap than before, accepted for one consistent chooser.
 - Text goes out as plain SMS, never RCS, because Android offers RCS to no app but the default SMS
-  app. There are no read receipts or typing indicators, and long messages are split. Android writes
-  an SMS sent by an app that isn't the default SMS app to the system's SMS store, so it appears in
-  the sender's own thread in whatever SMS app they use. A spike checks this on both family Pixels
-  before the sender release; if it does not hold, a new ADR reopens how the text is sent.
+  app. There are no read receipts or typing indicators, and long messages are split. Since API 19,
+  Android itself writes an SMS that an app other than the default SMS app sends with `SmsManager`
+  to the system's SMS store (the `SmsManager.sendTextMessage` reference), so it appears in the
+  sender's own thread in whatever SMS app they use. The app's minimum SDK is 29, so no spike is
+  needed.
+- Android 13 and later apply "restricted settings" to apps installed by opening an APK file, which
+  is how a phone gets the app (docs/runbooks/phones.md), and Android 15 reportedly extends them to
+  the SMS permissions. A refused `SEND_SMS` or `CALL_PHONE` request is then fixed in the app's
+  system settings with **Allow restricted settings**. The setup checklist detects the refusal and
+  says so, and phones.md describes the fix.
 - The SMS can arrive after the page. The receiver may open the thread before the message lands; it
   appears there when it arrives.
 - Handing off always unlocks the phone first, even though a talk page answers over the lock screen.
