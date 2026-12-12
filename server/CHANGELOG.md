@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.4](https://github.com/jonwilkey/ptt/compare/server-v0.6.3...server-v0.6.4) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** update module google.golang.org/api to v0.318.0 ([#200](https://github.com/jonwilkey/ptt/issues/200)) ([2dfbb46](https://github.com/jonwilkey/ptt/commit/2dfbb46eee15087868b4b22ed9ded8cdc995670f))
+
 ## [0.6.3](https://github.com/jonwilkey/ptt/compare/server-v0.6.2...server-v0.6.3) (2026-12-12)
 
 
