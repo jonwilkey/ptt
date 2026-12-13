@@ -170,7 +170,6 @@
     <string name="devices_error_failed">The device was not removed. Check the connection and try again.</string>
     <string name="devices_error_server_refused">Removed from the family list, but the server refused to revoke its token. Revoke it with pttd admin revoke.</string>
     <string name="devices_people">People</string>
-    <string name="devices_phones">Phones</string>
     <string name="devices_no_number">No number</string>
     <string name="devices_edit_number">Number</string>
     <string name="devices_number_title">Phone number for %1$s</string>

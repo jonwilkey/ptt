@@ -37,6 +37,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -279,10 +280,12 @@ fun DevicesScreen(onBack: () -> Unit) {
     val pending by remember { viewModel.pending }.collectAsState(initial = emptySet())
     val ui by viewModel.ui.collectAsState()
     var confirm by remember { mutableStateOf<RosterDevice?>(null) }
-    var editing by remember { mutableStateOf<PersonPhone?>(null) }
+    // The user id only (a plain string), so an open number editor survives a rotation.
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingId?.let { id -> view?.phones?.firstOrNull { it.userId == id } }
     // A saved or cleared number closes the editor; an error keeps it open to show why.
     LaunchedEffect(ui) {
-        if (ui.message == DevicesMessage.PHONE_SAVED || ui.message == DevicesMessage.PHONE_CLEARED) editing = null
+        if (ui.message == DevicesMessage.PHONE_SAVED || ui.message == DevicesMessage.PHONE_CLEARED) editingId = null
     }
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.devices_title), style = MaterialTheme.typography.headlineMedium)
@@ -297,7 +300,7 @@ fun DevicesScreen(onBack: () -> Unit) {
                 color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
             )
         }
-        ui.phoneError?.takeIf { editing == null }?.let {
+        ui.phoneError?.takeIf { editingId == null }?.let {
             Text(stringResource(phoneErrorMessage(it)), color = MaterialTheme.colorScheme.error)
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -305,10 +308,10 @@ fun DevicesScreen(onBack: () -> Unit) {
             items(view?.phones.orEmpty(), key = { "person-${it.userId}" }) { person ->
                 PersonRow(person, busy = ui.busy) {
                     viewModel.clearMessage()
-                    editing = person
+                    editingId = person.userId
                 }
             }
-            item { Text(stringResource(R.string.devices_phones), style = MaterialTheme.typography.titleLarge) }
+            item { Text(stringResource(R.string.devices_title), style = MaterialTheme.typography.titleLarge) }
             items(view?.roster?.devices.orEmpty(), key = { it.id }) { device ->
                 DeviceRow(device, isSelf = device.id == view?.selfId, busy = ui.busy) { confirm = device }
             }
@@ -321,7 +324,7 @@ fun DevicesScreen(onBack: () -> Unit) {
             busy = ui.busy,
             error = ui.phoneError,
             onSave = { viewModel.setPhone(person.userId, it) },
-            onDismiss = { editing = null }
+            onDismiss = { editingId = null }
         )
     }
     confirm?.let { device ->
@@ -364,11 +367,18 @@ private fun PersonRow(person: PersonPhone, busy: Boolean, onEdit: () -> Unit) {
             Text(person.displayName, style = MaterialTheme.typography.titleMedium)
             Text(person.phone ?: stringResource(R.string.devices_no_number))
         }
-        TextButton(enabled = !busy, onClick = onEdit) { Text(stringResource(R.string.devices_edit_number)) }
+        val description = stringResource(R.string.devices_number_title, person.displayName)
+        TextButton(
+            enabled = !busy,
+            onClick = onEdit,
+            modifier = Modifier.semantics { contentDescription = description }
+        ) {
+            Text(stringResource(R.string.devices_edit_number))
+        }
     }
 }
 
-/** Set, change or clear [person]'s number. Plain remember: the field holds nothing worth restoring. */
+/** Set, change or clear [person]'s number. The typed text survives a rotation. */
 @Composable
 private fun PhoneDialog(
     person: PersonPhone,
@@ -377,7 +387,7 @@ private fun PhoneDialog(
     onSave: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var number by remember(person.userId) { mutableStateOf(person.phone.orEmpty()) }
+    var number by rememberSaveable(person.userId) { mutableStateOf(person.phone.orEmpty()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.devices_number_title, person.displayName)) },

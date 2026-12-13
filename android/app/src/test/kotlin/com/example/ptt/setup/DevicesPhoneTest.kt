@@ -1,6 +1,8 @@
 package com.example.ptt.setup
 
+import com.example.ptt.crypto.Contexts
 import com.example.ptt.crypto.Roster
+import com.example.ptt.crypto.RosterDevice
 import com.example.ptt.crypto.SignedObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -137,14 +139,62 @@ class DevicesPhoneTest {
 
     @Test
     fun aPublishFailureShowsTheErrorAndLeavesTheRosterUnchanged() {
-        for (status in listOf(503, 400)) {
+        for ((attempt, status) in listOf(503, 400).withIndex()) {
             f.fake.reply("PUT", "/v1/roster", status)
             val ui = settle { vm.setPhone(other.userId, "+15555550101") }
             assertEquals(DevicesUi(phoneError = PhoneError.FAILED), ui)
+            // One PUT per attempt: nothing retries a failed publish behind the admin's back.
+            assertEquals(attempt + 1, h.puts())
         }
-        assertTrue(h.puts() >= 2)
         assertEquals(2, stored().version)
         assertNull(stored().phoneOf(other.userId))
+    }
+
+    /** A roster signed by [signer] (an admin in the roster it follows) with [phones]. */
+    private fun signed(signer: NewPhone, version: Long, devices: List<RosterDevice>, phones: Map<String, String>) =
+        signer.keys.signObject(
+            Contexts.ROSTER,
+            signer.id,
+            Roster(version, ISSUED_AT, devices.sortedBy { it.id }, phones).encodePayload()
+        ).toWire()
+
+    @Test
+    fun aStalePublishReappliesTheNumberOnTheNewerRoster() = runBlocking {
+        val admin2 = NewPhone(displayName = "Pat", admin = true)
+        h.storeRoster(3, listOf(h.self, other.entry, admin2.entry))
+        // Meanwhile another admin set this admin's number on the server (v4).
+        val selfNumber = mapOf(h.self.userId to "+15555550100")
+        f.serveRoster(signed(admin2, 4, listOf(h.self, other.entry, admin2.entry), selfNumber))
+        var puts = 0
+        f.fake.on("PUT", "/v1/roster") {
+            if (puts++ == 0) FakeServer.response(409, """{"error":"roster_stale"}""") else FakeServer.response(204)
+        }
+
+        val ui = settle { vm.setPhone(other.userId, "+15555550101") }
+
+        assertEquals(DevicesUi(message = DevicesMessage.PHONE_SAVED), ui)
+        assertEquals(2, h.puts())
+        val published = h.roster(lastPut())
+        assertEquals(5, published.version)
+        assertEquals(selfNumber + (other.userId to "+15555550101"), published.phones)
+        assertEquals(5, stored().version)
+        assertEquals(published.phones, stored().phones)
+    }
+
+    @Test
+    fun aPhoneNoLongerAnAdminPublishesNothing() = runBlocking {
+        val admin2 = NewPhone(displayName = "Pat", admin = true)
+        h.storeRoster(3, listOf(h.self, other.entry, admin2.entry))
+        // Another admin demotes this phone (v4), and this phone syncs it.
+        f.serveRoster(signed(admin2, 4, listOf(f.selfEntry(admin = false), other.entry, admin2.entry), emptyMap()))
+        f.sync.sync()
+        assertEquals(4, stored().version)
+        f.fake.reply("PUT", "/v1/roster", 204)
+
+        val ui = settle { vm.setPhone(other.userId, "+15555550101") }
+
+        assertEquals(DevicesUi(phoneError = PhoneError.NOT_ADMIN), ui)
+        assertEquals(0, h.puts())
     }
 
     @Test

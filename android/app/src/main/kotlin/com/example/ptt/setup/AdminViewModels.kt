@@ -307,7 +307,7 @@ class DevicesViewModel @Inject constructor(
     fun setPhone(userId: String, number: String?) {
         if (_ui.value.busy) return
         val wanted = number?.trim()?.takeIf { it.isNotEmpty() }
-        if (wanted != null && !E164.matches(wanted)) {
+        if (wanted != null && !Roster.isValidPhone(wanted)) {
             _ui.value = DevicesUi(phoneError = PhoneError.INVALID_NUMBER)
             return
         }
@@ -408,8 +408,5 @@ class DevicesViewModel @Inject constructor(
         const val IDLE_MS = 5_000L
         const val REFUSE_UNKNOWN_USER = "unknown_user"
         const val REFUSE_UNCHANGED = "unchanged"
-
-        /** docs/protocol.md section 4: the form a roster's phone numbers must take. */
-        val E164 = Regex("""\+[1-9][0-9]{6,14}""")
     }
 }
