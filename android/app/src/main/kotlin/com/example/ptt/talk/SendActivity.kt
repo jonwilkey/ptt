@@ -13,15 +13,12 @@ import androidx.activity.viewModels
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,13 +26,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.ptt.R
 import com.example.ptt.crypto.PageKind
-import com.example.ptt.handoff.ChooserScreen
+import com.example.ptt.handoff.ChooserCard
+import com.example.ptt.handoff.ChooserDialog
 import com.example.ptt.ui.theme.PttTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -200,19 +197,17 @@ fun SendScreen(
     onConfirm: () -> Unit,
     onClose: () -> Unit
 ) {
-    // The window is translucent (the home screen shows through): the content gets a mostly opaque backdrop.
-    // The End question is a dialog with its own surface and needs none.
-    Surface(
-        Modifier.fillMaxSize(),
-        color = if (ui is SendUi.Confirm) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
-    ) {
-        if (ui is SendUi.Choose) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding(), verticalArrangement = Arrangement.Center) {
-                ChooserScreen(request?.name, request?.level.orEmpty(), ui.options, onChoose, onClose)
-            }
-        } else {
-            SendBody(ui, onClose)
-        }
+    // The window is translucent (the home screen shows through): every state is a dialog card over the dialog's
+    // dimmed scrim, the same card as the Family screen's chooser.
+    when (ui) {
+        is SendUi.Choose -> ChooserDialog(request?.name, request?.level.orEmpty(), ui.options, onChoose, onClose)
+
+        // While the page is being stored there is nothing to close.
+        SendUi.Working -> ChooserCard(onDismiss = {}) { SendBody(ui, onClose) }
+
+        SendUi.Unlocking, is SendUi.Failed -> ChooserCard(onClose) { SendBody(ui, onClose) }
+
+        is SendUi.Confirm -> Unit
     }
     if (ui is SendUi.Confirm) {
         AlertDialog(
@@ -236,7 +231,7 @@ fun SendScreen(
 @Composable
 private fun SendBody(ui: SendUi, onClose: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+        Modifier.fillMaxWidth().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

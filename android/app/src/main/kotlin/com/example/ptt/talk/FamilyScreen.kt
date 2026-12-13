@@ -12,7 +12,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,12 +27,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.example.ptt.R
 import com.example.ptt.crypto.EnvelopePayload
 import com.example.ptt.crypto.PageKind
-import com.example.ptt.handoff.ChooserScreen
+import com.example.ptt.handoff.ChooserDialog
 import com.example.ptt.handoff.openSentPage
 
 @Composable
@@ -101,13 +99,7 @@ fun FamilyScreen(
         }
         TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
     }
-    chooser?.let {
-        Dialog(onDismissRequest = onCloseChooser) {
-            Surface(shape = MaterialTheme.shapes.extraLarge) {
-                ChooserScreen(it.person.name, it.level, it.options, onChoose, onCloseChooser)
-            }
-        }
-    }
+    chooser?.let { ChooserDialog(it.person.name, it.level, it.options, onChoose, onCloseChooser) }
     confirm?.let {
         AlertDialog(
             onDismissRequest = onDismiss,

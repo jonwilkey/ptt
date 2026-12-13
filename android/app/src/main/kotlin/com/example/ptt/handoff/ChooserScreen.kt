@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.example.ptt.R
 import com.example.ptt.crypto.EnvelopePayload
 import com.example.ptt.crypto.PageKind
@@ -33,6 +35,27 @@ fun chooserOptions(roster: Roster, selfUser: String, toUser: String): ChooserOpt
     val numbers = roster.phoneOf(toUser) != null && roster.phoneOf(selfUser) != null
     return ChooserOptions(call = numbers, text = numbers)
 }
+
+/**
+ * A card over a dimmed scrim, as a dialog: how the chooser (and the send entry point's other states) are shown on
+ * the Family screen and over the home screen alike, so the two cannot drift. [onDismiss] is Back or a tap outside.
+ */
+@Composable
+fun ChooserCard(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = MaterialTheme.shapes.extraLarge) { content() }
+    }
+}
+
+/** [ChooserScreen] in its [ChooserCard]. */
+@Composable
+fun ChooserDialog(
+    name: String?,
+    level: String,
+    options: ChooserOptions,
+    onChoose: (PageKind) -> Unit,
+    onClose: () -> Unit
+) = ChooserCard(onClose) { ChooserScreen(name, level, options, onChoose, onClose) }
 
 /**
  * The Talk / Call / Text chooser for a [level] page to [name] (null if unknown). Text stays disabled in this

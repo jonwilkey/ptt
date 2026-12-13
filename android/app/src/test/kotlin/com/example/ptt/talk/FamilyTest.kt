@@ -1,8 +1,14 @@
 package com.example.ptt.talk
 
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -278,6 +284,21 @@ class FamilyTest {
         compose.onNodeWithText("End it and page").performClick()
         assertEquals(1, dismissed)
         assertEquals(1, confirmed)
+    }
+
+    @Test
+    fun theSendEntryPointShowsTheChooserAndItsOtherStatesInTheSameDialogCard() {
+        var ui by mutableStateOf<SendUi>(SendUi.Choose(ChooserOptions(call = false, text = false)))
+        val request = SendRequest(ADMIN_USER, "urgent", "Pat")
+        compose.runOnUiThread {
+            compose.activity.setContent { SendScreen(ui, request, {}, {}, {}) }
+        }
+        // Over the home screen too, the chooser is a card in a dialog (with its scrim), like the Family screen's.
+        compose.onNodeWithText("Urgent page to Pat").assert(hasAnyAncestor(isDialog()))
+        compose.onNodeWithText("Talk").assert(hasAnyAncestor(isDialog()))
+        ui = SendUi.Failed(R.string.family_no_phones, "Pat")
+        compose.onNodeWithText("No phones for Pat.").assert(hasAnyAncestor(isDialog()))
+        compose.onNodeWithText("Close").assert(hasAnyAncestor(isDialog()))
     }
 
     @Test
