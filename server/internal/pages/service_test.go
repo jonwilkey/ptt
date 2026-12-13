@@ -481,6 +481,48 @@ func TestAnswerRaceHasOneWinner(t *testing.T) {
 	}
 }
 
+// A call or text page ends at its first answer (protocol section 6): the answer row's pushes go
+// out, the page is deleted and tombstoned, and every later answer gets page_ended.
+func TestCallOrTextPageEndsOnItsFirstAnswer(t *testing.T) {
+	for _, kind := range []Kind{KindCall, KindText} {
+		t.Run(string(kind), func(t *testing.T) {
+			f := newFixture(t)
+			// Even a sender reported live hears page_answered by FCM only: no session follows.
+			rec := &recordingNotifier{live: map[string]bool{f.ids["A"]: true}}
+			f.svc.SetNotifier(rec)
+			s1, s2 := f.ids["S1"], f.ids["S2"]
+			ctx := t.Context()
+			id := f.create(pageSpec{kind: kind})
+
+			if err := f.svc.Answer(ctx, s1, id); err != nil {
+				t.Fatalf("first answer: %v", err)
+			}
+			f.wantPushes("page_answered -> tok-A [high 900s]", "page_cancel:answered_elsewhere -> tok-S2 [high 900s]")
+			if n := f.count(`SELECT COUNT(*) FROM active_pages`); n != 0 {
+				t.Errorf("%d page rows remain", n)
+			}
+			if n := f.count(`SELECT COUNT(*) FROM page_tombstones WHERE id = ?`, id); n != 1 {
+				t.Errorf("tombstones = %d", n)
+			}
+			if len(rec.progress) != 0 || len(rec.ended) != 0 {
+				t.Errorf("notifier heard progress %v, ended %v", rec.progress, rec.ended)
+			}
+
+			// Repeats from the same device or another one find it over, and push nothing.
+			for name, d := range map[string]string{"same device": s1, "other device": s2} {
+				if err := f.svc.Answer(ctx, d, id); !errors.Is(err, ErrEnded) {
+					t.Errorf("%s answering again: %v, want ErrEnded", name, err)
+				}
+			}
+			f.wantPushes()
+
+			// No answered-page timer is left: nothing fires past the answered-page cap.
+			f.runDue(AnsweredTTL + time.Minute)
+			f.wantPushes()
+		})
+	}
+}
+
 func TestEndingLeavesOnlyATombstone(t *testing.T) {
 	f := newFixture(t)
 	id := f.create(pageSpec{})

@@ -123,17 +123,28 @@ func (f *fixture) page() page { return f.pageTo(f.samUser, "S1", "S2") }
 
 func (f *fixture) pageTo(user string, keyDevices ...string) page {
 	f.t.Helper()
+	return f.pageOfKind("", user, keyDevices...)
+}
+
+// pageOfKind creates a normal page of the given kind (empty: talk, format 1; call or text:
+// format 2) from A to the user's key devices.
+func (f *fixture) pageOfKind(kind pages.Kind, user string, keyDevices ...string) page {
+	f.t.Helper()
 	p := page{id: uuid.NewString(), session: uuid.NewString()}
 	keys := map[string]string{}
 	for _, k := range keyDevices {
 		keys[f.ids[k]] = wire.B64u.EncodeToString(make([]byte, pages.WrappedKeyBytes))
 	}
-	payload, _ := json.Marshal(map[string]any{
+	env := map[string]any{
 		"format": 1, "page_id": p.id, "session_id": p.session, "from_device": f.ids["A"],
 		"to_user": user, "level": "normal", "created_at": f.clk.Now().UnixMilli(), "keys": keys,
-	})
+	}
+	if kind != "" {
+		env["format"], env["kind"] = pages.EnvelopeFormatKind, kind
+	}
+	payload, _ := json.Marshal(env)
 	req := pages.CreateRequest{
-		ID: p.id, To: user, Level: "normal", SessionID: p.session,
+		ID: p.id, To: user, Level: "normal", Kind: kind, SessionID: p.session,
 		Envelope: signed.Sign(f.priv, f.ids["A"], signed.ContextEnvelope, payload).Encode(),
 	}
 	res, err := f.svc.Create(f.t.Context(), pages.Caller{DeviceID: f.ids["A"], UserID: f.alexUser}, req)

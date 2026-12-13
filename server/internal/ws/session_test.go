@@ -83,6 +83,21 @@ func TestJoinRules(t *testing.T) {
 	a.want("peer_left", "device_id", f.ids["S1"])
 }
 
+// A call or text page has no session (protocol section 11.4): even its sender, before any
+// answer, is refused, and the socket stays open and unjoined.
+func TestJoinRefusesACallPage(t *testing.T) {
+	f := newFixture(t)
+	call := f.pageOfKind(pages.KindCall, f.samUser, "S1", "S2")
+	a := f.connect("A")
+	a.send(map[string]any{"type": "join", "session_id": call.session})
+	a.want("error", "code", "not_found")
+
+	// The same socket may still join a talk page.
+	talk := f.page()
+	a.send(map[string]any{"type": "join", "session_id": talk.session})
+	a.want("page_state", "state", "ringing")
+}
+
 func TestJoinAfterRefusalRetriesOnTheSameSocket(t *testing.T) {
 	f := newFixture(t)
 	p := f.page()
