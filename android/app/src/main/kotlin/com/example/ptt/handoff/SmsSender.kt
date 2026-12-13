@@ -13,6 +13,7 @@ import android.telephony.SmsManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.withTimeoutOrNull
@@ -111,6 +112,8 @@ class AndroidSmsSender(private val context: Context) : SmsSender {
             manager.sendMultipartTextMessage(number, null, parts, sent, null)
             // The reason only: never the number or the text.
             awaitParts(results, parts.size).also { if (it is SmsResult.Failed) Log.w(TAG, "not sent: ${it.reason}") }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SecurityException) {
             SmsResult.Failed(SmsSender.NO_PERMISSION)
         } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
