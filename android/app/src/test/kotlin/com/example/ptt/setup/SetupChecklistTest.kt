@@ -126,9 +126,10 @@ class SetupChecklistTest {
         var urgentChannel: Boolean? = true,
         var battery: Boolean? = true,
         var install: Boolean? = true,
-        var callPhone: PermissionState = PermissionState.GRANTED
+        /** By manifest permission; any other is granted. */
+        var asked: Map<String, PermissionState> = emptyMap()
     ) : SystemProbe {
-        override fun callPhone() = callPhone
+        override fun asked(permission: String) = asked[permission] ?: PermissionState.GRANTED
         override fun notificationPermission() = notificationPermission
         override fun notificationsEnabled() = notificationsEnabled
         override fun lockScreenNotifications() = lockScreen
@@ -236,12 +237,13 @@ class SetupChecklistTest {
                 "dnd_access",
                 "battery",
                 "install_packages",
-                "call_phone"
+                "call_phone",
+                "send_sms"
             ),
             state.serverMap().keys
         )
         assertTrue(state.serverMap().values.all { it })
-        assertEquals(11, state.rows.size)
+        assertEquals(12, state.rows.size)
         assertEquals(RowStatus.INFO, state.rows.first { it.item == ChecklistItem.FOREGROUND_SERVICES }.status)
     }
 
@@ -254,29 +256,41 @@ class SetupChecklistTest {
         assertEquals(true, state.serverMap()["dnd_access"])
     }
 
-    // ---- CALL_PHONE (ADR 0022) ----
+    // ---- CALL_PHONE and SEND_SMS (ADR 0022) ----
 
-    private fun callPhoneRow(state: PermissionState) =
-        SetupChecklist(FakeProbe(callPhone = state)).evaluate().rows.first { it.item == ChecklistItem.CALL_PHONE }
+    private fun askedChecklist(item: ChecklistItem, state: PermissionState) =
+        SetupChecklist(FakeProbe(asked = mapOf(item.asks!!.permission to state))).evaluate()
 
     @Test
-    fun theCallPhoneRowIsGreenOnlyWhenGrantedAndSaysWhyOtherwise() {
-        val granted = callPhoneRow(PermissionState.GRANTED)
-        assertEquals(RowStatus.PASS, granted.status)
-        assertEquals(PermissionState.GRANTED, granted.permission)
-        for (state in listOf(PermissionState.NOT_ASKED, PermissionState.DENIED, PermissionState.RESTRICTED)) {
-            val row = callPhoneRow(state)
-            assertEquals(state.name, RowStatus.FAIL, row.status)
-            assertEquals(state, row.permission)
-            // Counted by the widget badge and reported red, like the other permissions.
-            val checklist = SetupChecklist(FakeProbe(callPhone = state)).evaluate()
-            assertTrue(checklist.hasFailures)
-            assertEquals(false, checklist.serverMap()["call_phone"])
-        }
+    fun theAskedPermissionRowsAreGreenOnlyWhenGrantedAndSayWhyOtherwise() {
+        assertEquals(Manifest.permission.CALL_PHONE, ChecklistItem.CALL_PHONE.asks?.permission)
+        assertEquals(Manifest.permission.SEND_SMS, ChecklistItem.SEND_SMS.asks?.permission)
         assertEquals(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            ChecklistLinks.intentFor(ChecklistItem.CALL_PHONE, "com.example.ptt").action
+            listOf(ChecklistItem.CALL_PHONE, ChecklistItem.SEND_SMS),
+            ChecklistItem.entries.filter { it.asks != null }
         )
+        for (item in listOf(ChecklistItem.CALL_PHONE, ChecklistItem.SEND_SMS)) {
+            val granted = askedChecklist(item, PermissionState.GRANTED).rows.first { it.item == item }
+            assertEquals(RowStatus.PASS, granted.status)
+            assertEquals(PermissionState.GRANTED, granted.permission)
+            for (state in listOf(PermissionState.NOT_ASKED, PermissionState.DENIED, PermissionState.RESTRICTED)) {
+                val checklist = askedChecklist(item, state)
+                val row = checklist.rows.first { it.item == item }
+                assertEquals("$item $state", RowStatus.FAIL, row.status)
+                assertEquals(state, row.permission)
+                // Counted by the widget badge and reported red, like the other permissions; the other row is green.
+                assertTrue(checklist.hasFailures)
+                assertEquals(false, checklist.serverMap()[item.wireKey])
+                assertEquals(1, checklist.serverMap().values.count { !it })
+            }
+            assertEquals(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                ChecklistLinks.intentFor(item, "com.example.ptt").action
+            )
+        }
+        // Each row words its own restricted case: the SMS row never sends the user to the Phone permission.
+        assertTrue(AskedPermission.SEND_SMS.restricted != AskedPermission.CALL_PHONE.restricted)
+        assertTrue(AskedPermission.SEND_SMS.denied != AskedPermission.CALL_PHONE.denied)
     }
 
     @Test
@@ -294,24 +308,31 @@ class SetupChecklistTest {
 
     @Test
     fun theRealProbeTellsNotYetAskedFromRestrictedAndGranted() {
-        val permission = Manifest.permission.CALL_PHONE
-        shadowOf(app).denyPermissions(permission)
-        assertEquals(PermissionState.NOT_ASKED, probe().callPhone())
-        PermissionRequests.record(app, permission, PermissionState.RESTRICTED)
-        assertEquals(PermissionState.RESTRICTED, probe().callPhone())
-        assertEquals(RowStatus.FAIL, status(ChecklistItem.CALL_PHONE))
-        PermissionRequests.record(app, permission, PermissionState.DENIED)
-        assertEquals(PermissionState.DENIED, probe().callPhone())
-        // Granted later from the app's info page: green, whatever the last request said.
-        shadowOf(app).grantPermissions(permission)
-        assertEquals(PermissionState.GRANTED, probe().callPhone())
-        assertEquals(RowStatus.PASS, status(ChecklistItem.CALL_PHONE))
-        // Revoked after being seen granted: the old refusal was forgotten, so it reads not yet asked.
-        shadowOf(app).denyPermissions(permission)
-        assertEquals(PermissionState.NOT_ASKED, probe().callPhone())
-        // A recorded GRANTED that no longer holds is not trusted either.
-        PermissionRequests.record(app, permission, PermissionState.GRANTED)
-        assertEquals(PermissionState.NOT_ASKED, probe().callPhone())
+        for (item in listOf(ChecklistItem.CALL_PHONE, ChecklistItem.SEND_SMS)) {
+            val permission = item.asks!!.permission
+            shadowOf(app).denyPermissions(permission)
+            assertEquals(PermissionState.NOT_ASKED, probe().asked(permission))
+            PermissionRequests.record(app, permission, PermissionState.RESTRICTED)
+            assertEquals(PermissionState.RESTRICTED, probe().asked(permission))
+            assertEquals(RowStatus.FAIL, status(item))
+            PermissionRequests.record(app, permission, PermissionState.DENIED)
+            assertEquals(PermissionState.DENIED, probe().asked(permission))
+            // Granted later from the app's info page: green, whatever the last request said.
+            shadowOf(app).grantPermissions(permission)
+            assertEquals(PermissionState.GRANTED, probe().asked(permission))
+            assertEquals(RowStatus.PASS, status(item))
+            // Revoked after being seen granted: the old refusal was forgotten, so it reads not yet asked.
+            shadowOf(app).denyPermissions(permission)
+            assertEquals(PermissionState.NOT_ASKED, probe().asked(permission))
+            // A recorded GRANTED that no longer holds is not trusted either.
+            PermissionRequests.record(app, permission, PermissionState.GRANTED)
+            assertEquals(PermissionState.NOT_ASKED, probe().asked(permission))
+        }
+        // One permission's record never colours the other's row.
+        shadowOf(app).denyPermissions(Manifest.permission.CALL_PHONE)
+        PermissionRequests.record(app, Manifest.permission.SEND_SMS, PermissionState.RESTRICTED)
+        assertEquals(PermissionState.NOT_ASKED, probe().asked(Manifest.permission.CALL_PHONE))
+        assertEquals(PermissionState.RESTRICTED, probe().asked(Manifest.permission.SEND_SMS))
     }
 
     @Test

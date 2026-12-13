@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,10 +58,7 @@ fun ChooserDialog(
     onClose: () -> Unit
 ) = ChooserCard(onClose) { ChooserScreen(name, level, options, onChoose, onClose) }
 
-/**
- * The Talk / Call / Text chooser for a [level] page to [name] (null if unknown). Text stays disabled in this
- * build whatever [options] says: its compose screen comes later.
- */
+/** The Talk / Call / Text chooser for a [level] page to [name] (null if unknown). */
 @Composable
 fun ChooserScreen(
     name: String?,
@@ -77,12 +75,35 @@ fun ChooserScreen(
         Text(title(name, level), style = MaterialTheme.typography.headlineSmall)
         ChoiceButton(R.string.chooser_talk, options.talk) { onChoose(PageKind.TALK) }
         ChoiceButton(R.string.chooser_call, options.call) { onChoose(PageKind.CALL) }
-        ChoiceButton(R.string.chooser_text, enabled = false) { onChoose(PageKind.TEXT) }
-        if (!options.call) {
+        ChoiceButton(R.string.chooser_text, options.text) { onChoose(PageKind.TEXT) }
+        if (!options.call || !options.text) {
             Text(stringResource(R.string.chooser_no_numbers), style = MaterialTheme.typography.bodyMedium)
         }
         TextButton(onClick = onClose) { Text(stringResource(R.string.devices_cancel)) }
     }
+}
+
+/**
+ * "End the current page?", asked before a new page replaces the live one with [peerName] (null if unknown): the
+ * one wording for the Family screen, the send entry point and the compose screen.
+ */
+@Composable
+fun EndPageDialog(peerName: String?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.family_confirm_title)) },
+        text = {
+            Text(
+                if (peerName != null) {
+                    stringResource(R.string.family_confirm_text, peerName)
+                } else {
+                    stringResource(R.string.family_confirm_text_unknown)
+                }
+            )
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.family_confirm_yes)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.devices_cancel)) } }
+    )
 }
 
 @Composable

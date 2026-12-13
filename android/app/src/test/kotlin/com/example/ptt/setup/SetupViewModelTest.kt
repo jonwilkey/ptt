@@ -50,7 +50,8 @@ class SetupViewModelTest {
         override fun ignoringBatteryOptimizations() = read()
         override fun canInstallPackages() = read()
         override fun urgentChannelBypassesDnd() = read()
-        override fun callPhone() = if (read() == true) PermissionState.GRANTED else PermissionState.NOT_ASKED
+        override fun asked(permission: String) =
+            if (read() == true) PermissionState.GRANTED else PermissionState.NOT_ASKED
     }
 
     @Test
