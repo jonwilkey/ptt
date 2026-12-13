@@ -57,7 +57,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  * - [TalkIntents.EXTRA_PAGE_ID]: the page.
  * - [EXTRA_MODE]: [MODE_ANSWER] (the notification's tap or its button: unlock, answer and hand off at once),
  *   [MODE_INCOMING] (the urgent full-screen intent: show the page with its button, which does that) or
- *   [MODE_MISSED] (a Missed notification's tap: the page has ended, so unlock and hand off only).
+ *   [MODE_MISSED] (a Missed or Answered notification's tap: the page has ended, so unlock and hand off only).
  * - [EXTRA_KIND]: the page's kind, `call` or `text`.
  * - [EXTRA_FROM_USER]: the sender's user id; the number is looked up in this phone's verified roster at the tap.
  * - [TalkIntents.EXTRA_CALLER_NAME]: the sender's name from the verified roster, display only.
@@ -191,33 +191,52 @@ class HandoffActivity : ComponentActivity() {
         if (!incoming) {
             // A tap goes straight to the unlock. requestDismissKeyguard needs the activity showing and focused:
             // asked any earlier, while the lock screen is still closing its shade, Android cancels it at once.
+            // Only once, and not if the button was already pressed (no second prompt after a cancel).
             lifecycleScope.launch {
                 lifecycle.withResumed {}
                 focused.first { it }
-                go(page, answering, finishOnCancel = true)
+                if (!tried) go(page, answering, finishOnCancel = true)
             }
         }
         if (answering) {
+            // The page ended (missed, cancelled, answered elsewhere): close, now or when the unlock in progress
+            // returns. go() then answers and hands off nothing; the Missed notice, if any, still hands off.
             lifecycleScope.launch {
                 pageEvents.filter { it is PageEvent.Ended && it.pageId == page.pageId }.first()
+                ended = true
                 if (!busy) finish()
             }
         }
     }
 
+    /** The page ended while this screen was up ([PageEvent.Ended]). */
+    private var ended = false
+
+    /** Set by the first [go], so the automatic unlock never follows a manual one. */
+    private var tried = false
+
     private fun go(page: HandoffPage, answering: Boolean, finishOnCancel: Boolean) {
         if (busy) return
         busy = true
+        tried = true
         lifecycleScope.launch {
             val handoff = requireNotNull(handoffFor(page.kind, page.fromUser, heldRoster()))
             val canCall = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
             val keyguard = ActivityKeyguard(this@HandoffActivity)
             val pageId = page.pageId.takeIf { answering }
-            val started = answerAndHandOff(pageId, handoff.intent(canCall), keyguard, answerer::answer) {
-                start(handoff, it)
+            // If the process dies between the enqueue and the start, the answer still goes out (the outbox is
+            // durable) but no dialer or SMS app opens; the alert has stopped and nothing re-offers the handoff.
+            // A narrow window (milliseconds), accepted: the sender sees the answer and can call again.
+            // Set when the unlock succeeded but the page had ended meanwhile (ended can come from the local
+            // 15-minute timer, which sends no PageEvent).
+            var over = false
+            val answer: suspend (String) -> Boolean = { id ->
+                (!ended && answerer.answerIfLive(id)).also { over = !it }
             }
+            val started = answerAndHandOff(pageId, handoff.intent(canCall), keyguard, answer) { start(handoff, it) }
             busy = false
-            if (started || finishOnCancel) finish()
+            val done = started || over || ended
+            if (done || finishOnCancel) finish()
         }
     }
 

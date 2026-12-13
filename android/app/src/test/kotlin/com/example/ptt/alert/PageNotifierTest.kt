@@ -397,6 +397,12 @@ class PageNotifierTest {
     }
 
     @Test
+    fun anAnsweredCallPageNeverOpensTheTalkScreenAndOnlyHandsOffAgain() {
+        notifier.answered(normal.copy(kind = PageKind.CALL))
+        shadowOf(posted().contentIntent).savedIntent.assertHandoff(HandoffIntents.MODE_MISSED, PageKind.CALL)
+    }
+
+    @Test
     fun theForegroundNoticeOfACallPageOpensItsHandoff() {
         val tap = shadowOf(AlertService.notification(app, urgent.copy(kind = PageKind.CALL)).contentIntent).savedIntent
         tap.assertHandoff(HandoffIntents.MODE_INCOMING, PageKind.CALL)

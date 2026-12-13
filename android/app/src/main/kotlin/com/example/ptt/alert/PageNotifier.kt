@@ -86,10 +86,13 @@ class PageNotifier(private val context: Context) : PageNotices {
 
     override fun answered(page: IncomingPage) {
         val name = page.fromName ?: context.getString(R.string.unknown_caller)
+        // An answered call or text page has ended: its tap only hands off again (no second answer), never the
+        // talk screen.
+        val mode = if (page.kind.handsOff) HandoffIntents.MODE_MISSED else TalkIntents.MODE_ANSWER
         val notification = base(AlertChannels.STATUS)
             .setContentTitle(context.getString(R.string.notif_answered_title))
             .setContentText(context.getString(R.string.notif_answered_text, name))
-            .setContentIntent(talk(page.pageId, TalkIntents.MODE_ANSWER, page.fromName))
+            .setContentIntent(open(page, mode))
             .build()
         notify(page.pageId, notification)
     }

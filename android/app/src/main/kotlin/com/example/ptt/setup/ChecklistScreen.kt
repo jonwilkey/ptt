@@ -20,7 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -83,7 +83,8 @@ private fun CallPhoneRow(row: ChecklistRow, onChanged: () -> Unit, onOpen: () ->
     val activity = LocalActivity.current
     val permission = Manifest.permission.CALL_PHONE
     val rationale = { activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, permission) } == true }
-    var rationaleBefore by remember { mutableStateOf(false) }
+    // Saved: the result can arrive in a new activity (rotation, or process death behind the dialog).
+    var rationaleBefore by rememberSaveable { mutableStateOf(false) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val outcome = PermissionRequests.outcome(granted, rationaleBefore, rationale())
         PermissionRequests.record(context, permission, outcome)

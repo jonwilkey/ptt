@@ -211,6 +211,9 @@ Measured as, per model, with the receiver locked (screen off) unless a case says
 - [ ] Unlocked phone: the tap goes straight to the dialer or SMS app (no unlock prompt).
 - [ ] Cancel the unlock (Back on the PIN screen): nothing is sent, the page keeps ringing, and the
   sender still sees it as not answered. Tapping again offers the unlock again.
+- [ ] Page ends while the PIN screen is up: tap Call back, then have the sender press End before you
+  unlock. After the unlock no call is placed and no answer is sent; "Page cancelled" (or, for a
+  missed page, "Missed call request from <name>") stays.
 - [ ] Without `CALL_PHONE` (Settings, Apps, Family PTT, Permissions, Phone, Don't allow): Call back
   opens the dialer with the sender's number filled in, and the call is not placed until you press
   call. The setup checklist's Phone calls row is red and the widget shows the warning badge.

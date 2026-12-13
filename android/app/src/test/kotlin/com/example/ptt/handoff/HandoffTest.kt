@@ -122,20 +122,37 @@ class HandoffTest {
 
     // --- the answer path, with a fake keyguard ---
 
-    private class FakeKeyguard(override var isLocked: Boolean, private val unlocks: Boolean) : KeyguardGate {
+    /** [whileUp] runs while the unlock prompt would be showing, e.g. the page ending meanwhile. */
+    private class FakeKeyguard(
+        override var isLocked: Boolean,
+        private val unlocks: Boolean,
+        private val whileUp: suspend () -> Unit = {}
+    ) : KeyguardGate {
         var asked = 0
 
         override suspend fun dismiss(): Boolean {
             asked++
+            whileUp()
             if (unlocks) isLocked = false
             return unlocks
         }
     }
 
-    private class Steps {
+    private class Steps(private val live: Boolean = true) {
         val log = mutableListOf<String>()
-        val answer: suspend (String) -> Unit = { log += "answer:$it" }
+        val answer: suspend (String) -> Boolean = {
+            log += "answer:$it"
+            live
+        }
         val start: (Intent) -> Unit = { log += "start:${it.action}" }
+    }
+
+    @Test
+    fun aPageThatEndedDuringTheUnlockStartsNothing() = runBlocking {
+        val keyguard = FakeKeyguard(isLocked = true, unlocks = true)
+        val steps = Steps(live = false)
+        assertFalse(answerAndHandOff(PAGE, Handoff.Call(NUMBER).intent(true), keyguard, steps.answer, steps.start))
+        assertEquals(listOf("answer:$PAGE"), steps.log)
     }
 
     @Test
@@ -190,7 +207,7 @@ class HandoffTest {
         db.close()
     }
 
-    private class Rig(val engine: AlertEngine, val repo: ActivePageRepository)
+    private class Rig(val engine: AlertEngine, val repo: ActivePageRepository, val outbox: Outbox)
 
     private suspend fun TestScope.ringingCallPage(): Rig {
         val clock = VirtualClock { currentTime }
@@ -214,20 +231,20 @@ class HandoffTest {
         keys.put(PAGE, ByteArray(32) { 1 })
         engine.start(IncomingPage(PAGE, "urgent", SENDER, "Mom", "session", PageKind.CALL))
         runCurrent()
-        return Rig(engine, repo)
+        return Rig(engine, repo, outbox)
     }
 
     @Test
     fun anUnlockEnqueuesTheAnswerAndStopsTheAlertBeforeTheHandoffStarts() = runTest {
         val rig = ringingCallPage()
-        val answerer = HandoffAnswerer(rig.engine, keys)
+        val answerer = HandoffAnswerer(rig.engine)
         var queuedAtStart: List<OutboxKind>? = null
         var alertingAtStart: Boolean? = null
         val started = answerAndHandOff(
             PAGE,
             Handoff.Call(NUMBER).intent(canCall = true),
             FakeKeyguard(isLocked = true, unlocks = true),
-            answerer::answer
+            answerer::answerIfLive
         ) {
             queuedAtStart = runBlocking { db.outboxDao().all() }.map { row -> row.kind }
             alertingAtStart = rig.engine.isAlerting
@@ -237,21 +254,54 @@ class HandoffTest {
         assertEquals(false, alertingAtStart)
         assertFalse(service.running)
         assertEquals(1, notices.count("clear:$PAGE"))
-        // No session follows: the key goes, so the answered row cannot block the next page.
-        assertFalse(keys.has(PAGE))
+        // Until the server takes the answer, the row and key stay: a duplicate push is still this answered page.
+        assertTrue(keys.has(PAGE))
         assertEquals("answered", rig.repo.current()?.state)
+        // Accepted: a call page ends with its answer, so the row and the session key go.
+        rig.outbox.drain()
+        runCurrent()
+        assertFalse(keys.has(PAGE))
+        assertNull(rig.repo.current())
+    }
+
+    @Test
+    fun anAcceptedAnswerToATalkPageKeepsItsRowAndKey() = runTest {
+        val rig = ringingCallPage()
+        rig.repo.start(PAGE, PageRole.RECEIVER, "session", SENDER, "urgent", "ringing", PageKind.TALK)
+        rig.engine.answer(PAGE)
+        rig.outbox.drain()
+        runCurrent()
+        assertTrue(keys.has(PAGE))
+        assertEquals("answered", rig.repo.current()?.state)
+    }
+
+    @Test
+    fun aPageThatIsMissedWhileTheUnlockIsUpIsNotAnsweredAndKeepsItsMissedNotice() = runTest {
+        val rig = ringingCallPage()
+        val answerer = HandoffAnswerer(rig.engine)
+        var startedIntent = false
+        val keyguard = FakeKeyguard(isLocked = true, unlocks = true) { rig.engine.miss(PAGE) }
+        val started = answerAndHandOff(PAGE, Handoff.Call(NUMBER).intent(true), keyguard, answerer::answerIfLive) {
+            startedIntent = true
+        }
+        assertFalse(started)
+        assertFalse(startedIntent)
+        assertEquals(emptyList<OutboxKind>(), db.outboxDao().all().map { it.kind })
+        // The Missed notice stays (no clear after it), and its tap hands off from the receiver's roster.
+        assertEquals("missed:$PAGE:Mom:call:$SENDER", notices.events.last())
+        assertEquals(0, notices.count("clear:"))
     }
 
     @Test
     fun aCancelledUnlockLeavesThePageAlertingWithNothingQueued() = runTest {
         val rig = ringingCallPage()
-        val answerer = HandoffAnswerer(rig.engine, keys)
+        val answerer = HandoffAnswerer(rig.engine)
         var startedIntent = false
         val started = answerAndHandOff(
             PAGE,
             Handoff.Call(NUMBER).intent(canCall = true),
             FakeKeyguard(isLocked = true, unlocks = false),
-            answerer::answer
+            answerer::answerIfLive
         ) { startedIntent = true }
         assertFalse(started)
         assertFalse(startedIntent)

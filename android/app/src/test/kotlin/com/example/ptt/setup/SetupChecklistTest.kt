@@ -287,7 +287,9 @@ class SetupChecklistTest {
         // The user's second refusal: no rationale after, but there was one before, so the dialog did show.
         assertEquals(PermissionState.DENIED, PermissionRequests.outcome(false, true, false))
         // Refused with no rationale before or after: the dialog never showed (restricted settings).
-        assertEquals(PermissionState.RESTRICTED, PermissionRequests.outcome(false, false, false))
+        assertEquals(PermissionState.RESTRICTED, PermissionRequests.outcome(false, false, false, true))
+        // Below Android 13 there are no restricted settings: such a refusal is the user's.
+        assertEquals(PermissionState.DENIED, PermissionRequests.outcome(false, false, false, false))
     }
 
     @Test
@@ -304,9 +306,11 @@ class SetupChecklistTest {
         shadowOf(app).grantPermissions(permission)
         assertEquals(PermissionState.GRANTED, probe().callPhone())
         assertEquals(RowStatus.PASS, status(ChecklistItem.CALL_PHONE))
-        // Revoked again after a grant: a recorded GRANTED is not trusted, so it reads not yet asked.
-        PermissionRequests.record(app, permission, PermissionState.GRANTED)
+        // Revoked after being seen granted: the old refusal was forgotten, so it reads not yet asked.
         shadowOf(app).denyPermissions(permission)
+        assertEquals(PermissionState.NOT_ASKED, probe().callPhone())
+        // A recorded GRANTED that no longer holds is not trusted either.
+        PermissionRequests.record(app, permission, PermissionState.GRANTED)
         assertEquals(PermissionState.NOT_ASKED, probe().callPhone())
     }
 

@@ -6,7 +6,6 @@ import androidx.core.net.toUri
 import com.example.ptt.alert.AlertEngine
 import com.example.ptt.crypto.PageKind
 import com.example.ptt.crypto.Roster
-import com.example.ptt.push.SessionKeys
 import javax.inject.Inject
 
 /**
@@ -48,14 +47,16 @@ fun Handoff.intent(canCall: Boolean): Intent = when (this) {
 /**
  * The `answer` step of [answerAndHandOff]: the same answer as a talk page's ([AlertEngine.answer]: stop the
  * alert, clear the notification, enqueue `answer`, row `answered`, which also keeps a second tap from sending it
- * again). A call or text page ends with its answer (protocol section 8) and no session follows, so its session
- * key goes at once: the answered row is then an orphan the next page replaces (ActivePageRules) instead of
- * blocking it for 16 minutes.
+ * again), but only for a page this phone still rings or holds acknowledged. A page that ended while the unlock
+ * was up (missed, cancelled, answered elsewhere) is not answered, and its "Missed ..." or "Answered on another
+ * phone" notice is left alone. Once the server takes the answer, [AlertEngine] drops the row and session key.
  */
-class HandoffAnswerer @Inject constructor(private val engine: AlertEngine, private val sessionKeys: SessionKeys) {
-    suspend fun answer(pageId: String) {
+class HandoffAnswerer @Inject constructor(private val engine: AlertEngine) {
+    /** Answers [pageId] and returns true, or returns false (doing nothing) if the page has ended. */
+    suspend fun answerIfLive(pageId: String): Boolean {
+        if (!engine.knows(pageId)) return false
         engine.answer(pageId)
-        sessionKeys.clear(pageId)
+        return true
     }
 }
 
@@ -75,18 +76,19 @@ interface KeyguardGate {
  * The receiver's answer path for a call or text page: unlock, then answer, then hand off, in that order. On a
  * locked phone it first asks to unlock; if the unlock is cancelled or fails, nothing is answered and nothing
  * starts, so the page keeps alerting. On success, [answer] enqueues the page's `answer` (and stops the alert)
- * for [pageId], then [start] starts [handoff] (from [Handoff.intent]). A missed page passes a null [pageId]: it
- * has ended, so there is nothing to answer, only the handoff. Returns true if the handoff started.
+ * for [pageId], then [start] starts [handoff] (from [Handoff.intent]). [answer] returns false if the page ended
+ * while the unlock was up: then nothing starts either. A missed page passes a null [pageId]: it has ended, so
+ * there is nothing to answer, only the handoff. Returns true if the handoff started.
  */
 suspend fun answerAndHandOff(
     pageId: String?,
     handoff: Intent,
     keyguard: KeyguardGate,
-    answer: suspend (String) -> Unit,
+    answer: suspend (String) -> Boolean,
     start: (Intent) -> Unit
 ): Boolean {
-    if (keyguard.isLocked && !keyguard.dismiss()) return false
-    if (pageId != null) answer(pageId)
-    start(handoff)
-    return true
+    val unlocked = !keyguard.isLocked || keyguard.dismiss()
+    val go = unlocked && (pageId == null || answer(pageId))
+    if (go) start(handoff)
+    return go
 }

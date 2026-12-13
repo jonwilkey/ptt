@@ -86,10 +86,20 @@ object PermissionRequests {
      * with no rationale before or after means no dialog showed (restricted). The user's second refusal (rationale
      * before, none after) is [PermissionState.DENIED]: Settings grants it, with no restricted step.
      */
-    fun outcome(granted: Boolean, rationaleBefore: Boolean, rationaleAfter: Boolean): PermissionState = when {
+    fun outcome(
+        granted: Boolean,
+        rationaleBefore: Boolean,
+        rationaleAfter: Boolean,
+        /** Restricted settings exist from Android 13; below it a refusal with no dialog is the user's. */
+        restrictedSettings: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    ): PermissionState = when {
         granted -> PermissionState.GRANTED
-        rationaleBefore || rationaleAfter -> PermissionState.DENIED
+        rationaleBefore || rationaleAfter || !restrictedSettings -> PermissionState.DENIED
         else -> PermissionState.RESTRICTED
+    }
+
+    fun forget(context: Context, permission: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { remove(permission) }
     }
 
     fun record(context: Context, permission: String, state: PermissionState) {
@@ -148,9 +158,15 @@ class AndroidSystemProbe(private val context: Context) : SystemProbe {
     override fun urgentChannelBypassesDnd(): Boolean? =
         read { notifications?.getNotificationChannel(AlertChannels.PAGE_URGENT)?.canBypassDnd() }
 
-    /** A recorded GRANTED that no longer holds (revoked in Settings) reads as not yet asked. */
+    /**
+     * Seen granted, the record of the last request is forgotten, so a later revoke in Settings reads as not yet
+     * asked rather than an old RESTRICTED or DENIED. A recorded GRANTED that no longer holds reads the same.
+     */
     override fun callPhone(): PermissionState {
-        if (granted(Manifest.permission.CALL_PHONE) == true) return PermissionState.GRANTED
+        if (granted(Manifest.permission.CALL_PHONE) == true) {
+            read { PermissionRequests.forget(context, Manifest.permission.CALL_PHONE) }
+            return PermissionState.GRANTED
+        }
         val recorded = read { PermissionRequests.recorded(context, Manifest.permission.CALL_PHONE) }
         return recorded?.takeIf { it != PermissionState.GRANTED } ?: PermissionState.NOT_ASKED
     }

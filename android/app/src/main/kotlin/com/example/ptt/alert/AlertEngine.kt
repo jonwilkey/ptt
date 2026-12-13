@@ -77,11 +77,29 @@ class AlertEngine(
         devices.volume.restoreLeftover()
         // Likewise an ongoing page notification of a dead process: nothing here knows that page.
         notices.dropLeftovers()
-        // For the life of the app, not of a screen: a final refusal of this phone's answer leaves nothing to keep.
+        // For the life of the app, not of a screen: a final refusal of this phone's answer leaves nothing to keep,
+        // and nor does an accepted answer to a call or text page.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            outbox.outcomes.filter { it.kind == OutboxKind.ANSWER && it.result is OutboxOutcome.Result.Rejected }
-                .collect { answerRefused(it.pageId) }
+            outbox.outcomes.filter { it.kind == OutboxKind.ANSWER }.collect {
+                when (it.result) {
+                    is OutboxOutcome.Result.Rejected -> answerRefused(it.pageId)
+                    is OutboxOutcome.Result.Sent -> answerAccepted(it.pageId)
+                    else -> Unit
+                }
+            }
         }
+    }
+
+    /**
+     * The server took this phone's `answer`. A call or text page ends with it (protocol section 8) and no session
+     * follows, so its receiver row and session key go now; until then they stay, so a re-push of the page is
+     * still recognised as the one already answered. A talk page keeps both for its session.
+     */
+    private suspend fun answerAccepted(pageId: String) {
+        val row = guardedOrNull("answer accepted") { activePage.current() }
+            ?.takeIf { it.pageId == pageId && it.role == PageRole.RECEIVER && it.kind.handsOff } ?: return
+        sessionKeys.clear(row.pageId)
+        guarded("answer accepted end") { activePage.end(pageId) }
     }
 
     /**
