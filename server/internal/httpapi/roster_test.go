@@ -68,9 +68,14 @@ func rosterPayload(version int64, entries ...map[string]any) []byte {
 
 // rosterPayload2 builds a format 2 payload: rosterPayload plus phones.
 func rosterPayload2(version int64, phones map[string]string, entries ...map[string]any) []byte {
+	return editPayload(rosterPayload(version, entries...), func(m map[string]any) { m["format"], m["phones"] = 2, phones })
+}
+
+// editPayload decodes payload's top-level object, applies edit, and re-encodes it.
+func editPayload(payload []byte, edit func(map[string]any)) []byte {
 	var m map[string]any
-	_ = json.Unmarshal(rosterPayload(version, entries...), &m)
-	m["format"], m["phones"] = 2, phones
+	_ = json.Unmarshal(payload, &m)
+	edit(m)
 	b, _ := json.Marshal(m)
 	return b
 }
@@ -203,6 +208,21 @@ func TestRosterRejections(t *testing.T) {
 		}, 400, "roster_invalid"},
 		{"format 2 phone of unlisted user", admin, func() any {
 			return signRoster(admin, rosterPayload2(6, map[string]string{late.UserID: "+15555550100"}, admin.entry(), sam.entry(), ann.entry()))
+		}, 400, "roster_invalid"},
+		{"format 1 with phones", admin, func() any {
+			p := rosterPayload2(6, map[string]string{admin.UserID: "+15555550100"}, admin.entry(), sam.entry(), ann.entry())
+			return signRoster(admin, editPayload(p, func(m map[string]any) { m["format"] = 1 }))
+		}, 400, "roster_invalid"},
+		{"format 2 without phones", admin, func() any {
+			p := rosterPayload(6, admin.entry(), sam.entry(), ann.entry())
+			return signRoster(admin, editPayload(p, func(m map[string]any) { m["format"] = 2 }))
+		}, 400, "roster_invalid"},
+		{"format 2 with empty phones", admin, func() any {
+			return signRoster(admin, rosterPayload2(6, map[string]string{}, admin.entry(), sam.entry(), ann.entry()))
+		}, 400, "roster_invalid"},
+		{"format 2 unknown key", admin, func() any {
+			p := rosterPayload2(6, map[string]string{admin.UserID: "+15555550100"}, admin.entry(), sam.entry(), ann.entry())
+			return signRoster(admin, editPayload(p, func(m map[string]any) { m["extra"] = 1 }))
 		}, 400, "roster_invalid"},
 		{"payload not json", admin, func() any { return signRoster(admin, []byte("nope")) }, 400, "roster_invalid"},
 		{"bad signature", admin, func() any {

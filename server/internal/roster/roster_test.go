@@ -132,6 +132,10 @@ func TestParseFormat2(t *testing.T) {
 		{"Phones key", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"phones"`, `"Phones"`, 1)), `unexpected key "Phones"`},
 		{"format 3", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"format":3`, 1)), `unsupported format 3`},
 		{"format as string", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"format":"2"`, 1)), `cannot unmarshal`},
+		// The loose format read takes the last "format"; StrictObject then rejects the payload.
+		{"repeated format", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"format":1,"format":2`, 1)), `duplicate key "format"`},
+		{"Format key", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"Format":2,"format":1`, 1)), `unexpected key "Format"`},
+		{"format 2.0", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"format":2.0`, 1)), `cannot unmarshal`},
 	}
 	for _, c := range bad {
 		t.Run(c.name, func(t *testing.T) {
