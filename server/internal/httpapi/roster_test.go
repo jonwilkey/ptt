@@ -66,6 +66,15 @@ func rosterPayload(version int64, entries ...map[string]any) []byte {
 	return b
 }
 
+// rosterPayload2 builds a format 2 payload: rosterPayload plus phones.
+func rosterPayload2(version int64, phones map[string]string, entries ...map[string]any) []byte {
+	var m map[string]any
+	_ = json.Unmarshal(rosterPayload(version, entries...), &m)
+	m["format"], m["phones"] = 2, phones
+	b, _ := json.Marshal(m)
+	return b
+}
+
 func signRoster(signer member, payload []byte) signed.Wire {
 	return signed.Sign(signer.priv, signer.DeviceID, signed.ContextRoster, payload).Encode()
 }
@@ -191,6 +200,9 @@ func TestRosterRejections(t *testing.T) {
 			m["extra"] = 1
 			b, _ := json.Marshal(m)
 			return signRoster(admin, b)
+		}, 400, "roster_invalid"},
+		{"format 2 phone of unlisted user", admin, func() any {
+			return signRoster(admin, rosterPayload2(6, map[string]string{late.UserID: "+15555550100"}, admin.entry(), sam.entry(), ann.entry()))
 		}, 400, "roster_invalid"},
 		{"payload not json", admin, func() any { return signRoster(admin, []byte("nope")) }, 400, "roster_invalid"},
 		{"bad signature", admin, func() any {
@@ -347,5 +359,32 @@ func TestRosterNotifierAndConcurrency(t *testing.T) {
 	defer n.mu.Unlock()
 	if len(n.versions) != 2 || n.versions[0] != 1 || n.versions[1] != 2 {
 		t.Errorf("notified versions = %v, want [1 2]", n.versions)
+	}
+}
+
+func TestRosterFormat2(t *testing.T) {
+	e := newEnv(t)
+	admin := e.keyedAdmin()
+	sam := e.keyedMember(admin, "Sam", false)
+	if rec := e.putRoster(admin, signRoster(admin, rosterPayload(1, admin.entry(), sam.entry()))); rec.Code != http.StatusNoContent {
+		t.Fatalf("format 1: %d %s", rec.Code, rec.Body)
+	}
+
+	phones := map[string]string{admin.UserID: "+15555550100", sam.UserID: "+15555550101"}
+	second := signRoster(admin, rosterPayload2(2, phones, admin.entry(), sam.entry()))
+	if rec := e.putRoster(admin, second); rec.Code != http.StatusNoContent {
+		t.Fatalf("format 2: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.call(http.MethodGet, "/v1/roster", sam.Token, nil)
+	if want, _ := json.Marshal(second); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), want) {
+		t.Errorf("GET = %d %s, want %s", rec.Code, rec.Body.Bytes(), want)
+	}
+
+	// A bad number is roster_invalid and leaves version 2 stored.
+	bad := signRoster(admin, rosterPayload2(3, map[string]string{sam.UserID: "05555550101"}, admin.entry(), sam.entry()))
+	wantError(t, e.putRoster(admin, bad), http.StatusBadRequest, "roster_invalid")
+	var v int64
+	if err := e.db.QueryRowContext(t.Context(), `SELECT version FROM roster`).Scan(&v); err != nil || v != 2 {
+		t.Errorf("stored version = %d %v, want 2", v, err)
 	}
 }
