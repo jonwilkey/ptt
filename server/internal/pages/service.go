@@ -66,11 +66,13 @@ type Caller struct {
 	UserID   string
 }
 
-// CreateRequest is the body of POST /v1/pages.
+// CreateRequest is the body of POST /v1/pages. Kind is optional: empty means KindTalk, so apps
+// that predate it keep working (ADR 0022).
 type CreateRequest struct {
 	ID        string      `json:"id"`
 	To        string      `json:"to"`
 	Level     string      `json:"level"`
+	Kind      Kind        `json:"kind,omitempty"`
 	SessionID string      `json:"session_id"`
 	Envelope  signed.Wire `json:"envelope"`
 }
@@ -186,7 +188,7 @@ func (s *Service) Close(ctx context.Context) {
 
 // Create handles POST /v1/pages (protocol sections 6 and 7).
 func (s *Service) Create(ctx context.Context, caller Caller, req CreateRequest) (CreateResult, error) {
-	obj, env, err := s.checkRequest(caller, req)
+	obj, env, err := s.checkRequest(caller, &req)
 	if err != nil {
 		return CreateResult{}, err
 	}
@@ -211,7 +213,7 @@ func (s *Service) Create(ctx context.Context, caller Caller, req CreateRequest) 
 		case err == nil:
 			// An idempotent retry: the same page, byte for byte.
 			if existing.ToUser != req.To || existing.Level != req.Level || existing.SessionID != req.SessionID ||
-				!bytes.Equal(existing.Envelope, stored) {
+				existing.Kind != string(req.Kind) || !bytes.Equal(existing.Envelope, stored) {
 				return ErrConflict
 			}
 			res = CreateResult{State: existing.State}
@@ -258,7 +260,7 @@ func (s *Service) Create(ctx context.Context, caller Caller, req CreateRequest) 
 		return q.InsertActivePage(ctx, sqlcdb.InsertActivePageParams{
 			ID: req.ID, SessionID: req.SessionID, FromDevice: caller.DeviceID, ToUser: req.To,
 			Level: req.Level, Envelope: stored, CreatedAt: now.UnixMilli(),
-			Recipients: sql.NullString{String: string(list), Valid: true},
+			Recipients: sql.NullString{String: string(list), Valid: true}, Kind: string(req.Kind),
 		})
 	})
 	if err != nil {
@@ -280,10 +282,14 @@ func (s *Service) Create(ctx context.Context, caller Caller, req CreateRequest) 
 }
 
 // checkRequest applies the request-only checks of protocol section 7. It does not verify the
-// signature; receivers do.
-func (s *Service) checkRequest(caller Caller, req CreateRequest) (signed.Object, Envelope, error) {
+// signature; receivers do. It defaults an empty req.Kind to KindTalk (section 6).
+func (s *Service) checkRequest(caller Caller, req *CreateRequest) (signed.Object, Envelope, error) {
+	if req.Kind == "" {
+		req.Kind = KindTalk
+	}
 	if !wire.ValidUUID(req.ID) || !wire.ValidUUID(req.To) || !wire.ValidUUID(req.SessionID) ||
-		(req.Level != LevelNormal && req.Level != LevelUrgent) {
+		(req.Level != LevelNormal && req.Level != LevelUrgent) ||
+		(req.Kind != KindTalk && req.Kind != KindCall && req.Kind != KindText) {
 		return signed.Object{}, Envelope{}, ErrInvalid
 	}
 	obj, err := signed.Decode(req.Envelope)
@@ -295,7 +301,8 @@ func (s *Service) checkRequest(caller Caller, req CreateRequest) (signed.Object,
 		return signed.Object{}, Envelope{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if obj.Signer != caller.DeviceID || env.FromDevice != caller.DeviceID ||
-		env.PageID != req.ID || env.SessionID != req.SessionID || env.ToUser != req.To || env.Level != req.Level {
+		env.PageID != req.ID || env.SessionID != req.SessionID || env.ToUser != req.To || env.Level != req.Level ||
+		env.Kind != req.Kind {
 		return signed.Object{}, Envelope{}, ErrInvalid
 	}
 	return obj, env, nil

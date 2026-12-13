@@ -47,7 +47,7 @@ func (q *Queries) DeleteExpiredPageTombstones(ctx context.Context, expiresAt int
 
 const getActivePage = `-- name: GetActivePage :one
 SELECT id, session_id, from_device, to_user, level, envelope, state, created_at, delivered_at,
-       push_attempts, recipients, answered_by, answered_at, sender_key
+       push_attempts, recipients, answered_by, answered_at, sender_key, kind
 FROM active_pages
 WHERE id = ?
 `
@@ -70,13 +70,14 @@ func (q *Queries) GetActivePage(ctx context.Context, id string) (ActivePage, err
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.SenderKey,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getActivePageBySession = `-- name: GetActivePageBySession :one
 SELECT id, session_id, from_device, to_user, level, envelope, state, created_at, delivered_at,
-       push_attempts, recipients, answered_by, answered_at, sender_key
+       push_attempts, recipients, answered_by, answered_at, sender_key, kind
 FROM active_pages
 WHERE session_id = ?
 `
@@ -100,14 +101,15 @@ func (q *Queries) GetActivePageBySession(ctx context.Context, sessionID string) 
 		&i.AnsweredBy,
 		&i.AnsweredAt,
 		&i.SenderKey,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const insertActivePage = `-- name: InsertActivePage :exec
 INSERT INTO active_pages
-  (id, session_id, from_device, to_user, level, envelope, state, created_at, push_attempts, recipients)
-VALUES (?, ?, ?, ?, ?, ?, 'ringing', ?, 1, ?)
+  (id, session_id, from_device, to_user, level, envelope, state, created_at, push_attempts, recipients, kind)
+VALUES (?, ?, ?, ?, ?, ?, 'ringing', ?, 1, ?, ?)
 `
 
 type InsertActivePageParams struct {
@@ -119,6 +121,7 @@ type InsertActivePageParams struct {
 	Envelope   []byte
 	CreatedAt  int64
 	Recipients sql.NullString
+	Kind       string
 }
 
 func (q *Queries) InsertActivePage(ctx context.Context, arg InsertActivePageParams) error {
@@ -131,6 +134,7 @@ func (q *Queries) InsertActivePage(ctx context.Context, arg InsertActivePagePara
 		arg.Envelope,
 		arg.CreatedAt,
 		arg.Recipients,
+		arg.Kind,
 	)
 	return err
 }

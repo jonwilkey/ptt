@@ -105,6 +105,62 @@ func TestCreateIdempotency(t *testing.T) {
 	}
 }
 
+func TestCreateKind(t *testing.T) {
+	f := newFixture(t)
+	for name, tt := range map[string]struct {
+		kind Kind
+		want string
+	}{
+		"no kind": {"", "talk"},
+		"talk":    {KindTalk, "talk"},
+		"call":    {KindCall, "call"},
+		"text":    {KindText, "text"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := f.create(pageSpec{kind: tt.kind})
+			var got string
+			if err := f.db.QueryRowContext(t.Context(), `SELECT kind FROM active_pages WHERE id = ?`, id).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("kind = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCreateIdempotencyKind(t *testing.T) {
+	f := newFixture(t)
+	req, caller := f.request(pageSpec{kind: KindCall})
+	if res, err := f.svc.Create(t.Context(), caller, req); err != nil || !res.Created {
+		t.Fatalf("Create = %+v, %v", res, err)
+	}
+	f.pushes()
+
+	// The same call page again: 200, no push.
+	if res, err := f.svc.Create(t.Context(), caller, req); err != nil || res != (CreateResult{State: StateRinging}) {
+		t.Fatalf("retry = %+v, %v", res, err)
+	}
+	f.wantPushes()
+
+	// A different kind under the same id is refused, as a talk or a text page.
+	for name, kind := range map[string]Kind{"talk": "", "text": KindText} {
+		t.Run(name, func(t *testing.T) {
+			other := must(f.request(pageSpec{id: req.ID, session: req.SessionID, kind: kind}))
+			if _, err := f.svc.Create(t.Context(), caller, other); !errors.Is(err, ErrConflict) {
+				t.Fatalf("err = %v, want ErrConflict", err)
+			}
+		})
+	}
+
+	// The stored kind is part of "same body" in its own right, not only through the envelope.
+	f.exec(`UPDATE active_pages SET kind = 'text' WHERE id = ?`, req.ID)
+	if _, err := f.svc.Create(t.Context(), caller, req); !errors.Is(err, ErrConflict) {
+		t.Fatalf("retry against a text row: err = %v, want ErrConflict", err)
+	}
+	f.wantPushes()
+}
+
 func must(r CreateRequest, _ Caller) CreateRequest { return r }
 
 // req2 is a request for the same page id with a different (but valid) envelope.
@@ -160,6 +216,14 @@ func TestCreateValidation(t *testing.T) {
 		"envelope payload not b64u":     {mutate: func(r *CreateRequest) { r.Envelope.Payload = "!!" }},
 		"envelope sig wrong length":     {mutate: func(r *CreateRequest) { r.Envelope.Sig = "AAAA" }},
 		"envelope signer not a uuid":    {mutate: func(r *CreateRequest) { r.Envelope.Signer = "x" }},
+		"unknown request kind":          {mutate: func(r *CreateRequest) { r.Kind = "video" }},
+		"call request, format 1":        {mutate: func(r *CreateRequest) { r.Kind = KindCall }},
+		"call envelope, no kind":        {spec: pageSpec{kind: KindCall}, mutate: func(r *CreateRequest) { r.Kind = "" }},
+		"call envelope, talk request":   {spec: pageSpec{kind: KindCall}, mutate: func(r *CreateRequest) { r.Kind = KindTalk }},
+		"text envelope, call request":   {spec: pageSpec{kind: KindText}, mutate: func(r *CreateRequest) { r.Kind = KindCall }},
+		"format 2 talk envelope": {spec: pageSpec{kind: KindTalk, mutate: func(p map[string]any) {
+			p["format"], p["kind"] = EnvelopeFormatKind, KindTalk
+		}}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

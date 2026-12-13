@@ -157,6 +157,7 @@ func (f *fixture) caller(name string) Caller {
 type pageSpec struct {
 	id, session string
 	level       string
+	kind        Kind     // request kind; empty omits it (talk). Call or text also makes a format 2 envelope
 	to          string   // user id; default Sam
 	keys        []string // device ids; default S1 and S2
 	from        string   // signer and from_device; default A
@@ -191,6 +192,9 @@ func (f *fixture) request(s pageSpec) (CreateRequest, Caller) {
 		"format": 1, "page_id": s.id, "session_id": s.session, "from_device": s.from,
 		"to_user": s.to, "level": s.level, "created_at": f.clk.Now().UnixMilli(), "keys": keys,
 	}
+	if s.kind.EndsOnAnswer() {
+		payload["format"], payload["kind"] = EnvelopeFormatKind, s.kind
+	}
 	if s.mutate != nil {
 		s.mutate(payload)
 	}
@@ -199,7 +203,7 @@ func (f *fixture) request(s pageSpec) (CreateRequest, Caller) {
 		f.t.Fatal(err)
 	}
 	obj := signed.Sign(f.priv, s.from, signed.ContextEnvelope, raw)
-	return CreateRequest{ID: s.id, To: s.to, Level: s.level, SessionID: s.session, Envelope: obj.Encode()}, f.caller("A")
+	return CreateRequest{ID: s.id, To: s.to, Level: s.level, Kind: s.kind, SessionID: s.session, Envelope: obj.Encode()}, f.caller("A")
 }
 
 // create makes a default page and fails the test if it is not accepted as ringing.

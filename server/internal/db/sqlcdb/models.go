@@ -23,6 +23,7 @@ type ActivePage struct {
 	AnsweredBy   sql.NullString
 	AnsweredAt   sql.NullInt64
 	SenderKey    []byte
+	Kind         string
 }
 
 type AuditLog struct {
