@@ -145,6 +145,7 @@ func TestKindEndsOnAnswer(t *testing.T) {
 		}
 	}
 }
+
 func TestParseEnvelopeTooManyKeys(t *testing.T) {
 	keys := map[string]string{}
 	for range maxRecipients + 1 {

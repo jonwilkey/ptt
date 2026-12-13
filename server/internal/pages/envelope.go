@@ -59,8 +59,11 @@ type Envelope struct {
 	Keys []string
 }
 
-// envelopeKeys are format 1's fields; format 2 has exactly these plus "kind".
-var envelopeKeys = []string{"format", "page_id", "session_id", "from_device", "to_user", "level", "created_at", "keys"}
+// envelopeKeys are format 1's fields; envelopeKeysKind are format 2's: the same plus "kind".
+var (
+	envelopeKeys     = []string{"format", "page_id", "session_id", "from_device", "to_user", "level", "created_at", "keys"}
+	envelopeKeysKind = append(slices.Clone(envelopeKeys), "kind")
+)
 
 // ParseEnvelope strictly parses the envelope payload: exact, case-sensitive field names with
 // no duplicate, unknown, missing or null field and no trailing data; `keys` an object whose
@@ -68,7 +71,7 @@ var envelopeKeys = []string{"format", "page_id", "session_id", "from_device", "t
 // bytes. Format 1 is a talk page; format 2 adds `kind`, which must be call or text. A lenient
 // parse here could disagree with the phones about what the sender signed.
 func ParseEnvelope(payload []byte) (Envelope, error) {
-	top, err := wire.StrictMap(payload, func(k string) bool { return k == "kind" || slices.Contains(envelopeKeys, k) })
+	top, err := wire.StrictMap(payload, func(k string) bool { return slices.Contains(envelopeKeysKind, k) })
 	if err != nil {
 		return Envelope{}, fmt.Errorf("envelope payload: %w", err)
 	}
@@ -82,7 +85,7 @@ func ParseEnvelope(payload []byte) (Envelope, error) {
 	switch format {
 	case EnvelopeFormat:
 	case EnvelopeFormatKind:
-		want = append(slices.Clip(envelopeKeys), "kind")
+		want = envelopeKeysKind
 	default:
 		return Envelope{}, fmt.Errorf("envelope payload: unsupported format %d", format)
 	}
