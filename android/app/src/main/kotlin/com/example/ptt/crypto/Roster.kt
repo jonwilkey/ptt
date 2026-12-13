@@ -53,20 +53,39 @@ class RosterDevice(
 }
 
 /**
- * A family roster payload (docs/protocol.md section 4). [devices] are sorted by id. Build one with
- * [parse] (from signed bytes) or [RosterEditor]; both enforce the same well-formedness rules.
+ * A family roster payload (docs/protocol.md section 4). [devices] are sorted by id. [phones] maps a
+ * `user_id` to that person's E.164 number (ADR 0023); a person with no number has no entry. Build one
+ * with [parse] (from signed bytes) or [RosterEditor]; both enforce the same well-formedness rules.
  */
-class Roster(val version: Long, val issuedAt: Long, val devices: List<RosterDevice>) {
+class Roster(
+    val version: Long,
+    val issuedAt: Long,
+    val devices: List<RosterDevice>,
+    val phones: Map<String, String> = emptyMap()
+) {
     fun find(deviceId: String): RosterDevice? = devices.firstOrNull { it.id == deviceId }
 
     fun devicesOf(userId: String): List<RosterDevice> = devices.filter { it.userId == userId }
 
-    /** The exact payload bytes to sign. Requires a well-formed roster. */
+    /** The phone number of [userId], or null if the roster lists none. */
+    fun phoneOf(userId: String): String? = phones[userId]
+
+    /**
+     * The exact payload bytes to sign. Requires a well-formed roster. Format 1 when no person has a
+     * number, format 2 (with `phones`, keys sorted) otherwise.
+     */
     fun encodePayload(): ByteArray {
         requireWellFormed()
         val list = devices.joinToString(",") { it.toJson() }
-        return """{"format":$FORMAT,"version":$version,"issued_at":$issuedAt,"devices":[$list]}"""
-            .toByteArray(Charsets.UTF_8)
+        val text = if (phones.isEmpty()) {
+            """{"format":$FORMAT_1,"version":$version,"issued_at":$issuedAt,"devices":[$list]}"""
+        } else {
+            val numbers = phones.toSortedMap().entries
+                .joinToString(",") { (user, phone) -> "${JsonText.quote(user)}:${JsonText.quote(phone)}" }
+            """{"format":$FORMAT_2,"version":$version,"issued_at":$issuedAt,"devices":[$list],""" +
+                """"phones":{$numbers}}"""
+        }
+        return text.toByteArray(Charsets.UTF_8)
     }
 
     /** Throws [ProtocolException] unless this is a valid roster per section 4. */
@@ -77,20 +96,49 @@ class Roster(val version: Long, val issuedAt: Long, val devices: List<RosterDevi
             ensure(i == 0 || d.id > devices[i - 1].id) { "roster devices must be sorted by id, without duplicates" }
         }
         ensure(devices.any { it.admin }) { "roster has no admin device" }
+        val users = devices.mapTo(HashSet()) { it.userId }
+        phones.forEach { (user, phone) ->
+            Validation.requireUuid(user, "phones key")
+            ensure(user in users) { "phones key is not a listed user" }
+            ensure(E164.matches(phone)) { "phone number is not in E.164 form" }
+        }
     }
 
     companion object {
-        const val FORMAT = 1L
+        /** Format 1: no phone numbers. */
+        const val FORMAT_1 = 1L
+
+        /** Format 2: format 1 plus a required, non-empty `phones` object (ADR 0023). */
+        const val FORMAT_2 = 2L
+
+        private val E164 = Regex("""\+[1-9][0-9]{6,14}""")
+        private val FORMAT_1_KEYS = setOf("format", "version", "issued_at", "devices")
+        private val FORMAT_2_KEYS = FORMAT_1_KEYS + "phones"
 
         /** Strictly parses a roster payload; throws [ProtocolException] for anything section 3 or 4 forbids. */
         fun parse(payload: ByteArray): Roster {
             val top = StrictJson.parse(payload).asObject("roster")
-                .exactly("format", "version", "issued_at", "devices")
-            ensure(top.number("format") == FORMAT) { "unsupported roster format" }
+            val phones = when (top.number("format")) {
+                FORMAT_1 -> {
+                    top.exactly(FORMAT_1_KEYS)
+                    emptyMap()
+                }
+
+                FORMAT_2 -> {
+                    val members = top.exactly(FORMAT_2_KEYS).obj("phones").members
+                    ensure(members.isNotEmpty()) { "format 2 roster has empty phones" }
+                    members.mapValues { (_, v) ->
+                        (v as? JsonValue.Str)?.value ?: protocolError("phone number must be a string")
+                    }
+                }
+
+                else -> protocolError("unsupported roster format")
+            }
             val roster = Roster(
                 version = top.number("version"),
                 issuedAt = top.number("issued_at"),
-                devices = top.array("devices").map { RosterDevice.fromJson(it) }
+                devices = top.array("devices").map { RosterDevice.fromJson(it) },
+                phones = phones
             )
             roster.requireWellFormed()
             return roster

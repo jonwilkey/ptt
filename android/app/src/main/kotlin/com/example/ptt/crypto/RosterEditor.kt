@@ -17,7 +17,10 @@ object RosterEditor {
         return next(current, issuedAt, (current.devices + device).sortedBy { it.id })
     }
 
-    /** [current] without [deviceId], as version+1. At least one admin must remain. */
+    /**
+     * [current] without [deviceId], as version+1. At least one admin must remain. If it was its
+     * user's last device, that user's phone number is dropped too.
+     */
     fun removeDevice(current: Roster, deviceId: String, issuedAt: Long): Roster {
         ensure(current.find(deviceId) != null) { "device is not in the roster" }
         return next(current, issuedAt, current.devices.filter { it.id != deviceId })
@@ -35,6 +38,13 @@ object RosterEditor {
         return keys.signObject(Contexts.ROSTER, signerId, roster.encodePayload())
     }
 
-    private fun next(current: Roster, issuedAt: Long, devices: List<RosterDevice>): Roster =
-        Roster(current.version + 1, issuedAt, devices).also { it.requireWellFormed() }
+    /**
+     * Version+1 of [current] with [devices], keeping [current]'s phone numbers except those of users
+     * left with no device (a roster never lists a number for a user with no device).
+     */
+    private fun next(current: Roster, issuedAt: Long, devices: List<RosterDevice>): Roster {
+        val users = devices.mapTo(HashSet()) { it.userId }
+        val phones = current.phones.filterKeys { it in users }
+        return Roster(current.version + 1, issuedAt, devices, phones).also { it.requireWellFormed() }
+    }
 }
