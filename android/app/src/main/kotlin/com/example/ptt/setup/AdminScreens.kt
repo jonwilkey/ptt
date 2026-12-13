@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -277,6 +279,11 @@ fun DevicesScreen(onBack: () -> Unit) {
     val pending by remember { viewModel.pending }.collectAsState(initial = emptySet())
     val ui by viewModel.ui.collectAsState()
     var confirm by remember { mutableStateOf<RosterDevice?>(null) }
+    var editing by remember { mutableStateOf<PersonPhone?>(null) }
+    // A saved or cleared number closes the editor; an error keeps it open to show why.
+    LaunchedEffect(ui) {
+        if (ui.message == DevicesMessage.PHONE_SAVED || ui.message == DevicesMessage.PHONE_CLEARED) editing = null
+    }
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.devices_title), style = MaterialTheme.typography.headlineMedium)
         if (pending.isNotEmpty()) {
@@ -284,18 +291,38 @@ fun DevicesScreen(onBack: () -> Unit) {
             TextButton(onClick = viewModel::retryNow) { Text(stringResource(R.string.devices_pending_retry)) }
         }
         ui.message?.let { message ->
-            val error = message != DevicesMessage.REMOVED
+            val error = message !in DONE_MESSAGES
             Text(
                 stringResource(devicesMessage(message)),
                 color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
             )
         }
+        ui.phoneError?.takeIf { editing == null }?.let {
+            Text(stringResource(phoneErrorMessage(it)), color = MaterialTheme.colorScheme.error)
+        }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { Text(stringResource(R.string.devices_people), style = MaterialTheme.typography.titleLarge) }
+            items(view?.phones.orEmpty(), key = { "person-${it.userId}" }) { person ->
+                PersonRow(person, busy = ui.busy) {
+                    viewModel.clearMessage()
+                    editing = person
+                }
+            }
+            item { Text(stringResource(R.string.devices_phones), style = MaterialTheme.typography.titleLarge) }
             items(view?.roster?.devices.orEmpty(), key = { it.id }) { device ->
                 DeviceRow(device, isSelf = device.id == view?.selfId, busy = ui.busy) { confirm = device }
             }
         }
         TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
+    }
+    editing?.let { person ->
+        PhoneDialog(
+            person,
+            busy = ui.busy,
+            error = ui.phoneError,
+            onSave = { viewModel.setPhone(person.userId, it) },
+            onDismiss = { editing = null }
+        )
     }
     confirm?.let { device ->
         AlertDialog(
@@ -330,8 +357,79 @@ private fun DeviceRow(device: RosterDevice, isSelf: Boolean, busy: Boolean, onRe
     }
 }
 
+@Composable
+private fun PersonRow(person: PersonPhone, busy: Boolean, onEdit: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(person.displayName, style = MaterialTheme.typography.titleMedium)
+            Text(person.phone ?: stringResource(R.string.devices_no_number))
+        }
+        TextButton(enabled = !busy, onClick = onEdit) { Text(stringResource(R.string.devices_edit_number)) }
+    }
+}
+
+/** Set, change or clear [person]'s number. Plain remember: the field holds nothing worth restoring. */
+@Composable
+private fun PhoneDialog(
+    person: PersonPhone,
+    busy: Boolean,
+    error: PhoneError?,
+    onSave: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var number by remember(person.userId) { mutableStateOf(person.phone.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.devices_number_title, person.displayName)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.devices_number_hint))
+                OutlinedTextField(
+                    value = number,
+                    onValueChange = { number = it },
+                    label = { Text(stringResource(R.string.devices_number_label)) },
+                    singleLine = true,
+                    enabled = !busy,
+                    isError = error == PhoneError.INVALID_NUMBER,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                error?.let { Text(stringResource(phoneErrorMessage(it)), color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && number.isNotBlank(), onClick = { onSave(number) }) {
+                Text(stringResource(R.string.devices_number_save))
+            }
+        },
+        dismissButton = {
+            Row {
+                if (person.phone != null) {
+                    TextButton(enabled = !busy, onClick = { onSave(null) }) {
+                        Text(stringResource(R.string.devices_number_clear))
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.devices_cancel)) }
+            }
+        }
+    )
+}
+
+private val DONE_MESSAGES = setOf(DevicesMessage.REMOVED, DevicesMessage.PHONE_SAVED, DevicesMessage.PHONE_CLEARED)
+
+@StringRes
+private fun phoneErrorMessage(error: PhoneError): Int = when (error) {
+    PhoneError.INVALID_NUMBER -> R.string.devices_number_error_invalid
+    PhoneError.LOCKED -> R.string.devices_number_error_locked
+    PhoneError.UNKNOWN_USER -> R.string.devices_number_error_unknown
+    PhoneError.NOT_ADMIN -> R.string.devices_number_error_not_admin
+    PhoneError.FAILED -> R.string.devices_number_error_failed
+}
+
 @StringRes
 private fun devicesMessage(message: DevicesMessage): Int = when (message) {
+    DevicesMessage.PHONE_SAVED -> R.string.devices_number_saved
+    DevicesMessage.PHONE_CLEARED -> R.string.devices_number_cleared
     DevicesMessage.REMOVED -> R.string.devices_removed
     DevicesMessage.LOCKED -> R.string.devices_error_locked
     DevicesMessage.SELF -> R.string.devices_error_self

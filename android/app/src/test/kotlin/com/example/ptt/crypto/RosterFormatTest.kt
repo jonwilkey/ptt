@@ -209,6 +209,47 @@ class RosterFormatTest {
     }
 
     @Test
+    fun setPhoneSetsReplacesAndClearsAsTheNextVersion() {
+        val base = Roster(3, now, listOf(admin, kid, kid2))
+
+        val set = RosterEditor.setPhone(base, kidUser, "+15555550101", now + 1)
+        assertEquals(mapOf(kidUser to "+15555550101"), set.phones)
+        assertEquals(4, set.version)
+        assertEquals(now + 1, set.issuedAt)
+        assertEquals(base.devices, set.devices)
+
+        val both = RosterEditor.setPhone(set, adminUser, "+15555550100", now + 2)
+        val replaced = RosterEditor.setPhone(both, kidUser, "+447700900123", now + 3)
+        assertEquals(mapOf(adminUser to "+15555550100", kidUser to "+447700900123"), replaced.phones)
+        assertEquals(6, replaced.version)
+
+        val oneCleared = RosterEditor.setPhone(replaced, kidUser, null, now + 4)
+        assertEquals(mapOf(adminUser to "+15555550100"), oneCleared.phones)
+
+        val allCleared = RosterEditor.setPhone(oneCleared, adminUser, null, now + 5)
+        assertTrue(allCleared.phones.isEmpty())
+        assertEquals(8, allCleared.version)
+        assertTrue(String(allCleared.encodePayload(), Charsets.UTF_8).startsWith("{\"format\":1,"))
+    }
+
+    @Test
+    fun setPhoneRejectsAnUnknownUserAndAnInvalidNumber() {
+        val base = Roster(3, now, listOf(admin, kid))
+        try {
+            RosterEditor.setPhone(base, "44444444-4444-4444-8444-444444444444", "+15555550101", now + 1)
+            fail("expected an IllegalArgumentException")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+        try {
+            RosterEditor.setPhone(base, kidUser, "5555550101", now + 1)
+            fail("expected a ProtocolException")
+        } catch (_: ProtocolException) {
+            // expected
+        }
+    }
+
+    @Test
     fun bootstrapHasNoPhones() {
         val r1 = RosterEditor.bootstrap(admin, now)
         assertTrue(r1.phones.isEmpty())

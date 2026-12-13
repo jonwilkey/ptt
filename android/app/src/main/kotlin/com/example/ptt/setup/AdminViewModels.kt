@@ -7,11 +7,13 @@ import com.example.ptt.crypto.EnrollmentRejection
 import com.example.ptt.crypto.ProtocolException
 import com.example.ptt.crypto.Roster
 import com.example.ptt.crypto.RosterDevice
+import com.example.ptt.crypto.RosterEditor
 import com.example.ptt.data.RosterEntity
 import com.example.ptt.data.RosterRepository
 import com.example.ptt.data.SettingsRepository
 import com.example.ptt.net.DeviceTokenStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Clock
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -32,7 +34,14 @@ class RosterView(val roster: Roster, val selfId: String?) {
 
     /** One entry per person, in roster order: the first device's name and admin flag. */
     val people: List<RosterDevice> get() = roster.devices.distinctBy { it.userId }
+
+    /** One entry per person, in roster order, with the phone number the roster lists for them. */
+    val phones: List<PersonPhone>
+        get() = people.map { PersonPhone(it.userId, it.displayName, roster.phoneOf(it.userId)) }
 }
+
+/** A person on the Devices screen and their number (docs/protocol.md section 4); null when none is set. */
+data class PersonPhone(val userId: String, val displayName: String, val phone: String?)
 
 /** Parses the stored (already verified) roster row; null when absent or unreadable. */
 internal fun RosterEntity?.toRoster(): Roster? = this?.let {
@@ -225,17 +234,49 @@ class AddDeviceViewModel @Inject constructor(
     }
 }
 
-data class DevicesUi(val busy: Boolean = false, val message: DevicesMessage? = null)
+/** [phoneError] is set when the last [DevicesViewModel.setPhone] published nothing. */
+data class DevicesUi(val busy: Boolean = false, val message: DevicesMessage? = null, val phoneError: PhoneError? = null)
 
-enum class DevicesMessage { REMOVED, LOCKED, SELF, LAST_ADMIN, UNKNOWN, NOT_ADMIN, FAILED, SERVER_REFUSED }
+enum class DevicesMessage {
+    REMOVED,
+    LOCKED,
+    SELF,
+    LAST_ADMIN,
+    UNKNOWN,
+    NOT_ADMIN,
+    FAILED,
+    SERVER_REFUSED,
+    PHONE_SAVED,
+    PHONE_CLEARED
+}
 
-/** Drives Settings > Devices: the roster list, removal, and the revocation-pending retries. */
+/** Why a phone number was not saved. Nothing was published in every case. */
+enum class PhoneError {
+    /** Not E.164 (checked before anything is signed). */
+    INVALID_NUMBER,
+
+    /** The phone's lock screen is showing. */
+    LOCKED,
+
+    /** That person is no longer in the roster. */
+    UNKNOWN_USER,
+    NOT_ADMIN,
+
+    /** Network, a stale or rejected roster, ...: the roster is unchanged. */
+    FAILED
+}
+
+/** Drives Settings > Devices: the roster list, phone numbers, removal, and the revocation-pending retries. */
+@Suppress("LongParameterList")
 @HiltViewModel
 class DevicesViewModel @Inject constructor(
     private val revoker: DeviceRevoker,
+    private val rosterSync: RosterSync,
     rosters: RosterRepository,
     settings: SettingsRepository,
-    private val tokens: DeviceTokenStore
+    private val tokens: DeviceTokenStore,
+    private val lockState: DeviceLockState,
+    private val clock: Clock
 ) : ViewModel() {
     private val _ui = MutableStateFlow(DevicesUi())
     val ui: StateFlow<DevicesUi> = _ui
@@ -255,6 +296,54 @@ class DevicesViewModel @Inject constructor(
         _ui.value = DevicesUi(busy = true)
         viewModelScope.launch(handler()) {
             _ui.value = DevicesUi(message = messageFor(revoker.remove(deviceId)))
+        }
+    }
+
+    /**
+     * Sets [userId]'s phone number to [number], or clears it when [number] is null or blank, by publishing
+     * the next signed roster (the same path as every admin edit). The number is trimmed and must be E.164;
+     * an invalid one publishes nothing. Setting the number a person already has publishes nothing either.
+     */
+    fun setPhone(userId: String, number: String?) {
+        if (_ui.value.busy) return
+        val wanted = number?.trim()?.takeIf { it.isNotEmpty() }
+        if (wanted != null && !E164.matches(wanted)) {
+            _ui.value = DevicesUi(phoneError = PhoneError.INVALID_NUMBER)
+            return
+        }
+        _ui.value = DevicesUi(busy = true)
+        viewModelScope.launch(handler(DevicesUi(phoneError = PhoneError.FAILED))) {
+            _ui.value = publishPhone(userId, wanted)
+        }
+    }
+
+    /** Drops the last message or phone error (the number editor opens clean). */
+    fun clearMessage() {
+        if (!_ui.value.busy) _ui.value = DevicesUi()
+    }
+
+    private suspend fun publishPhone(userId: String, number: String?): DevicesUi {
+        if (lockState.isLocked()) return DevicesUi(phoneError = PhoneError.LOCKED)
+        val done = DevicesUi(message = if (number == null) DevicesMessage.PHONE_CLEARED else DevicesMessage.PHONE_SAVED)
+        val published = rosterSync.publishEdit { current ->
+            when {
+                current.devices.none { it.userId == userId } -> RosterEdit.Refuse(REFUSE_UNKNOWN_USER)
+                current.phoneOf(userId) == number -> RosterEdit.Refuse(REFUSE_UNCHANGED)
+                else -> RosterEdit.Next(RosterEditor.setPhone(current, userId, number, clock.millis()))
+            }
+        }
+        return when (published) {
+            is PublishResult.Published -> done
+
+            is PublishResult.Refused -> when (published.reason) {
+                REFUSE_UNCHANGED -> done
+                REFUSE_UNKNOWN_USER -> DevicesUi(phoneError = PhoneError.UNKNOWN_USER)
+                else -> DevicesUi(phoneError = PhoneError.FAILED)
+            }
+
+            PublishResult.NotAdmin -> DevicesUi(phoneError = PhoneError.NOT_ADMIN)
+
+            else -> DevicesUi(phoneError = PhoneError.FAILED)
         }
     }
 
@@ -307,14 +396,20 @@ class DevicesViewModel @Inject constructor(
         is RevokeResult.Failed -> DevicesMessage.FAILED
     }
 
-    private fun handler() = CoroutineExceptionHandler { _, e ->
-        android.util.Log.w("DevicesViewModel", "device action failed: ${e.javaClass.simpleName}")
-        _ui.value = DevicesUi(message = DevicesMessage.FAILED)
-    }
+    private fun handler(failed: DevicesUi = DevicesUi(message = DevicesMessage.FAILED)) =
+        CoroutineExceptionHandler { _, e ->
+            android.util.Log.w("DevicesViewModel", "device action failed: ${e.javaClass.simpleName}")
+            _ui.value = failed
+        }
 
     private companion object {
         const val FIRST_RETRY_MS = 3_000L
         const val MAX_RETRY_MS = 60_000L
         const val IDLE_MS = 5_000L
+        const val REFUSE_UNKNOWN_USER = "unknown_user"
+        const val REFUSE_UNCHANGED = "unchanged"
+
+        /** docs/protocol.md section 4: the form a roster's phone numbers must take. */
+        val E164 = Regex("""\+[1-9][0-9]{6,14}""")
     }
 }

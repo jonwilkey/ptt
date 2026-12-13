@@ -62,6 +62,8 @@ class AdminHarness(tmp: File) {
     val addDevice get() = AddDeviceFlow(f.api, f.sync, f.settings::serverUrl, lockState, f.clock, SecureRandom())
     val revoker get() = DeviceRevoker(f.api, f.sync, f.settings, f.tokens, lockState, f.clock)
 
+    fun devicesViewModel() = DevicesViewModel(revoker, f.sync, f.rosters, f.settings, f.tokens, lockState, f.clock)
+
     lateinit var selfId: String
     private var putBaseline = 0
     val keys: DeviceKeys get() = DeviceKeys.load(f.keyStore)

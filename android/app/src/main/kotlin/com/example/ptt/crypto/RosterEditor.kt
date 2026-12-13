@@ -27,6 +27,16 @@ object RosterEditor {
     }
 
     /**
+     * [current] with [userId]'s phone number set to [number] (null clears it), as version+1. [userId] must
+     * be a listed user; [number] must be E.164 (checked with the rest of the roster).
+     */
+    fun setPhone(current: Roster, userId: String, number: String?, issuedAt: Long): Roster {
+        require(current.devices.any { it.userId == userId }) { "user is not in the roster" }
+        val phones = if (number == null) current.phones - userId else current.phones + (userId to number)
+        return next(current, issuedAt, current.devices, phones)
+    }
+
+    /**
      * Signs [roster] as [signerId] with [keys]. The signer must be listed as an admin in [roster]
      * itself (a roster whose signer is not in it could never be accepted by a first-roster check), and
      * [keys] must be that entry's keys.
@@ -39,12 +49,17 @@ object RosterEditor {
     }
 
     /**
-     * Version+1 of [current] with [devices], keeping [current]'s phone numbers except those of users
-     * left with no device (a roster never lists a number for a user with no device).
+     * Version+1 of [current] with [devices] and [phones] (by default [current]'s), except the numbers of
+     * users left with no device (a roster never lists a number for a user with no device).
      */
-    private fun next(current: Roster, issuedAt: Long, devices: List<RosterDevice>): Roster {
+    private fun next(
+        current: Roster,
+        issuedAt: Long,
+        devices: List<RosterDevice>,
+        phones: Map<String, String> = current.phones
+    ): Roster {
         val users = devices.mapTo(HashSet()) { it.userId }
-        val phones = current.phones.filterKeys { it in users }
-        return Roster(current.version + 1, issuedAt, devices, phones).also { it.requireWellFormed() }
+        val kept = phones.filterKeys { it in users }
+        return Roster(current.version + 1, issuedAt, devices, kept).also { it.requireWellFormed() }
     }
 }

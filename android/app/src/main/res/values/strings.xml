@@ -169,6 +169,22 @@
     <string name="devices_error_not_admin">Only an admin can remove devices.</string>
     <string name="devices_error_failed">The device was not removed. Check the connection and try again.</string>
     <string name="devices_error_server_refused">Removed from the family list, but the server refused to revoke its token. Revoke it with pttd admin revoke.</string>
+    <string name="devices_people">People</string>
+    <string name="devices_phones">Phones</string>
+    <string name="devices_no_number">No number</string>
+    <string name="devices_edit_number">Number</string>
+    <string name="devices_number_title">Phone number for %1$s</string>
+    <string name="devices_number_hint">Used to call or text this person from a page. Include the country code, for example +15555550123.</string>
+    <string name="devices_number_label">Phone number</string>
+    <string name="devices_number_save">Save</string>
+    <string name="devices_number_clear">Clear</string>
+    <string name="devices_number_saved">Number saved.</string>
+    <string name="devices_number_cleared">Number cleared.</string>
+    <string name="devices_number_error_invalid">Enter the number with its country code, starting with +, for example +15555550123.</string>
+    <string name="devices_number_error_locked">Unlock the phone to change a number.</string>
+    <string name="devices_number_error_unknown">That person is no longer in the family.</string>
+    <string name="devices_number_error_not_admin">Only an admin can change numbers.</string>
+    <string name="devices_number_error_failed">The number was not saved. Check the connection and try again.</string>
     <!-- Alerts -->
     <string name="channel_page_normal">Pages</string>
     <string name="channel_page_normal_description">Incoming pages</string>
