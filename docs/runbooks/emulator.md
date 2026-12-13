@@ -92,4 +92,7 @@ free memory first (two emulators take about 4 GB) and build the APK before start
    is enough.
 
 Emulator-to-emulator voice calls to the console numbers (+1555521xxxx) can drop after a few seconds, so a
-call handoff is checked by the dial intent (logcat), not by the other emulator ringing.
+call handoff is checked by the dial intent (logcat), not by the other emulator ringing. SMS between the two
+emulators reports "Success" on the sender but never reaches the receiver's modem; inject the same text on
+the receiver from its console (`adb -s <serial> emu sms send <sender number> <text>`) and leave real
+delivery to the phones.md device tests.
