@@ -278,6 +278,7 @@
     <string name="compose_no_number">There is no phone number for them in the family list. Nothing was sent.</string>
     <string name="compose_no_permission">This phone is not allowed to send texts. Open Setup and allow SMS, then try again. Nothing was sent.</string>
     <string name="compose_sms_failed">The text was not sent: %1$s. No page was sent.</string>
+    <string name="compose_sms_unconfirmed">Android did not confirm the text was sent. Check your messages app before sending again. No page was sent.</string>
     <string name="compose_page_failed">Your text was sent, but the page was not. %1$s</string>
     <string name="notif_waiting_title">Waiting for %1$s</string>
     <string name="notif_waiting_unknown">Waiting for an answer</string>

@@ -136,9 +136,11 @@ class ComposeViewModel @Inject constructor(
         if (req == null || !idle || !ready) return
         _ui.value = ui.copy(sending = true, error = null)
         scope.launch {
-            val failure = if (ui.sent) null else sendSms(req, ui.text)
-            if (failure != null) {
-                _ui.update { it.copy(sending = false, error = failure) }
+            val stop = if (ui.sent) null else sendSms(req, ui.text)
+            if (stop != null) {
+                _ui.update {
+                    it.copy(sending = false, error = stop.error, text = if (stop.clearText) "" else it.text)
+                }
             } else {
                 // Sent: the text is not needed any more, and keeping it would only invite a second SMS.
                 _ui.update { it.copy(text = "", sent = true) }
@@ -157,31 +159,41 @@ class ComposeViewModel @Inject constructor(
         scope.launch { page(req, endCurrent = true) }
     }
 
-    /** The user kept the current page: the SMS has gone already, so there is nothing left here to send. */
+    /**
+     * The question was dismissed: the current page stays. The screen stays too, with "Send the page" (the SMS has
+     * gone already); leaving it takes the screen's own Cancel.
+     */
     @Synchronized
     fun dismissConfirm() {
-        if (_confirm.value == null) return
         _confirm.value = null
-        finish()
     }
 
-    /** Close or Back: nothing more is sent from here (a send under way still finishes). */
+    /**
+     * Cancel or Back: nothing more is sent from here. Ignored while a send is under way, so its outcome (the
+     * status screen, the End question or an error) is never lost behind a closed screen.
+     */
     @Synchronized
     fun close() {
-        if (!finished) finish()
+        if (!finished && !_ui.value.sending) finish()
     }
 
-    /** Null if the SMS was sent, otherwise the error to show. */
-    private suspend fun sendSms(req: SendRequest, text: String): String? {
+    /** Null if the SMS was sent, otherwise why not. */
+    private suspend fun sendSms(req: SendRequest, text: String): Stop? {
         val number = numberOf(req.userId)
         val failure = number?.let { (sms.send(it, text) as? SmsResult.Failed)?.reason }
+        // On a timeout the SMS may have gone without Android saying so: a plain Send again could text it twice, so
+        // the message is cleared and has to be written (or pasted) again on purpose.
         return when {
-            number == null -> context.getString(R.string.compose_no_number)
+            number == null -> Stop(context.getString(R.string.compose_no_number))
             failure == null -> null
-            failure == SmsSender.NO_PERMISSION -> context.getString(R.string.compose_no_permission)
-            else -> context.getString(R.string.compose_sms_failed, failure)
+            failure == SmsSender.NO_PERMISSION -> Stop(context.getString(R.string.compose_no_permission))
+            failure == SmsSender.TIMEOUT -> Stop(context.getString(R.string.compose_sms_unconfirmed), clearText = true)
+            else -> Stop(context.getString(R.string.compose_sms_failed, failure))
         }
     }
+
+    /** Why a send stopped before the page: the [error] to show, and whether the message is dropped. */
+    private data class Stop(val error: String, val clearText: Boolean = false)
 
     private suspend fun numberOf(userId: String): String? = try {
         rosterSync.heldRoster()?.phoneOf(userId)

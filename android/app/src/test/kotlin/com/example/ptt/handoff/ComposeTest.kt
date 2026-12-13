@@ -221,7 +221,7 @@ class ComposeTest {
     }
 
     @Test(timeout = TEST_TIMEOUT_MS)
-    fun keepingTheLivePageClosesWithoutAPage() = runTest {
+    fun dismissingTheQuestionKeepsTheLivePageAndTheScreenUntilCancel() = runTest {
         val rig = with(h) { rig() }
         val talk = (rig.sender.send(LEE_USER, "normal") as SendResult.Sent).pageId
         val s = screen(rig.sender)
@@ -229,11 +229,57 @@ class ComposeTest {
         s.vm.send()
         poll { s.vm.confirm.value != null }
         s.vm.dismissConfirm()
-        poll { s.events.isNotEmpty() }
+        Thread.sleep(100)
+        // Still open, offering "Send the page" (the SMS has gone); nothing more was sent.
+        assertNull(s.vm.confirm.value)
+        assertTrue(s.events.isEmpty())
+        assertTrue(s.vm.ui.value.sent)
+        assertFalse(s.vm.ui.value.sending)
         assertEquals(1, sms.sent.size)
         assertEquals(talk, h.f.activePage.current()!!.pageId)
         assertEquals(1, pageRows().size)
         assertNull(shadowOf(app).nextStartedActivity)
+        s.vm.close()
+        poll { s.events.isNotEmpty() }
+        assertEquals(talk, h.f.activePage.current()!!.pageId)
+    }
+
+    @Test(timeout = TEST_TIMEOUT_MS)
+    fun cancelOrBackWhileSendingIsIgnoredSoTheOutcomeIsShown() = runTest {
+        val rig = with(h) { rig() }
+        rig.sender.send(LEE_USER, "normal")
+        val s = screen(rig.sender)
+        val gate = CompletableDeferred<Unit>().also { sms.gate = it }
+        s.vm.edit("Running late")
+        s.vm.send()
+        poll { sms.sent.isNotEmpty() }
+        s.vm.close()
+        gate.complete(Unit)
+        // The End question still reaches a screen that is still open.
+        poll { s.vm.confirm.value != null }
+        assertTrue(s.events.isEmpty())
+        s.vm.confirmEnd()
+        poll { s.events.isNotEmpty() }
+        assertEquals(PageKind.TEXT, h.f.activePage.current()!!.kind)
+    }
+
+    @Test(timeout = TEST_TIMEOUT_MS)
+    fun anUnconfirmedSmsSaysSoAndClearsTheTextSoItIsNotResentByAccident() = runTest {
+        sms.result = SmsResult.Failed(SmsSender.TIMEOUT)
+        val s = with(h) { screen(rig().sender) }
+        s.vm.edit("On my way")
+        s.vm.send()
+        poll { sms.sent.isNotEmpty() }
+        settle(s)
+        val ui = s.vm.ui.value
+        assertEquals(app.getString(R.string.compose_sms_unconfirmed), ui.error)
+        assertEquals("", ui.text)
+        assertFalse(ui.sent)
+        // A second Send does nothing until a message is written again.
+        s.vm.send()
+        Thread.sleep(100)
+        assertEquals(1, sms.sent.size)
+        assertTrue(pageRows().isEmpty())
     }
 
     @Test(timeout = TEST_TIMEOUT_MS)

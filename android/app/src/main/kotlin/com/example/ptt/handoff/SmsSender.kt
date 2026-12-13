@@ -113,11 +113,9 @@ class AndroidSmsSender(private val context: Context) : SmsSender {
             awaitParts(results, parts.size).also { if (it is SmsResult.Failed) Log.w(TAG, "not sent: ${it.reason}") }
         } catch (_: SecurityException) {
             SmsResult.Failed(SmsSender.NO_PERMISSION)
-        } catch (e: IllegalArgumentException) {
-            // The type only: an exception's message could quote the number.
-            Log.w(TAG, "SMS refused: ${e.javaClass.simpleName}")
-            SmsResult.Failed(SmsSender.NO_SMS)
-        } catch (e: UnsupportedOperationException) {
+        } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
+            // A bad number, no SMS on this phone, or whatever a phone maker's SmsManager throws: never a crash of
+            // the app scope. The type only: an exception's message could quote the number.
             Log.w(TAG, "SMS refused: ${e.javaClass.simpleName}")
             SmsResult.Failed(SmsSender.NO_SMS)
         } finally {
