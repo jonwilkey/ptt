@@ -1,6 +1,7 @@
 package com.example.ptt.talk
 
 import androidx.activity.compose.setContent
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -9,10 +10,15 @@ import androidx.compose.ui.test.performClick
 import com.example.ptt.MainActivity
 import com.example.ptt.R
 import com.example.ptt.crypto.EnvelopePayload
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.OutboxKind
+import com.example.ptt.handoff.ChooserOptions
+import com.example.ptt.handoff.PageStatusActivity
+import com.example.ptt.handoff.PageStatusIntents
 import com.example.ptt.net.CreatePageRequest
 import com.example.ptt.setup.ADMIN_USER
 import com.example.ptt.setup.ISSUED_AT
+import com.example.ptt.setup.USER
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +114,54 @@ class FamilyTest {
     }
 
     @Test
+    fun aTapShowsTheChooserAndACallKeepsItsKindThroughTheQuestion() = runTest {
+        h.holdPhones(mapOf(USER to "+15550100", ADMIN_USER to "+15550101"))
+        val vm = with(h) { viewModel(rig().sender) }
+        val events = CopyOnWriteArrayList<FamilyEvent>()
+        backgroundScope.launch(Dispatchers.Unconfined) { vm.events.toList(events) }
+        vm.choose(pat, "normal")
+        poll { vm.chooser.value != null && sendFinished() }
+        assertEquals(FamilyChooser(pat, "normal", ChooserOptions(call = true, text = true)), vm.chooser.value)
+        vm.choose(lee, "normal")
+        poll { vm.chooser.value?.person == lee && sendFinished() }
+        assertEquals(ChooserOptions(call = false, text = false), vm.chooser.value?.options)
+        vm.dismissChooser()
+        assertNull(vm.chooser.value)
+        assertTrue(pageRows().isEmpty())
+
+        vm.page(lee, "normal")
+        awaitEvents(events, 1)
+        vm.page(pat, "normal", PageKind.CALL)
+        awaitConfirm(vm)
+        assertEquals(FamilyConfirm(pat, "normal", "Lee", PageKind.CALL), vm.confirm.value)
+        vm.confirmEnd()
+        awaitEvents(events, 2)
+        val open = events[1] as FamilyEvent.Open
+        assertEquals(PageKind.CALL, open.kind)
+        assertEquals(PageKind.CALL, h.f.activePage.current()?.kind)
+        val row = pageRows().single { it.pageId == open.pageId }
+        assertEquals("call", Json.decodeFromString(CreatePageRequest.serializer(), row.body).kind)
+    }
+
+    @Test
+    fun aCallFromTheFamilyScreenOpensTheStatusScreen() {
+        h.holdPhones(mapOf(USER to "+15550100", ADMIN_USER to "+15550101"))
+        val rig = h.rig(appScope) { ISSUED_AT }
+        val vm = viewModel(rig.sender)
+        compose.runOnUiThread { compose.activity.setContent { FamilyContent(vm) { } } }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Pat")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Page Pat").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Call")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Text").assertIsNotEnabled()
+        compose.onNodeWithText("Call").performClick()
+        compose.waitUntil(5_000) { shadowOf(compose.activity).peekNextStartedActivity() != null }
+        val started = shadowOf(compose.activity).nextStartedActivity
+        assertEquals(PageStatusActivity::class.java.name, started.component?.className)
+        assertEquals("Pat", started.getStringExtra(PageStatusIntents.EXTRA_NAME))
+        assertEquals(PageKind.CALL, runBlocking { h.f.activePage.current() }!!.kind)
+    }
+
+    @Test
     fun aPersonWithNoPhonesIsSaidSo() = runTest {
         val vm = with(h) { viewModel(rig().sender) }
         val events = CopyOnWriteArrayList<FamilyEvent>()
@@ -127,6 +181,11 @@ class FamilyTest {
             compose.onAllNodes(hasText("Lee")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Urgent page to Lee").performClick()
+        // The chooser first: Lee has no number, so only Talk works.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Talk")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Call").assertIsNotEnabled()
+        compose.onNodeWithText("Text").assertIsNotEnabled()
+        compose.onNodeWithText("Talk").performClick()
         compose.waitUntil(5_000) { shadowOf(compose.activity).peekNextStartedActivity() != null }
         val started = shadowOf(compose.activity).nextStartedActivity
         assertEquals(TalkActivity::class.java.name, started.component?.className)

@@ -115,8 +115,9 @@ private fun Outgoing(state: TalkState, onEnd: () -> Unit) {
     BigButton(if (progress.terminal) R.string.talk_close else R.string.talk_end, onEnd, enabled = !state.ending)
 }
 
+/** The progress line of the sender's screen; also the call and text status screen's. */
 @StringRes
-private fun SendProgress.label(): Int = when (this) {
+internal fun SendProgress.label(): Int = when (this) {
     SendProgress.SENDING -> R.string.talk_sending
     SendProgress.NOT_DELIVERED -> R.string.talk_not_delivered
     SendProgress.DELIVERED -> R.string.talk_delivered

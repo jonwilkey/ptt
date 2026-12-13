@@ -3,8 +3,10 @@ package com.example.ptt.talk
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import com.example.ptt.R
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.RosterEntity
 import com.example.ptt.data.RosterRepository
+import com.example.ptt.handoff.ChooserOptions
 import com.example.ptt.net.DeviceTokenStore
 import com.example.ptt.setup.RosterView
 import com.example.ptt.setup.toRoster
@@ -33,12 +35,20 @@ internal fun familyPeople(entity: RosterEntity?, deviceId: String?): List<Family
     return view.people.filter { it.userId != self }.map { FamilyPerson(it.userId, it.displayName) }
 }
 
-/** The question asked before a live page is ended for a new one. */
-data class FamilyConfirm(val person: FamilyPerson, val level: String, val currentName: String?)
+/** The question asked before a live page is ended for a new one of [kind]. */
+data class FamilyConfirm(
+    val person: FamilyPerson,
+    val level: String,
+    val currentName: String?,
+    val kind: PageKind = PageKind.TALK
+)
+
+/** The Talk / Call / Text chooser of a tap on Page or Urgent (ADR 0022). */
+data class FamilyChooser(val person: FamilyPerson, val level: String, val options: ChooserOptions)
 
 sealed interface FamilyEvent {
-    /** The page was stored and queued: open the sender's screen for it. */
-    data class Open(val pageId: String, val name: String) : FamilyEvent
+    /** The page was stored and queued: open the sender's screen for it (talk or status, by [kind]). */
+    data class Open(val pageId: String, val name: String, val kind: PageKind = PageKind.TALK) : FamilyEvent
 
     /** Nothing was sent; [name] fills the message's `%1$s`, if it has one. */
     data class Message(@StringRes val res: Int, val name: String? = null) : FamilyEvent
@@ -64,31 +74,47 @@ class FamilyViewModel @Inject constructor(
     private val eventChannel = Channel<FamilyEvent>(Channel.BUFFERED)
     val events: Flow<FamilyEvent> = eventChannel.receiveAsFlow()
 
+    private val _chooser = MutableStateFlow<FamilyChooser?>(null)
+    val chooser: StateFlow<FamilyChooser?> = _chooser
+
     private val sending = AtomicBoolean(false)
 
-    /** A tap on Page or Urgent. With a live page in the slot this asks first; see [confirmEnd]. */
-    fun page(person: FamilyPerson, level: String) = send(person, level, endCurrent = false)
+    /** A tap on Page or Urgent: shows the chooser for [person] and [level], with what the roster allows. */
+    fun choose(person: FamilyPerson, level: String) {
+        scope.launch { _chooser.value = FamilyChooser(person, level, sender.options(person.userId)) }
+    }
+
+    fun dismissChooser() {
+        _chooser.value = null
+    }
+
+    /** A choice in the chooser (or a direct send). With a live page in the slot this asks first; see [confirmEnd]. */
+    fun page(person: FamilyPerson, level: String, kind: PageKind = PageKind.TALK) {
+        _chooser.value = null
+        send(person, level, kind, endCurrent = false)
+    }
 
     /** The user agreed to end the current page for the one in [confirm]. */
     fun confirmEnd() {
         val pending = _confirm.value ?: return
         _confirm.value = null
-        send(pending.person, pending.level, endCurrent = true)
+        send(pending.person, pending.level, pending.kind, endCurrent = true)
     }
 
     fun dismissConfirm() {
         _confirm.value = null
     }
 
-    private fun send(person: FamilyPerson, level: String, endCurrent: Boolean) {
+    private fun send(person: FamilyPerson, level: String, kind: PageKind, endCurrent: Boolean) {
         // A second tap while the first is being stored would find the first page and ask to end it.
         if (!sending.compareAndSet(false, true)) return
         scope.launch {
             try {
-                when (val outcome = sender.attempt(person.userId, person.name, level, endCurrent)) {
-                    is SendOutcome.Open -> eventChannel.send(FamilyEvent.Open(outcome.pageId, person.name))
+                when (val outcome = sender.attempt(person.userId, person.name, level, endCurrent, kind)) {
+                    is SendOutcome.Open ->
+                        eventChannel.send(FamilyEvent.Open(outcome.pageId, person.name, outcome.kind))
 
-                    is SendOutcome.Ask -> _confirm.value = FamilyConfirm(person, level, outcome.peerName)
+                    is SendOutcome.Ask -> _confirm.value = FamilyConfirm(person, level, outcome.peerName, kind)
 
                     SendOutcome.UpdateRequired ->
                         eventChannel.send(FamilyEvent.Message(R.string.send_update_required))

@@ -63,6 +63,12 @@ class SenderHarness(tmp: File) {
         }
     }
 
+    /** Holds the same roster again, as version 2, with [phones] (user id to E.164 number). */
+    fun holdPhones(phones: Map<String, String>) = runBlocking {
+        val withPhones = Roster(2, ISSUED_AT, roster.devices, phones)
+        f.rosters.save(2, "{}", String(withPhones.encodePayload(), Charsets.UTF_8))
+    }
+
     /** What the sender's "app too old" test answers. */
     @Volatile
     var updateRequired = false

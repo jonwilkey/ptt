@@ -109,7 +109,12 @@ data class CreatePageRequest(
     val to: String,
     val level: String,
     @SerialName("session_id") val sessionId: String,
-    val envelope: SignedObjectDto
+    val envelope: SignedObjectDto,
+    /**
+     * `call` or `text` for a call or text page (ADR 0022); null for a talk page, and then omitted (a null default
+     * is not encoded), so a talk request is the same bytes as before call and text pages existed.
+     */
+    @SerialName("kind") val kind: String? = null
 )
 
 /** Response of `POST /v1/pages`: `ringing`, or `ended` for a failed or already-ended page. */

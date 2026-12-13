@@ -20,6 +20,7 @@ import com.example.ptt.alert.WaitingNotifier
 import com.example.ptt.crypto.DeviceKeyStore
 import com.example.ptt.data.ActivePageRepository
 import com.example.ptt.data.SettingsRepository
+import com.example.ptt.handoff.PageStatusShowing
 import com.example.ptt.net.DeviceTalkAuth
 import com.example.ptt.net.DeviceTokenStore
 import com.example.ptt.net.EnrollmentState
@@ -132,6 +133,10 @@ object AlertModule {
 
     @Provides
     @Singleton
+    fun pageStatusShowing() = PageStatusShowing()
+
+    @Provides
+    @Singleton
     fun talkServiceControl(): TalkServiceControl = AndroidTalkServiceControl()
 
     @Provides
@@ -238,7 +243,8 @@ object AlertModule {
         clock: Clock,
         selfPages: SelfPages,
         hosting: TalkHosting,
-        checkIns: CheckInScheduler
+        checkIns: CheckInScheduler,
+        statusShowing: PageStatusShowing
     ) = PushDispatcher(
         rosterSync,
         tokens,
@@ -252,7 +258,8 @@ object AlertModule {
         clock,
         selfPages = selfPages,
         hosting = hosting,
-        checkInScheduler = checkIns
+        checkInScheduler = checkIns,
+        statusShowing = statusShowing
     )
 
     @Provides

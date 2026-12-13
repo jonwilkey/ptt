@@ -8,6 +8,7 @@ import com.example.ptt.crypto.DeviceKeyStore
 import com.example.ptt.crypto.DeviceKeys
 import com.example.ptt.crypto.DeviceKeysUnavailable
 import com.example.ptt.crypto.PageEnvelopes
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.crypto.PagePush
 import com.example.ptt.crypto.ProtocolException
 import com.example.ptt.crypto.ReceiveResult
@@ -16,6 +17,7 @@ import com.example.ptt.crypto.SignedObject
 import com.example.ptt.data.ActivePageEntity
 import com.example.ptt.data.ActivePageRepository
 import com.example.ptt.data.PageRole
+import com.example.ptt.handoff.PageStatusShowing
 import com.example.ptt.net.DeviceTokenStore
 import com.example.ptt.net.SessionEndReason
 import com.example.ptt.net.WsPageState
@@ -84,7 +86,8 @@ class PushDispatcher(
     private val deliveredTimeoutMs: Long = DELIVERED_TIMEOUT_MS,
     private val selfPages: SelfPages = SelfPages(),
     private val hosting: TalkHosting = TalkHosting(),
-    private val checkInScheduler: CheckInScheduler = CheckInScheduler {}
+    private val checkInScheduler: CheckInScheduler = CheckInScheduler {},
+    private val statusShowing: PageStatusShowing = PageStatusShowing()
 ) : SocketPageEvents {
     private val rules = ActivePageRules(engine, sessionKeys, clock)
     private val eventFlow = MutableSharedFlow<PageEvent>(extraBufferCapacity = EVENT_BUFFER)
@@ -265,10 +268,18 @@ class PushDispatcher(
         val pageId = data[PAGE_ID] ?: return
         if (isOwnPage(pageId)) return
         // A page this phone already gave up on (`failed`) is not answered afterwards.
-        if (rowOf(pageId)?.state?.let(ActivePageRules::isSenderTerminal) == true) return
+        val row = rowOf(pageId)
+        if (row?.state?.let(ActivePageRules::isSenderTerminal) == true) return
         val name = nameFromActivePage(pageId)
+        val kind = row?.kind ?: PageKind.TALK
         advanceSenderState(pageId, STATE_ANSWERED)
-        if (hosting.isHosting(pageId)) {
+        if (kind.handsOff) {
+            // The server ends a call or text page at its first answer (protocol section 6): the slot is free now.
+            // The status screen, if in front, shows the answer itself; otherwise a notice says it.
+            if (!statusShowing.isShowing(pageId)) notices.senderAnswered(pageId, name, kind)
+            sessionKeys.clear(pageId)
+            guarded("end active page") { activePage.end(pageId) }
+        } else if (hosting.isHosting(pageId)) {
             // Already in the session: the high-priority push ends in a visible change of the ongoing notification.
             hosting.requestRefresh(pageId)
         } else {

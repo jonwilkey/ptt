@@ -2,7 +2,10 @@ package com.example.ptt.alert
 
 import android.app.Notification
 import android.app.NotificationManager
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.PageRole
+import com.example.ptt.handoff.PageStatusActivity
+import com.example.ptt.handoff.PageStatusIntents
 import com.example.ptt.net.ApiResult
 import com.example.ptt.net.CreatePageRequest
 import com.example.ptt.net.SignedObjectDto
@@ -133,6 +136,19 @@ class SenderWaitingTest {
         assertEquals(PAGE, intent.getStringExtra(TalkIntents.EXTRA_PAGE_ID))
         assertEquals(TalkIntents.MODE_OUTGOING, intent.getStringExtra(TalkIntents.EXTRA_MODE))
         assertEquals("Lee", intent.getStringExtra(TalkIntents.EXTRA_CALLER_NAME))
+    }
+
+    @Test
+    fun tappingACallOrTextPageReturnsToItsStatusScreen() = runTest {
+        begin()
+        for ((id, kind) in listOf(PAGE to PageKind.CALL, OTHER to PageKind.TEXT)) {
+            runBlocking { h.f.activePage.start(id, PageRole.SENDER, "s", LEE_USER, "normal", "delivered", kind) }
+            eventually { waiting(id) != null }
+            val intent = shadowOf(waiting(id)!!.contentIntent).savedIntent
+            assertEquals(PageStatusActivity::class.java.name, intent.component?.className)
+            assertEquals(id, intent.getStringExtra(PageStatusIntents.EXTRA_PAGE_ID))
+            assertEquals("Lee", intent.getStringExtra(PageStatusIntents.EXTRA_NAME))
+        }
     }
 
     @Test

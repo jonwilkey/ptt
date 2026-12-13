@@ -12,6 +12,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,9 +28,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.example.ptt.R
 import com.example.ptt.crypto.EnvelopePayload
+import com.example.ptt.crypto.PageKind
+import com.example.ptt.handoff.ChooserScreen
+import com.example.ptt.handoff.openSentPage
 
 @Composable
 fun FamilyHost(onBack: () -> Unit) = FamilyContent(hiltViewModel(), onBack)
@@ -39,6 +44,7 @@ fun FamilyHost(onBack: () -> Unit) = FamilyContent(hiltViewModel(), onBack)
 fun FamilyContent(viewModel: FamilyViewModel, onBack: () -> Unit) {
     val people by viewModel.people.collectAsState(initial = null)
     val confirm by viewModel.confirm.collectAsState()
+    val chooser by viewModel.chooser.collectAsState()
     val context = LocalContext.current
     var message by remember { mutableStateOf<FamilyEvent.Message?>(null) }
     LaunchedEffect(viewModel) {
@@ -46,16 +52,28 @@ fun FamilyContent(viewModel: FamilyViewModel, onBack: () -> Unit) {
             when (it) {
                 is FamilyEvent.Open -> {
                     message = null
-                    context.startActivity(TalkIntents.intent(context, it.pageId, TalkIntents.MODE_OUTGOING, it.name))
+                    openSentPage(context, it.pageId, it.kind, it.name)
                 }
 
                 is FamilyEvent.Message -> message = it
             }
         }
     }
-    FamilyScreen(people, confirm, message, viewModel::page, viewModel::confirmEnd, viewModel::dismissConfirm, onBack)
+    FamilyScreen(
+        people,
+        confirm,
+        message,
+        viewModel::choose,
+        viewModel::confirmEnd,
+        viewModel::dismissConfirm,
+        onBack,
+        chooser,
+        { kind -> chooser?.let { viewModel.page(it.person, it.level, kind) } },
+        viewModel::dismissChooser
+    )
 }
 
+/** The Family screen; [onPage] is a tap on Page or Urgent, which opens [chooser] (Talk, Call or Text). */
 @Suppress("LongParameterList")
 @Composable
 fun FamilyScreen(
@@ -65,7 +83,10 @@ fun FamilyScreen(
     onPage: (FamilyPerson, String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    chooser: FamilyChooser? = null,
+    onChoose: (PageKind) -> Unit = {},
+    onCloseChooser: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -79,6 +100,13 @@ fun FamilyScreen(
             else -> people.forEach { PersonRow(it, onPage) }
         }
         TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
+    }
+    chooser?.let {
+        Dialog(onDismissRequest = onCloseChooser) {
+            Surface(shape = MaterialTheme.shapes.extraLarge) {
+                ChooserScreen(it.person.name, it.level, it.options, onChoose, onCloseChooser)
+            }
+        }
     }
     confirm?.let {
         AlertDialog(
