@@ -14,6 +14,7 @@ import com.example.ptt.outbox.FakePttApi
 import com.example.ptt.outbox.Outbox
 import com.example.ptt.outbox.VirtualClock
 import com.example.ptt.push.SelfPages
+import com.example.ptt.push.SentPages
 import com.example.ptt.push.SessionKeys
 import com.example.ptt.setup.ISSUED_AT
 import com.example.ptt.setup.SetupFixture
@@ -45,6 +46,7 @@ class SenderHarness(tmp: File) {
     val notices = FakeNotices()
     val keys = SessionKeys()
     val selfPages = SelfPages()
+    val sentPages = SentPages()
     val patA = TestAdmin()
     val patB = TestAdmin(PAT_B)
     val leeKeys = DeviceKeys.create(InMemoryDeviceKeyStore())
@@ -95,7 +97,8 @@ class SenderHarness(tmp: File) {
         val ids = { "00000000-0000-4000-8000-%012d".format(++counter) }
         val sender = PageSender(
             f.sync, f.tokens, f.keyStore, outbox, f.activePage, keys, engine, notices, selfPages, clock, ids,
-            updateRequired = { updateRequired }
+            updateRequired = { updateRequired },
+            sentPages = sentPages
         )
         return Rig(sender, engine, outbox)
     }

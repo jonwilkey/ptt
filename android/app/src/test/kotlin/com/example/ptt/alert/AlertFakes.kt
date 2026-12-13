@@ -135,8 +135,8 @@ class FakeNotices : PageNotices {
         events += "ack-unknown:$pageId"
     }
 
-    override fun senderAnswered(pageId: String, name: String?, kind: PageKind) {
-        events += "sender-answered:$pageId:$name" + if (kind == PageKind.TALK) "" else ":${kind.wire}"
+    override fun senderAnswered(pageId: String, name: String?, kind: PageKind?) {
+        events += "sender-answered:$pageId:$name" + if (kind == PageKind.TALK) "" else ":${kind?.wire ?: "unknown"}"
     }
 
     override fun senderState(pageId: String, state: String, name: String?) {

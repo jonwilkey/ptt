@@ -99,6 +99,7 @@ class PageStatusViewModelTest {
         rig.vm.show(PAGE, "Mom")
         runCurrent()
         assertEquals(PageStatusUi("Mom", PageKind.CALL, SendProgress.SENDING), rig.ui)
+        assertEquals(R.string.talk_end, rig.ui.endLabel())
         for ((state, progress) in listOf(
             "not_delivered" to SendProgress.NOT_DELIVERED,
             "delivered" to SendProgress.DELIVERED,
@@ -110,6 +111,7 @@ class PageStatusViewModelTest {
             runCurrent()
             assertEquals(state, progress, rig.ui.progress)
         }
+        assertEquals(R.string.talk_close, rig.ui.endLabel())
         // A lost page stays on screen until End (Close): it is not closed for the user.
         advanceTimeBy(PageStatusViewModel.GONE_GRACE_MS * 2)
         assertFalse(rig.ui.done)
@@ -164,6 +166,8 @@ class PageStatusViewModelTest {
             runCurrent()
             assertTrue(rig.ui.answered)
             assertEquals(SendProgress.ANSWERED, rig.ui.progress)
+            // The page is over: nothing to end, only a screen to close.
+            assertEquals(R.string.talk_close, rig.ui.endLabel())
             assertFalse(rig.ui.done)
             advanceTimeBy(PageStatusViewModel.ANSWERED_CLOSE_MS - 100)
             assertFalse("shown for a moment", rig.ui.done)

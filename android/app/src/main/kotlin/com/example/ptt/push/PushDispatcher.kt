@@ -8,7 +8,6 @@ import com.example.ptt.crypto.DeviceKeyStore
 import com.example.ptt.crypto.DeviceKeys
 import com.example.ptt.crypto.DeviceKeysUnavailable
 import com.example.ptt.crypto.PageEnvelopes
-import com.example.ptt.crypto.PageKind
 import com.example.ptt.crypto.PagePush
 import com.example.ptt.crypto.ProtocolException
 import com.example.ptt.crypto.ReceiveResult
@@ -87,7 +86,8 @@ class PushDispatcher(
     private val selfPages: SelfPages = SelfPages(),
     private val hosting: TalkHosting = TalkHosting(),
     private val checkInScheduler: CheckInScheduler = CheckInScheduler {},
-    private val statusShowing: PageStatusShowing = PageStatusShowing()
+    private val statusShowing: PageStatusShowing = PageStatusShowing(),
+    private val sentPages: SentPages = SentPages()
 ) : SocketPageEvents {
     private val rules = ActivePageRules(engine, sessionKeys, clock)
     private val eventFlow = MutableSharedFlow<PageEvent>(extraBufferCapacity = EVENT_BUFFER)
@@ -270,10 +270,15 @@ class PushDispatcher(
         // A page this phone already gave up on (`failed`) is not answered afterwards.
         val row = rowOf(pageId)
         if (row?.state?.let(ActivePageRules::isSenderTerminal) == true) return
-        val name = nameFromActivePage(pageId)
-        val kind = row?.kind ?: PageKind.TALK
+        // The row may be gone already (End raced the answer, or a repeated push): what was sent is remembered.
+        val sent = sentPages.get(pageId)
+        val name = nameFromActivePage(pageId) ?: sent?.name
+        val kind = row?.kind ?: sent?.kind
         advanceSenderState(pageId, STATE_ANSWERED)
-        if (kind.handsOff) {
+        if (kind == null) {
+            // Nothing known about this page: say it was answered, without guessing which screen it had.
+            notices.senderAnswered(pageId, name, kind = null)
+        } else if (kind.handsOff) {
             // The server ends a call or text page at its first answer (protocol section 6): the slot is free now.
             // The status screen, if in front, shows the answer itself; otherwise a notice says it.
             if (!statusShowing.isShowing(pageId)) notices.senderAnswered(pageId, name, kind)

@@ -23,6 +23,8 @@ import com.example.ptt.outbox.Outbox
 import com.example.ptt.outbox.OutboxAction
 import com.example.ptt.push.ActivePageRules
 import com.example.ptt.push.SelfPages
+import com.example.ptt.push.SentPage
+import com.example.ptt.push.SentPages
 import com.example.ptt.push.SessionKeys
 import com.example.ptt.setup.RosterSync
 import java.time.Clock
@@ -77,7 +79,8 @@ class PageSender(
     private val selfPages: SelfPages,
     private val clock: Clock,
     private val newId: () -> String = { UUID.randomUUID().toString() },
-    private val updateRequired: suspend () -> Boolean = { false }
+    private val updateRequired: suspend () -> Boolean = { false },
+    private val sentPages: SentPages = SentPages()
 ) {
     private val rules = ActivePageRules(engine, sessionKeys, clock)
 
@@ -172,6 +175,7 @@ class PageSender(
                 val wireKind = kind.wire.takeIf { kind.handsOff }
                 store(CreatePageRequest(pageId, toUser, level, sessionId, built.signed.toDto(), wireKind), kind)
                 stored = true
+                sentPages.add(pageId, SentPage(kind, nameOf(roster, toUser)))
             } finally {
                 if (!stored) sessionKeys.clear(pageId)
             }

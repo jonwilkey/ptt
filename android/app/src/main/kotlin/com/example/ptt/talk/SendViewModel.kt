@@ -70,7 +70,16 @@ class SendViewModel @Inject constructor(
     private val channel = Channel<SendEvent>(Channel.BUFFERED)
     val events: Flow<SendEvent> = channel.receiveAsFlow()
 
-    private var request: SendRequest? = null
+    private val _accepted = MutableStateFlow<SendRequest?>(null)
+
+    /** The request being carried out (what the chooser is for): the last one [accept] took, never a rejected one. */
+    val accepted: StateFlow<SendRequest?> = _accepted
+
+    private var request: SendRequest?
+        get() = _accepted.value
+        set(value) {
+            _accepted.value = value
+        }
     private var kind = PageKind.TALK
     private var inFlight = false
     private var finished = false

@@ -1,6 +1,7 @@
 package com.example.ptt.handoff
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -278,12 +279,18 @@ fun PageStatusScreen(ui: PageStatusUi, onEnd: () -> Unit) {
             enabled = !ui.ending && !ui.done,
             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)
         ) {
-            // As on the talk screen: a page that is already lost has nothing to end, only a screen to close.
-            val label = if (ui.progress?.terminal == true) R.string.talk_close else R.string.talk_end
-            Text(stringResource(label), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(ui.endLabel()), style = MaterialTheme.typography.titleLarge)
         }
     }
 }
+
+/**
+ * The button's label. As on the talk screen, a page that is already over (lost, or answered: the server ends a
+ * call or text page at its answer) has nothing to end, only a screen to close.
+ */
+@StringRes
+internal fun PageStatusUi.endLabel(): Int =
+    if (answered || progress?.terminal == true) R.string.talk_close else R.string.talk_end
 
 @Composable
 private fun title(ui: PageStatusUi): String = when {

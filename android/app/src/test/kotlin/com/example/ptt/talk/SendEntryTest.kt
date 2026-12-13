@@ -132,6 +132,8 @@ class SendEntryTest {
         poll { events.isNotEmpty() }
         assertFalse(vm.accept(PAT_NORMAL))
         assertFalse(vm.accept(LEE_NORMAL))
+        // What the screen shows is the accepted request, never a rejected one.
+        assertEquals(PAT_NORMAL, vm.accepted.value)
         vm.run()
         vm.confirmEnd()
         Thread.sleep(200)
@@ -256,10 +258,14 @@ class SendEntryTest {
     @Test(timeout = TEST_TIMEOUT_MS)
     fun theUnlockShowsTheChooserWithWhatTheRosterAllows() = runTest {
         val vm = with(h) { viewModel(rig().sender) }
+        assertNull(vm.accepted.value)
         assertTrue(vm.accept(PAT_NORMAL))
         vm.run()
         poll { vm.ui.value is SendUi.Choose }
         assertEquals(SendUi.Choose(ChooserOptions(call = false, text = false)), vm.ui.value)
+        // A repeat of the request while choosing is rejected and leaves the chooser's request alone.
+        assertFalse(vm.accept(PAT_NORMAL))
+        assertEquals(PAT_NORMAL, vm.accepted.value)
         h.holdPhones(mapOf(USER to SELF_PHONE, ADMIN_USER to PAT_PHONE))
         val withNumbers = viewModel(sender = with(h) { rig().sender })
         assertTrue(withNumbers.accept(PAT_NORMAL))

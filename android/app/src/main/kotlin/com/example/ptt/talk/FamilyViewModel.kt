@@ -79,18 +79,32 @@ class FamilyViewModel @Inject constructor(
 
     private val sending = AtomicBoolean(false)
 
-    /** A tap on Page or Urgent: shows the chooser for [person] and [level], with what the roster allows. */
+    /** Numbers the taps that open the chooser: only the latest one's options may show it. */
+    private var chooserTap = 0
+
+    /**
+     * A tap on Page or Urgent: shows the chooser for [person] and [level], with what the roster allows. A newer
+     * tap, a dismissal or a choice in the meantime drops this tap's late result.
+     */
     fun choose(person: FamilyPerson, level: String) {
-        scope.launch { _chooser.value = FamilyChooser(person, level, sender.options(person.userId)) }
+        val tap = synchronized(this) { ++chooserTap }
+        scope.launch {
+            val options = sender.options(person.userId)
+            synchronized(this@FamilyViewModel) {
+                if (tap == chooserTap) _chooser.value = FamilyChooser(person, level, options)
+            }
+        }
     }
 
+    @Synchronized
     fun dismissChooser() {
+        chooserTap++
         _chooser.value = null
     }
 
     /** A choice in the chooser (or a direct send). With a live page in the slot this asks first; see [confirmEnd]. */
     fun page(person: FamilyPerson, level: String, kind: PageKind = PageKind.TALK) {
-        _chooser.value = null
+        dismissChooser()
         send(person, level, kind, endCurrent = false)
     }
 

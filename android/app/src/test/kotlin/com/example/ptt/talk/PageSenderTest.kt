@@ -19,6 +19,7 @@ import com.example.ptt.data.OutboxKind
 import com.example.ptt.data.PageRole
 import com.example.ptt.handoff.ChooserOptions
 import com.example.ptt.net.CreatePageRequest
+import com.example.ptt.push.SentPage
 import com.example.ptt.setup.ADMIN_USER
 import com.example.ptt.setup.ISSUED_AT
 import com.example.ptt.setup.USER
@@ -344,6 +345,9 @@ class PageSenderTest {
         assertEquals(call, row.pageId)
         assertEquals(PageKind.CALL, row.kind)
         assertEquals(PageRole.SENDER, row.role)
+        // Remembered beyond the row, for an answer that arrives after it is gone.
+        assertEquals(SentPage(PageKind.TALK, "Pat"), h.sentPages.get(talk))
+        assertEquals(SentPage(PageKind.CALL, "Lee"), h.sentPages.get(call))
     }
 
     @Test

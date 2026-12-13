@@ -126,14 +126,16 @@ class PageNotifier(private val context: Context) : PageNotices {
         notify(pageId, notification)
     }
 
-    override fun senderAnswered(pageId: String, name: String?, kind: PageKind) {
-        val (named, nameless) = when (kind) {
-            PageKind.TALK -> R.string.notif_sender_answered to R.string.notif_sender_answered_unknown
-            else -> answeredText(kind)
+    override fun senderAnswered(pageId: String, name: String?, kind: PageKind?) {
+        val (named, nameless) = if (kind == null || kind == PageKind.TALK) {
+            R.string.notif_sender_answered to R.string.notif_sender_answered_unknown
+        } else {
+            answeredText(kind)
         }
         val title = if (name != null) context.getString(named, name) else context.getString(nameless)
         val builder = base(AlertChannels.STATUS).setContentTitle(title).setAutoCancel(true)
-        // A call or text page is over once answered: there is no screen of it to return to.
+        // A call or text page is over once answered: there is no screen of it to return to. Neither is there for
+        // a page of unknown kind: the talk screen could be the wrong one.
         if (kind == PageKind.TALK) builder.setContentIntent(talk(pageId, TalkIntents.MODE_OUTGOING, name))
         notify(pageId, builder.build())
     }

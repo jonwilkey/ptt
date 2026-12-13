@@ -27,8 +27,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -124,14 +122,9 @@ private object SystemKeyguard : KeyguardGate {
 class SendActivity : ComponentActivity() {
     private val viewModel: SendViewModel by viewModels()
 
-    /** The request the chooser is for (its name and level): the latest accepted one. */
-    private var shown by mutableStateOf<SendRequest?>(null)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Recreated (rotation): the request is still the intent's.
-        shown = SendIntents.request(intent)
         // (Process death while the End question is showing closes the screen here without sending: intended, the
         // user can tap again.)
         // Restored after process death: the request was never sent from here (or was, and is no longer ours to
@@ -146,7 +139,9 @@ class SendActivity : ComponentActivity() {
         setContent {
             PttTheme(insets = false) {
                 val ui by viewModel.ui.collectAsState()
-                SendScreen(ui, shown, viewModel::choose, viewModel::confirmEnd, viewModel::cancel)
+                // The chooser's title is the accepted request's: a rejected repeat intent changes nothing shown.
+                val accepted by viewModel.accepted.collectAsState()
+                SendScreen(ui, accepted, viewModel::choose, viewModel::confirmEnd, viewModel::cancel)
             }
         }
     }
@@ -165,7 +160,6 @@ class SendActivity : ComponentActivity() {
             return
         }
         if (!viewModel.accept(request)) return
-        shown = request
         val gate = keyguard
         if (!gate.isLocked(this)) {
             viewModel.run()

@@ -109,7 +109,8 @@ class PushDispatcherTest {
         useActivePage: ActivePageRepository = f.activePage,
         useSelfPages: SelfPages = selfPages,
         useHosting: TalkHosting = TalkHosting(),
-        useStatus: PageStatusShowing = PageStatusShowing()
+        useStatus: PageStatusShowing = PageStatusShowing(),
+        useSentPages: SentPages = SentPages()
     ) = PushDispatcher(
         f.sync,
         f.tokens,
@@ -125,7 +126,8 @@ class PushDispatcherTest {
         useSelfPages,
         useHosting,
         { checkIns++ },
-        useStatus
+        useStatus,
+        useSentPages
     )
 
     private fun build(
@@ -517,6 +519,22 @@ class PushDispatcherTest {
             assertNull(sessionKeys.get(id))
             assertEquals(listOf<PageEvent>(PageEvent.Answered(id)), events)
         }
+    }
+
+    @Test
+    fun aCallAnsweredAfterItsRowIsGoneStillSaysCallingYou() = runBlocking {
+        // End raced the answer (or the push is repeated): the row is gone, but what was sent is remembered.
+        val sent = SentPages()
+        sent.add("sent-call", SentPage(PageKind.CALL, "Pat"))
+        dispatcher(useSentPages = sent).dispatch(mapOf("type" to "page_answered", "page_id" to "sent-call"))
+        assertEquals(listOf("sender-answered:sent-call:Pat:call"), notices.events)
+        assertNull(f.activePage.current())
+    }
+
+    @Test
+    fun aPageAnsweredThatNothingIsKnownOfOpensNoScreen() = runBlocking {
+        dispatcher().dispatch(mapOf("type" to "page_answered", "page_id" to "forgotten"))
+        assertEquals(listOf("sender-answered:forgotten:null:unknown"), notices.events)
     }
 
     @Test

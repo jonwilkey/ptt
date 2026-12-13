@@ -230,6 +230,14 @@ class PageNotifierTest {
     }
 
     @Test
+    fun anAnsweredPageOfUnknownKindOpensNoScreen() {
+        notifier.senderAnswered(PAGE, "Dad", kind = null)
+        val n = posted()
+        assertEquals("Dad answered", n.title())
+        assertNull(n.contentIntent)
+    }
+
+    @Test
     fun failedAndMissedSenderStatesPostAShortNotification() {
         notifier.senderState(PAGE, "failed", "Dad")
         assertEquals("Page to Dad failed", posted().title())

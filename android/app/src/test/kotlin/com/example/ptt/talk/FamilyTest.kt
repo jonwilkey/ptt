@@ -144,6 +144,24 @@ class FamilyTest {
     }
 
     @Test
+    fun onlyTheLatestTapShowsTheChooserAndNotAfterItWasDismissed() = runTest {
+        val vm = with(h) { viewModel(rig().sender) }
+        repeat(20) {
+            // Dismissed before the options arrive: the chooser must not pop up later.
+            vm.choose(pat, "normal")
+            vm.dismissChooser()
+            poll { sendFinished() }
+            assertNull(vm.chooser.value)
+            // Two quick taps: whichever lookup finishes last, the chooser is for the second person.
+            vm.choose(pat, "normal")
+            vm.choose(lee, "urgent")
+            poll { sendFinished() }
+            assertEquals(FamilyChooser(lee, "urgent", ChooserOptions(call = false, text = false)), vm.chooser.value)
+            vm.dismissChooser()
+        }
+    }
+
+    @Test
     fun aCallFromTheFamilyScreenOpensTheStatusScreen() {
         h.holdPhones(mapOf(USER to "+15550100", ADMIN_USER to "+15550101"))
         val rig = h.rig(appScope) { ISSUED_AT }
