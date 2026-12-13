@@ -1,6 +1,7 @@
 package com.example.ptt.alert
 
 import com.example.ptt.crypto.EnvelopePayload
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.AlertSoundChoice
 
 /** A page that reached this phone. [fromName] comes from the verified roster, never from the push. */
@@ -10,7 +11,9 @@ data class IncomingPage(
     val fromUserId: String,
     val fromName: String?,
     /** The envelope's session id, kept so that a page that rang without an `active_page` row can still be answered. */
-    val sessionId: String = ""
+    val sessionId: String = "",
+    /** The envelope's kind (section 7); a call or text page still alerts and answers as a talk page for now. */
+    val kind: PageKind = PageKind.TALK
 ) {
     val urgent: Boolean get() = level == EnvelopePayload.LEVEL_URGENT
 }

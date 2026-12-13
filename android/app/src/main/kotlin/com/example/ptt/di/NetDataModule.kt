@@ -11,6 +11,7 @@ import com.example.ptt.data.ContactRepository
 import com.example.ptt.data.PttDatabase
 import com.example.ptt.data.RosterRepository
 import com.example.ptt.data.SettingsRepository
+import com.example.ptt.data.addPttMigrations
 import com.example.ptt.net.AndroidDeviceTokenStore
 import com.example.ptt.net.AuthInterceptor
 import com.example.ptt.net.DeviceTokenStore
@@ -63,7 +64,9 @@ object NetDataModule {
     @Provides
     @Singleton
     fun database(@ApplicationContext context: Context): PttDatabase =
-        Room.databaseBuilder(context, PttDatabase::class.java, PttDatabase.FILE_NAME).build()
+        Room.databaseBuilder(context, PttDatabase::class.java, PttDatabase.FILE_NAME)
+            .addPttMigrations()
+            .build()
 
     @Provides
     @Singleton

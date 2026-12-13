@@ -1,5 +1,6 @@
 package com.example.ptt.data
 
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.net.ContactDto
 import java.time.Clock
 import kotlinx.coroutines.flow.Flow
@@ -53,10 +54,11 @@ class ActivePageRepository(private val dao: ActivePageDao, private val clock: Cl
         sessionId: String,
         peerUserId: String,
         level: String,
-        state: String
+        state: String,
+        kind: PageKind = PageKind.TALK
     ) {
         val now = clock.millis()
-        dao.replace(ActivePageEntity(pageId, role, sessionId, peerUserId, level, state, now, now))
+        dao.replace(ActivePageEntity(pageId, role, sessionId, peerUserId, level, state, now, now, kind))
     }
 
     /** Updates the state of [pageId] if it is the active page; returns whether it was. */
