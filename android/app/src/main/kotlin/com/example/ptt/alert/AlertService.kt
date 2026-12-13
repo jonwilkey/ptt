@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.example.ptt.R
+import com.example.ptt.handoff.HandoffIntents
+import com.example.ptt.handoff.handoffPage
 import com.example.ptt.talk.TalkIntents
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -80,7 +82,13 @@ class AlertService : Service() {
             .apply {
                 if (top != null) {
                     val mode = if (top.urgent) TalkIntents.MODE_INCOMING else TalkIntents.MODE_ANSWER
-                    setContentIntent(TalkIntents.pendingIntent(context, top.pageId, mode, top.fromName))
+                    // A call or text page opens its handoff screen, never the talk screen (same mode words).
+                    val open = if (top.kind.handsOff) {
+                        HandoffIntents.pendingIntent(context, top.handoffPage(), mode)
+                    } else {
+                        TalkIntents.pendingIntent(context, top.pageId, mode, top.fromName)
+                    }
+                    setContentIntent(open)
                 }
             }
             .setOngoing(true)

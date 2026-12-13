@@ -12,7 +12,7 @@ data class IncomingPage(
     val fromName: String?,
     /** The envelope's session id, kept so that a page that rang without an `active_page` row can still be answered. */
     val sessionId: String = "",
-    /** The envelope's kind (section 7); a call or text page still alerts and answers as a talk page for now. */
+    /** The envelope's kind (section 7); a call or text page alerts as a talk page and answers by a handoff. */
     val kind: PageKind = PageKind.TALK
 ) {
     val urgent: Boolean get() = level == EnvelopePayload.LEVEL_URGENT
@@ -42,7 +42,8 @@ interface PageNotices {
 
     fun answeredElsewhere(pageId: String)
 
-    fun missed(pageId: String, name: String?)
+    /** "Missed page from <name>"; a call or text page ([kind]) from [fromUser] also hands off from its tap. */
+    fun missed(pageId: String, name: String?, kind: PageKind = PageKind.TALK, fromUser: String? = null)
 
     /** A `page_ack` for a page this phone has no record of. */
     fun acknowledgedUnknown(pageId: String)

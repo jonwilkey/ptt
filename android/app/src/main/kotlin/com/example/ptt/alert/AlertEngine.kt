@@ -1,6 +1,7 @@
 package com.example.ptt.alert
 
 import android.util.Log
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.ActivePageRepository
 import com.example.ptt.data.AlertSettings
 import com.example.ptt.data.AlertSoundChoice
@@ -234,7 +235,17 @@ class AlertEngine(
         val page = end(pageId)
         // The local timer and the server's push both arrive; the second must not replace the named
         // notification with a nameless one, so a page already marked missed is left as it is.
-        if (markMissed(pageId)) notices.missed(pageId, page?.fromName ?: fallbackName)
+        if (markMissed(pageId)) {
+            // A page this process no longer rings (it died) still has its row: its kind and sender hand off.
+            val row = if (page != null) {
+                null
+            } else {
+                guardedOrNull("miss row") { activePage.current() }
+                    ?.takeIf { it.pageId == pageId && it.role == PageRole.RECEIVER }
+            }
+            val kind = page?.kind ?: row?.kind ?: PageKind.TALK
+            notices.missed(pageId, page?.fromName ?: fallbackName, kind, page?.fromUserId ?: row?.peerUserId)
+        }
         guarded("miss") { activePage.end(pageId) }
         sessionKeys.clear(pageId)
     }

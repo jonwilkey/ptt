@@ -4,7 +4,11 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
+import com.example.ptt.crypto.PageKind
+import com.example.ptt.handoff.HandoffActivity
+import com.example.ptt.handoff.HandoffIntents
 import com.example.ptt.talk.TalkActivity
 import com.example.ptt.talk.TalkIntents
 import org.junit.Assert.assertEquals
@@ -309,6 +313,93 @@ class PageNotifierTest {
         val normalTap = shadowOf(AlertService.notification(app, normal).contentIntent).savedIntent
         assertEquals(TalkIntents.MODE_ANSWER, normalTap.getStringExtra(TalkIntents.EXTRA_MODE))
         assertNull(AlertService.notification(app, null).contentIntent)
+    }
+
+    // --- call and text pages (ADR 0022) ---
+
+    private fun Intent.assertHandoff(mode: String, kind: PageKind) {
+        assertEquals(HandoffActivity::class.java.name, component?.className)
+        assertEquals(PAGE, getStringExtra(TalkIntents.EXTRA_PAGE_ID))
+        assertEquals(mode, getStringExtra(HandoffIntents.EXTRA_MODE))
+        assertEquals(kind.wire, getStringExtra(HandoffIntents.EXTRA_KIND))
+        assertEquals("user", getStringExtra(HandoffIntents.EXTRA_FROM_USER))
+        assertEquals("Mom", getStringExtra(TalkIntents.EXTRA_CALLER_NAME))
+    }
+
+    @Test
+    fun aCallPageSaysWhatItWantsAndItsTapAndButtonHandOff() {
+        notifier.incoming(normal.copy(kind = PageKind.CALL), alerting = true)
+        val n = posted()
+        assertEquals(AlertChannels.PAGE_NORMAL, n.channelId)
+        assertEquals("Mom wants a call back", n.title())
+        assertEquals("Tap to call back.", n.text())
+        assertNull(n.fullScreenIntent)
+        shadowOf(n.contentIntent).savedIntent.assertHandoff(HandoffIntents.MODE_ANSWER, PageKind.CALL)
+        assertEquals(listOf("Acknowledged", "Call back"), n.actions.map { it.title.toString() })
+        shadowOf(n.actions[1].actionIntent).savedIntent.assertHandoff(HandoffIntents.MODE_ANSWER, PageKind.CALL)
+    }
+
+    @Test
+    fun anUrgentTextPageShowsTheHandoffScreenFullScreen() {
+        notifier.incoming(urgent.copy(kind = PageKind.TEXT), alerting = true)
+        val n = posted()
+        assertEquals(AlertChannels.PAGE_URGENT, n.channelId)
+        assertEquals("Mom sent you a text", n.title())
+        assertEquals("Urgent. Tap to open the message.", n.text())
+        shadowOf(n.fullScreenIntent).savedIntent.assertHandoff(HandoffIntents.MODE_INCOMING, PageKind.TEXT)
+        shadowOf(n.contentIntent).savedIntent.assertHandoff(HandoffIntents.MODE_ANSWER, PageKind.TEXT)
+        assertEquals("Open message", n.actions[1].title.toString())
+    }
+
+    @Test
+    fun anAcknowledgedCallPageIsQuietStillHandsOffAndHasNoButtons() {
+        val call = normal.copy(kind = PageKind.CALL)
+        notifier.acknowledged(call)
+        assertEquals("Acknowledged. Tap to call back.", posted().text())
+        assertEquals(0, posted().actions?.size ?: 0)
+        shadowOf(posted().contentIntent).savedIntent.assertHandoff(HandoffIntents.MODE_ANSWER, PageKind.CALL)
+        notifier.incoming(call, alerting = false, acknowledgedElsewhere = true)
+        assertEquals("Acknowledged on another phone. Tap to call back.", posted().text())
+    }
+
+    @Test
+    fun eachKindHasItsOwnIncomingText() {
+        val cases = mapOf(
+            PageKind.TALK to listOf("Page. Tap to answer.", "Urgent page. Tap to answer."),
+            PageKind.CALL to listOf("Tap to call back.", "Urgent. Tap to call back."),
+            PageKind.TEXT to listOf("Tap to open the message.", "Urgent. Tap to open the message.")
+        )
+        fun text(kind: PageKind, alerting: Boolean, urgent: Boolean) =
+            app.getString(PageNotifier.incomingText(kind, alerting, acknowledgedElsewhere = false, urgent = urgent))
+        for ((kind, texts) in cases) {
+            assertEquals(texts, listOf(text(kind, true, urgent = false), text(kind, true, urgent = true)))
+            assertTrue(text(kind, alerting = false, urgent = true).startsWith("Acknowledged. "))
+        }
+    }
+
+    @Test
+    fun missedCallAndTextPagesSayWhatWasMissedAndTheirTapHandsOff() {
+        notifier.missed(PAGE, "Mom", PageKind.CALL, "user")
+        assertEquals("Missed call request from Mom", posted().title())
+        shadowOf(posted().contentIntent).savedIntent.assertHandoff(HandoffIntents.MODE_MISSED, PageKind.CALL)
+        notifier.missed(PAGE, "Mom", PageKind.TEXT, "user")
+        assertEquals("Missed text from Mom", posted().title())
+        shadowOf(posted().contentIntent).savedIntent.assertHandoff(HandoffIntents.MODE_MISSED, PageKind.TEXT)
+        notifier.missed(PAGE, null, PageKind.CALL, "user")
+        assertEquals("Missed call request", posted().title())
+        notifier.missed(PAGE, null, PageKind.TEXT, null)
+        assertEquals("Missed text", posted().title())
+        // Without a sender there is no one to hand off to.
+        assertNull(posted().contentIntent)
+        // A missed talk page has no tap, as before.
+        notifier.missed(PAGE, "Mom")
+        assertNull(posted().contentIntent)
+    }
+
+    @Test
+    fun theForegroundNoticeOfACallPageOpensItsHandoff() {
+        val tap = shadowOf(AlertService.notification(app, urgent.copy(kind = PageKind.CALL)).contentIntent).savedIntent
+        tap.assertHandoff(HandoffIntents.MODE_INCOMING, PageKind.CALL)
     }
 
     @Test

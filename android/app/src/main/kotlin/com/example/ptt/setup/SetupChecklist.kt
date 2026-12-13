@@ -29,6 +29,9 @@ enum class ChecklistItem(val wireKey: String?, @StringRes val title: Int, @Strin
     BATTERY("battery", R.string.check_battery, R.string.check_battery_why),
     OEM_BACKGROUND(null, R.string.check_oem, R.string.check_oem_why),
     INSTALL_PACKAGES("install_packages", R.string.check_install, R.string.check_install_why),
+
+    /** Asked for from the row itself; [ChecklistRow.permission] says whether Android restricted it (ADR 0022). */
+    CALL_PHONE("call_phone", R.string.check_call_phone, R.string.check_call_phone_why),
     FOREGROUND_SERVICES(null, R.string.check_fgs, R.string.check_fgs_why)
 }
 
@@ -46,7 +49,13 @@ enum class RowStatus {
     INFO
 }
 
-data class ChecklistRow(val item: ChecklistItem, val status: RowStatus, val oem: List<OemSetting> = emptyList())
+/** [permission] is set for a row the checklist requests itself, so the screen can say why it is red. */
+data class ChecklistRow(
+    val item: ChecklistItem,
+    val status: RowStatus,
+    val oem: List<OemSetting> = emptyList(),
+    val permission: PermissionState? = null
+)
 
 data class ChecklistState(val rows: List<ChecklistRow>) {
     /** True when any checked row is red. Rows that cannot be checked never raise the badge. */
@@ -107,11 +116,16 @@ class SetupChecklist(
                     oem
                 ),
                 ChecklistRow(ChecklistItem.INSTALL_PACKAGES, status(probe.canInstallPackages())),
+                callPhoneRow(probe.callPhone()),
                 // Declared in the manifest; the services that use them arrive with the alert and talk PRs.
                 ChecklistRow(ChecklistItem.FOREGROUND_SERVICES, RowStatus.INFO)
             )
         )
     }
+
+    /** Red until granted, whether not yet asked, refused or restricted: each raises the badge. */
+    private fun callPhoneRow(state: PermissionState) =
+        ChecklistRow(ChecklistItem.CALL_PHONE, status(state == PermissionState.GRANTED), permission = state)
 
     fun refresh(): ChecklistState = evaluate().also { _state.value = it }
 
@@ -172,6 +186,9 @@ object ChecklistLinks {
 
         ChecklistItem.MICROPHONE, ChecklistItem.OEM_BACKGROUND, ChecklistItem.FOREGROUND_SERVICES ->
             appDetails(packageName)
+
+        // The app's info page: Permissions > Phone, and the "Allow restricted settings" menu item.
+        ChecklistItem.CALL_PHONE -> appDetails(packageName)
 
         ChecklistItem.FULL_SCREEN ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
