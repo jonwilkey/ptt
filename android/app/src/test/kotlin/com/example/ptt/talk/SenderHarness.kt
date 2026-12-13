@@ -17,6 +17,7 @@ import com.example.ptt.push.SelfPages
 import com.example.ptt.push.SentPages
 import com.example.ptt.push.SessionKeys
 import com.example.ptt.setup.ISSUED_AT
+import com.example.ptt.setup.RosterSync
 import com.example.ptt.setup.SetupFixture
 import com.example.ptt.setup.TestAdmin
 import com.example.ptt.setup.USER
@@ -80,7 +81,12 @@ class SenderHarness(tmp: File) {
     /** Epoch plus the virtual time, so `created_at` is positive. */
     fun TestScope.rig(): Rig = rig(backgroundScope) { ISSUED_AT + currentTime }
 
-    fun rig(scope: CoroutineScope, outboxDao: OutboxDao = f.db.outboxDao(), now: () -> Long): Rig {
+    fun rig(
+        scope: CoroutineScope,
+        outboxDao: OutboxDao = f.db.outboxDao(),
+        sync: RosterSync = f.sync,
+        now: () -> Long
+    ): Rig {
         val clock = VirtualClock(now)
         val outbox = Outbox(outboxDao, api, Json, clock, { }, scope, Backoff(Random(1)))
         val engine = AlertEngine(
@@ -96,7 +102,7 @@ class SenderHarness(tmp: File) {
         // Predictable ids, in the UUID shape the envelope demands.
         val ids = { "00000000-0000-4000-8000-%012d".format(++counter) }
         val sender = PageSender(
-            f.sync, f.tokens, f.keyStore, outbox, f.activePage, keys, engine, notices, selfPages, clock, ids,
+            sync, f.tokens, f.keyStore, outbox, f.activePage, keys, engine, notices, selfPages, clock, ids,
             updateRequired = { updateRequired },
             sentPages = sentPages
         )

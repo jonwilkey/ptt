@@ -12,14 +12,19 @@ import com.example.ptt.R
 import com.example.ptt.crypto.EnvelopePayload
 import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.OutboxKind
+import com.example.ptt.data.RosterDao
+import com.example.ptt.data.RosterEntity
+import com.example.ptt.data.RosterRepository
 import com.example.ptt.handoff.ChooserOptions
 import com.example.ptt.handoff.PageStatusActivity
 import com.example.ptt.handoff.PageStatusIntents
 import com.example.ptt.net.CreatePageRequest
 import com.example.ptt.setup.ADMIN_USER
 import com.example.ptt.setup.ISSUED_AT
+import com.example.ptt.setup.RosterSync
 import com.example.ptt.setup.USER
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +35,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -145,19 +151,53 @@ class FamilyTest {
 
     @Test
     fun onlyTheLatestTapShowsTheChooserAndNotAfterItWasDismissed() = runTest {
-        val vm = with(h) { viewModel(rig().sender) }
-        repeat(20) {
-            // Dismissed before the options arrive: the chooser must not pop up later.
-            vm.choose(pat, "normal")
-            vm.dismissChooser()
-            poll { sendFinished() }
-            assertNull(vm.chooser.value)
-            // Two quick taps: whichever lookup finishes last, the chooser is for the second person.
-            vm.choose(pat, "normal")
-            vm.choose(lee, "urgent")
-            poll { sendFinished() }
-            assertEquals(FamilyChooser(lee, "urgent", ChooserOptions(call = false, text = false)), vm.chooser.value)
-            vm.dismissChooser()
+        val dao = GatedRosterDao(h.f.db.rosterDao())
+        val f = h.f
+        val rosters = RosterRepository(dao, f.clock)
+        val sync = RosterSync(f.api, rosters, f.contacts, f.settings, f.tokens, f.keyStore, f.clock)
+        val vm = viewModel(h.rig(backgroundScope, sync = sync) { ISSUED_AT + currentTime }.sender)
+        val leeChooser = FamilyChooser(lee, "urgent", ChooserOptions(call = false, text = false))
+
+        // Two quick taps, the second person's lookup done first: the first one's late result must not win.
+        vm.choose(pat, "normal")
+        val patLookup = dao.awaitWaiter(0)
+        vm.choose(lee, "urgent")
+        val leeLookup = dao.awaitWaiter(1)
+        leeLookup.complete(Unit)
+        poll { vm.chooser.value != null }
+        assertEquals(leeChooser, vm.chooser.value)
+        patLookup.complete(Unit)
+        poll { sendFinished() }
+        assertEquals(leeChooser, vm.chooser.value)
+
+        // Dismissed before the lookup is done: the chooser must not pop up later.
+        vm.dismissChooser()
+        vm.choose(pat, "normal")
+        vm.dismissChooser()
+        dao.awaitWaiter(2).complete(Unit)
+        poll { sendFinished() }
+        assertNull(vm.chooser.value)
+    }
+
+    /** The roster reads wait, one gate per read in the order they start, until the test lets each through. */
+    private class GatedRosterDao(private val real: RosterDao) : RosterDao by real {
+        private val waiters = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
+
+        override suspend fun get(): RosterEntity? {
+            val gate = CompletableDeferred<Unit>()
+            waiters += gate
+            gate.await()
+            return real.get()
+        }
+
+        /** The gate of the [index]th read, once it has started. */
+        fun awaitWaiter(index: Int): CompletableDeferred<Unit> {
+            val deadline = System.currentTimeMillis() + 10_000
+            while (waiters.size <= index) {
+                check(System.currentTimeMillis() < deadline) { "no read $index" }
+                Thread.sleep(10)
+            }
+            return waiters[index]
         }
     }
 
