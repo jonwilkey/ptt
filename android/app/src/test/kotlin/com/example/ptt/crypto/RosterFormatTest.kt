@@ -29,7 +29,7 @@ class RosterFormatTest {
     private val family = Roster(7, now, listOf(admin, kid, kid2))
 
     /** [family]'s format 1 payload with the top-level `format` set to [format] and [extra] members appended. */
-    private fun payload(format: Int, extra: String = ""): ByteArray {
+    private fun payload(format: Any, extra: String = ""): ByteArray {
         val base = String(family.encodePayload(), Charsets.UTF_8)
         return (base.replaceFirst("\"format\":1,", "\"format\":$format,").dropLast(1) + extra + "}")
             .toByteArray(Charsets.UTF_8)
@@ -37,12 +37,14 @@ class RosterFormatTest {
 
     private fun phones(json: String) = ""","phones":$json"""
 
-    private fun assertMalformed(what: String, bytes: ByteArray) {
+    /** Asserts that parsing [bytes] fails with a [ProtocolException] whose message contains [fragment]. */
+    private fun assertMalformed(what: String, bytes: ByteArray, fragment: String) {
         try {
             Roster.parse(bytes)
             fail("$what: expected a ProtocolException")
-        } catch (_: ProtocolException) {
-            // expected
+        } catch (e: ProtocolException) {
+            val message = e.message.orEmpty()
+            assertTrue("$what: message \"$message\" lacks \"$fragment\"", message.contains(fragment))
         }
     }
 
@@ -99,29 +101,51 @@ class RosterFormatTest {
     @Test
     fun rejectsMalformedPhones() {
         val good = """"+15555550101""""
-        val cases = mapOf(
-            "format 1 with phones" to payload(1, phones("""{"$kidUser":$good}""")),
-            "format 2 without phones" to payload(2),
-            "format 2 with empty phones" to payload(2, phones("{}")),
-            "format 3" to payload(3),
-            "format 3 with phones" to payload(3, phones("""{"$kidUser":$good}""")),
-            "unknown extra key" to payload(2, phones("""{"$kidUser":$good}""") + ""","extra":1"""),
-            "phones not an object" to payload(2, phones("""[$good]""")),
-            "no plus" to payload(2, phones("""{"$kidUser":"15555550101"}""")),
-            "leading 0 after plus" to payload(2, phones("""{"$kidUser":"+05555550101"}""")),
-            "6 digits" to payload(2, phones("""{"$kidUser":"+123456"}""")),
-            "16 digits" to payload(2, phones("""{"$kidUser":"+1234567890123456"}""")),
-            "non-digit" to payload(2, phones("""{"$kidUser":"+1555555010a"}""")),
-            "space" to payload(2, phones("""{"$kidUser":"+1 5555550101"}""")),
-            "non-ASCII digit" to payload(2, phones("""{"$kidUser":"+1555555010٣"}""")),
-            "number not a string" to payload(2, phones("""{"$kidUser":15555550101}""")),
-            "null number" to payload(2, phones("""{"$kidUser":null}""")),
-            "non-canonical UUID key" to payload(2, phones("""{"${kidUser.uppercase()}":$good}""")),
-            "not a listed user" to payload(2, phones("""{"44444444-4444-4444-8444-444444444444":$good}""")),
-            "device id, not user id" to payload(2, phones("""{"${kid.id}":$good}""")),
-            "one bad among good" to payload(2, phones("""{"$adminUser":$good,"$kidUser":"+1"}"""))
+        val bs = '\\' // a JSON escape's backslash, kept out of Kotlin string escapes
+        val keys = "exactly the documented keys"
+        val e164 = "not in E.164 form"
+        val notString = "phone number must be a string"
+        val cases = listOf(
+            Triple("format 1 with phones", payload(1, phones("""{"$kidUser":$good}""")), keys),
+            Triple("format 2 without phones", payload(2), keys),
+            Triple("format 2 with empty phones", payload(2, phones("{}")), "empty phones"),
+            Triple("format 3", payload(3), "unsupported roster format"),
+            Triple("format 3 with phones", payload(3, phones("""{"$kidUser":$good}""")), "unsupported roster format"),
+            Triple("format as a string", payload("\"2\"", phones("""{"$kidUser":$good}""")), "must be an integer"),
+            Triple("unknown extra key", payload(2, phones("""{"$kidUser":$good}""") + ""","extra":1"""), keys),
+            Triple("Phones, not phones", payload(2, ""","Phones":{"$kidUser":$good}"""), keys),
+            Triple("phones not an object", payload(2, phones("""[$good]""")), "phones must be an object"),
+            // The strict reader rejects JSON null anywhere (protocol section 3).
+            Triple("phones null", payload(2, phones("null")), "null is not allowed"),
+            Triple("duplicate phones key", payload(2, phones("""{"$kidUser":$good,"$kidUser":$good}""")), "duplicate"),
+            Triple("no plus", payload(2, phones("""{"$kidUser":"15555550101"}""")), e164),
+            Triple("leading 0 after plus", payload(2, phones("""{"$kidUser":"+05555550101"}""")), e164),
+            Triple("6 digits", payload(2, phones("""{"$kidUser":"+123456"}""")), e164),
+            Triple("16 digits", payload(2, phones("""{"$kidUser":"+1234567890123456"}""")), e164),
+            Triple("empty string", payload(2, phones("""{"$kidUser":""}""")), e164),
+            Triple("non-digit", payload(2, phones("""{"$kidUser":"+1555555010a"}""")), e164),
+            Triple("space", payload(2, phones("""{"$kidUser":"+1 5555550101"}""")), e164),
+            Triple("trailing newline", payload(2, phones("""{"$kidUser":"+15555550100${bs}n"}""")), e164),
+            Triple("raw Arabic-Indic digit", payload(2, phones("""{"$kidUser":"+1555555010٣"}""")), e164),
+            Triple("escaped Arabic-Indic digit", payload(2, phones("""{"$kidUser":"+1555555010${bs}u0663"}""")), e164),
+            Triple("fullwidth digit", payload(2, phones("""{"$kidUser":"+1555555010１"}""")), e164),
+            Triple("number not a string", payload(2, phones("""{"$kidUser":15555550101}""")), notString),
+            Triple("null number", payload(2, phones("""{"$kidUser":null}""")), "null is not allowed"),
+            Triple("non-UUID key", payload(2, phones("""{"alex":$good}""")), "canonical lowercase UUID"),
+            Triple(
+                "non-canonical UUID key",
+                payload(2, phones("""{"${kidUser.uppercase()}":$good}""")),
+                "canonical lowercase UUID"
+            ),
+            Triple(
+                "not a listed user",
+                payload(2, phones("""{"44444444-4444-4444-8444-444444444444":$good}""")),
+                "not a listed user"
+            ),
+            Triple("device id, not user id", payload(2, phones("""{"${kid.id}":$good}""")), "not a listed user"),
+            Triple("one bad among good", payload(2, phones("""{"$adminUser":$good,"$kidUser":"+1"}""")), e164)
         )
-        cases.forEach { (what, bytes) -> assertMalformed(what, bytes) }
+        cases.forEach { (what, bytes, fragment) -> assertMalformed(what, bytes, fragment) }
     }
 
     @Test

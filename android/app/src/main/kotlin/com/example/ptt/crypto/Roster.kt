@@ -61,8 +61,11 @@ class Roster(
     val version: Long,
     val issuedAt: Long,
     val devices: List<RosterDevice>,
-    val phones: Map<String, String> = emptyMap()
+    phones: Map<String, String> = emptyMap()
 ) {
+    /** A copy, so a caller's mutable map cannot change a roster after it was checked. */
+    val phones: Map<String, String> = phones.toMap()
+
     fun find(deviceId: String): RosterDevice? = devices.firstOrNull { it.id == deviceId }
 
     fun devicesOf(userId: String): List<RosterDevice> = devices.filter { it.userId == userId }
