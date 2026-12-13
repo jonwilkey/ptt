@@ -175,6 +175,9 @@ func (s *Service) Answer(ctx context.Context, deviceID, pageID string) error {
 		return err
 	}
 	s.metrics.Answer.WithLabelValues().Observe(took.Seconds())
+	if ends {
+		s.metrics.Ended.WithLabelValues(metrics.EndAnswered).Inc()
+	}
 	// A page that ends here has no session and no socket can join one (protocol section 11.4),
 	// so its pushes go by FCM only.
 	if !ends {

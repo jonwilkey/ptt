@@ -7,9 +7,32 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/jonwilkey/ptt/server/internal/metrics"
 	"github.com/jonwilkey/ptt/server/internal/push"
 )
+
+// ended returns the pttd_pages_ended_total count for a reason.
+func (f *fixture) ended(reason string) float64 {
+	f.t.Helper()
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(f.svc.metrics.Ended)
+	families, err := reg.Gather()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, fam := range families {
+		for _, m := range fam.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if l.GetName() == "reason" && l.GetValue() == reason {
+					return m.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
+}
 
 func TestCreateRingsEveryLiveRecipient(t *testing.T) {
 	f := newFixture(t)
@@ -503,6 +526,9 @@ func TestCallOrTextPageEndsOnItsFirstAnswer(t *testing.T) {
 			}
 			if n := f.count(`SELECT COUNT(*) FROM page_tombstones WHERE id = ?`, id); n != 1 {
 				t.Errorf("tombstones = %d", n)
+			}
+			if got := f.ended(metrics.EndAnswered); got != 1 {
+				t.Errorf("pttd_pages_ended_total{reason=answered} = %v, want 1", got)
 			}
 			if len(rec.progress) != 0 || len(rec.ended) != 0 {
 				t.Errorf("notifier heard progress %v, ended %v", rec.progress, rec.ended)
