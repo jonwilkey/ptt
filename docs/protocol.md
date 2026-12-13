@@ -154,7 +154,8 @@ Payload object (the JSON that is b64u'd into a signed object's `payload`), signe
 }
 ```
 
-- `format` — currently `1`; bump only for a payload-shape change.
+- `format` — `1`, or `2` when the roster carries `phones` (below); bump only for a payload-shape
+  change.
 - `version` — monotonic; a phone accepts a roster only if it is higher than the one it holds.
 - `devices` — sorted by `id`; `id` is unique within a roster. At least one entry must have
   `admin: true`: a roster with no admin is rejected (by the server with `roster_invalid`, and by
@@ -164,11 +165,36 @@ Payload object (the JSON that is b64u'd into a signed object's `payload`), signe
 - `display_name` — the **person**; `device_name` — the **phone**. `admin` mirrors the user's
   `is_admin`.
 
+**Format 2: phone numbers** ([ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md)). A format 2
+payload has every format 1 field plus a required `phones` object:
+
+```json
+{
+  "format": 2,
+  "version": 8,
+  "issued_at": 1789920000000,
+  "devices": [ "…as in format 1…" ],
+  "phones": {
+    "0b7e4c1d-9a2f-4e68-b3c5-71d0a9e2f845": "+15555550100"
+  }
+}
+```
+
+- `phones` maps a `user_id` to that person's phone number in E.164 form: `+`, then 7 to 15 ASCII
+  digits, the first not `0` (`^\+[1-9][0-9]{6,14}$`). It has at least one entry. Every key is a
+  canonical UUID equal to the `user_id` of at least one device in `devices`. A person with no
+  number has no entry.
+- An admin phone publishes **format 1** (no `phones` field) whenever no person has a number, and
+  format 2 otherwise. A format 1 payload with `phones`, or a format 2 payload without it or with
+  an empty one, is malformed.
+- Phones use these numbers for call and text pages (§7). Only an admin can change them, by
+  publishing a new roster.
+
 **A phone accepts a roster only if** (in order):
 
 1. the signature verifies under `ptt-roster-v1`;
-2. the payload parses under §3's strict rules and is well-formed per §4 (format 1, devices sorted
-   and unique, valid names and keys, at least one `admin`);
+2. the payload parses under §3's strict rules and is well-formed per §4 (format 1 or 2, devices sorted
+   and unique, valid names and keys, at least one `admin`, valid `phones` in format 2);
 3. the `signer` is an **admin** device in the phone's *current* roster — at enrollment, one of the
    QR's admin keys; for the bootstrap phone, its own key;
 4. `version` is higher than the current one.
@@ -176,7 +202,7 @@ Payload object (the JSON that is b64u'd into a signed object's `payload`), signe
 **The server accepts `PUT /v1/roster` only if**:
 
 - the signature verifies under `ptt-roster-v1`;
-- the payload is well-formed (§3, §4);
+- the payload is well-formed (§3, §4), including `phones` in format 2;
 - the `signer` is a non-revoked admin device in the server's current roster. If no roster exists
   yet, the signer's user is an admin **and** the roster lists the signer as an admin;
 - `version` is higher than the current one (else `roster_stale`);
@@ -404,19 +430,22 @@ roster_stale` otherwise.
   "id": "5f0c2a9e-3b1d-4c7a-9e21-6d8b0f4a7c13",
   "to": "0b7e4c1d-9a2f-4e68-b3c5-71d0a9e2f845",
   "level": "urgent",
+  "kind": "call",
   "session_id": "a8d4e6b2-71c9-4f30-8b5e-2c9a1d7e3f60",
   "envelope": { "payload": "<b64u>", "signer": "c3e9a7f1-5d2b-4b84-a6e0-9f1c8d3b2a57", "sig": "<b64u>" }
 }
 ```
 
-`envelope` is a signed object (§3) whose payload is the page envelope (§7). → `201`
+`envelope` is a signed object (§3) whose payload is the page envelope (§7). `kind` is `talk`,
+`call` or `text` ([ADR 0022](adr/0022-call-and-text-pages.md)); it is optional, and omitted means
+`talk`, so apps that predate it keep working. It must equal the envelope's kind (§7). → `201`
 
 ```json
 { "id": "5f0c2a9e-3b1d-4c7a-9e21-6d8b0f4a7c13", "state": "ringing" }
 ```
 
 - Same `id` + same body → `200` with the current state (idempotent retry).
-  “Same body” means `to`, `level`, and `session_id` are equal, and the decoded envelope fields
+  “Same body” means `to`, `level`, `kind` (after the default), and `session_id` are equal, and the decoded envelope fields
   `payload`, `signer`, and `sig` are byte-equal. Idempotent retries do not count against the
   client's rate limit.
 - Same `id` after the page has ended → `200` with `{"id":"5f0c2a9e-3b1d-4c7a-9e21-6d8b0f4a7c13","state":"ended"}`; the server
@@ -474,6 +503,12 @@ not_found`; a tombstoned page → `410 page_ended` (except `cancel`, below). For
 action the client's outbox treats `2xx`, `410 page_ended`, and `409 already_answered` as final
 and deletes the row.
 
+**Call and text pages.** The first `answer` to a page whose kind is `call` or `text` ends it at
+once: the server sends the pushes of the `answer` row in §8 (`page_answered` to the sender,
+`page_cancel` `answered_elsewhere` to the other recipient devices), then deletes the page and
+leaves its tombstone. A repeat of that `answer`, or a later one from another device, therefore
+gets `410 page_ended`, which the outbox treats as final.
+
 ### `POST /v1/pages/{id}/cancel`
 
 The sender may call it any time; after an answer, the answering device may too (this is the
@@ -518,7 +553,8 @@ Payload object signed with context `ptt-envelope-v1` by the **sender** device:
 **Server** (never decrypts): parses the payload (not the signature) and rejects with
 `invalid_request` unless the envelope's `signer` and the payload's `from_device` both equal the
 caller's device id, `page_id`, `session_id`, `to_user`, and `level` equal the request's `id`,
-`session_id`, `to`, and `level`, `keys` is non-empty, and every device id in `keys` is a device
+`session_id`, `to`, and `level`, the envelope's kind (`talk` for format 1) equals the request's
+`kind`, `keys` is non-empty, and every device id in `keys` is a device
 of `to`. The sender and every device in `keys` must agree on whether they are test devices (a
 page never crosses the test/real boundary). Entries for revoked devices are ignored, not pushed; the server pushes to the
 non-revoked devices in `keys`, and if none remain the page ends as `failed`.
@@ -529,6 +565,25 @@ own user, that their own device id is in `keys`, that `from_device` is in the ro
 `from_user` equals that roster entry's `user_id` — dropping the message on signature failure or
 any failed check. HPKE-decrypt their `keys` entry for the session key. The caller name shown
 to the user comes from the roster entry, never from the server.
+
+### Format 2: the page's kind
+
+A call or text page ([ADR 0022](adr/0022-call-and-text-pages.md)) uses envelope **format 2**: the
+format 1 payload with `"format": 2` and one more required field, `kind`, equal to `"call"` or
+`"text"`. `talk` is not allowed in format 2: a talk page always uses format 1, so it still reaches
+apps that predate format 2. The context string stays `ptt-envelope-v1`; the format tells the two
+shapes apart, and §3's strict rules apply to each.
+
+- `keys` and the session key are built exactly as for a talk page and still decide which devices
+  are pushed. The session key encrypts nothing: no session follows, and the sender never sends a
+  sender key for a call or text page.
+- A format 2 page carries **no phone number and no message text.** The receiver takes the
+  sender's number from `phones[from_user]` in its own verified roster (§4). If that entry is
+  missing, it still alerts, but its handoff opens the dialer or the SMS app with no number.
+- A sender offers Call and Text for a person only when its verified roster has a `phones` entry for
+  both that person and its own user.
+- An app that predates format 2 drops a format 2 envelope as malformed, like any envelope that
+  fails §3. The sender then sees `not_delivered`.
 
 ### The sender's own copy of the session key
 
@@ -553,7 +608,7 @@ key for its **own** device, in a separate signed object, the **sender key**, sig
   be moved between the two roles, even on a self page where the sender is also in `keys`.
 - The strict payload rules of §3 apply; every field is required, `format` is `1`, the three ids
   are canonical UUIDs and `key` decodes to exactly 80 bytes.
-- It is **not** part of the envelope. The envelope's format stays `1` and receivers never see the
+- It is **not** part of the envelope. A talk page's envelope stays format `1` and receivers never see the
   sender key. Receivers parse the envelope strictly (exactly the fields above, format 1), so a new
   envelope field would need a new envelope format. The sender key travels on the WebSocket instead
   (`sender_key`, §13.7).
@@ -592,6 +647,9 @@ A page is then **deleted** ("ended") on cancel, on missed, on failed, or on answ
 - Ended pages leave a **tombstone** (id only) for **24 h**, so a late idempotent `POST /v1/pages`
   returns `ended`, not a new page.
 - The first `answer` wins; a later `answer` is `already_answered`.
+- A **call or text page** (§7 format 2) has the same states and timers until its `answer`, which
+  ends it at once (§6); the answered-page timers never apply. Its sender never joins over the
+  WebSocket, so every transition reaches the sender by FCM.
 
 ### Pushes per transition
 
@@ -650,7 +708,10 @@ fields listed below. Field names never use FCM reserved keys (`from`, `message_t
 - **`page_cancel` still shows something:** the phone replaces the page notification with a short
   auto-dismissing one — "Page cancelled" (`cancelled`), "Answered on another phone"
   (`answered_elsewhere`) — or, for `missed`, keeps the persistent "Missed page from <name>"
-  notification.
+  notification ("Missed call request from <name>" or "Missed text from <name>" for a call or text
+  page, whose tap still hands off, §7).
+- **`page_answered` for a call or text page** shows "<name> is calling you" or "<name> opened your
+  text", and ends the sender's status screen.
 - FCM data payloads are limited to 4096 bytes. The server returns `invalid_request` for a page
   whose push would exceed the limit (a `page` is ~1 KB for 2 devices).
 - `failed` = every push for the page failed permanently; the page then ends.
@@ -852,7 +913,8 @@ the caller (the answering device) — and accepts the join only for:
   after the `answer`.
 
 Every other case (no such page, the page ended, the caller is another recipient device or not a
-participant, a recipient before `answer`) → `error {code: "not_found"}`. **A refused join does not
+participant, a recipient before `answer`, or a page whose kind is `call` or `text`, §7) →
+`error {code: "not_found"}`. **A refused join does not
 count:** the socket stays open and unjoined and may `join` again (to the same or another session)
 until 30 s after `hello`, when an unjoined socket is closed `4408`. A client joins only **after** the
 REST call that creates the session state has returned `2xx` (`POST /v1/pages` for the sender,

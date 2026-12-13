@@ -45,3 +45,5 @@ ADR that supersedes the old one.
 - [0019 — Alert repeat and urgent gap are sliders](0019-alert-repeat-sliders.md)
 - [0020 — govulncheck fails CI only on the server release PR](0020-govulncheck-gates-only-the-server-release-pr.md)
 - [0021 — Renovate auto-merges CLI tool pins, Ansible collections and OpenTofu providers; a daily job retries failed PRs](0021-renovate-auto-merges-tools-collections-providers.md)
+- [0022 — Call and text pages hand off to the phone's own Phone and SMS apps](0022-call-and-text-pages.md)
+- [0023 — Family phone numbers live in the signed roster](0023-phone-numbers-in-the-signed-roster.md)
