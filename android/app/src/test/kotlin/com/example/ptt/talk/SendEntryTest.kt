@@ -19,6 +19,8 @@ import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.OutboxKind
 import com.example.ptt.data.PttDatabase
 import com.example.ptt.handoff.ChooserOptions
+import com.example.ptt.handoff.ComposeActivity
+import com.example.ptt.handoff.ComposeIntents
 import com.example.ptt.handoff.PageStatusActivity
 import com.example.ptt.handoff.PageStatusIntents
 import com.example.ptt.net.CreatePageRequest
@@ -272,11 +274,33 @@ class SendEntryTest {
         withNumbers.unlocked(withNumbers.newUnlock(), true)
         poll { withNumbers.ui.value is SendUi.Choose }
         assertEquals(SendUi.Choose(ChooserOptions(call = true, text = true)), withNumbers.ui.value)
-        // Not offered: Call without numbers, and Text until its compose screen exists.
+        // Not offered: Call and Text without numbers.
         vm.choose(PageKind.CALL)
-        withNumbers.choose(PageKind.TEXT)
+        vm.choose(PageKind.TEXT)
         Thread.sleep(100)
         assertTrue(pageRows().isEmpty())
+        assertEquals(SendUi.Choose(ChooserOptions(call = false, text = false)), vm.ui.value)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test(timeout = TEST_TIMEOUT_MS)
+    fun textOpensTheComposeScreenAndSendsNoPage() = runTest {
+        h.holdPhones(mapOf(USER to SELF_PHONE, ADMIN_USER to PAT_PHONE))
+        val vm = with(h) { viewModel(rig().sender) }
+        val events = CopyOnWriteArrayList<SendEvent>()
+        backgroundScope.launch(Dispatchers.Unconfined) { vm.events.toList(events) }
+        send(vm, PAT_URGENT, PageKind.TEXT)
+        poll { events.isNotEmpty() }
+        assertEquals(SendEvent.Close, events.single())
+        val started = shadowOf(app).nextStartedActivity
+        assertEquals(ComposeActivity::class.java.name, started.component?.className)
+        assertEquals(PAT_URGENT, ComposeIntents.request(started))
+        // Once done, nothing else is chosen or sent from here.
+        vm.choose(PageKind.TALK)
+        Thread.sleep(100)
+        assertTrue(pageRows().isEmpty())
+        assertNull(h.f.activePage.current())
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 
     @Test(timeout = TEST_TIMEOUT_MS)

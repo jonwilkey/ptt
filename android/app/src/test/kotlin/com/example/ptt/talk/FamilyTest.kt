@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
@@ -22,6 +23,8 @@ import com.example.ptt.data.RosterDao
 import com.example.ptt.data.RosterEntity
 import com.example.ptt.data.RosterRepository
 import com.example.ptt.handoff.ChooserOptions
+import com.example.ptt.handoff.ComposeActivity
+import com.example.ptt.handoff.ComposeIntents
 import com.example.ptt.handoff.PageStatusActivity
 import com.example.ptt.handoff.PageStatusIntents
 import com.example.ptt.net.CreatePageRequest
@@ -216,13 +219,33 @@ class FamilyTest {
         compose.waitUntil(5_000) { compose.onAllNodes(hasText("Pat")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Page Pat").performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(hasText("Call")).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Text").assertIsNotEnabled()
+        compose.onNodeWithText("Text").assertIsEnabled()
         compose.onNodeWithText("Call").performClick()
         compose.waitUntil(5_000) { shadowOf(compose.activity).peekNextStartedActivity() != null }
         val started = shadowOf(compose.activity).nextStartedActivity
         assertEquals(PageStatusActivity::class.java.name, started.component?.className)
         assertEquals("Pat", started.getStringExtra(PageStatusIntents.EXTRA_NAME))
         assertEquals(PageKind.CALL, runBlocking { h.f.activePage.current() }!!.kind)
+    }
+
+    @Test
+    fun textFromTheFamilyScreenOpensTheComposeScreenAndSendsNoPage() {
+        h.holdPhones(mapOf(USER to "+15550100", ADMIN_USER to "+15550101"))
+        val rig = h.rig(appScope) { ISSUED_AT }
+        val vm = viewModel(rig.sender)
+        compose.runOnUiThread { compose.activity.setContent { FamilyContent(vm) { } } }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Pat")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Urgent page to Pat").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Text")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Text").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { shadowOf(compose.activity).peekNextStartedActivity() != null }
+        val started = shadowOf(compose.activity).nextStartedActivity
+        assertEquals(ComposeActivity::class.java.name, started.component?.className)
+        assertEquals(SendRequest(ADMIN_USER, "urgent", "Pat"), ComposeIntents.request(started))
+        assertNull(vm.chooser.value)
+        Thread.sleep(100)
+        assertTrue(runBlocking { pageRows() }.isEmpty())
+        assertNull(runBlocking { h.f.activePage.current() })
     }
 
     @Test

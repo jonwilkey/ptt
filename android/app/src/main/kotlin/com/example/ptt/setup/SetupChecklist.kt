@@ -1,5 +1,6 @@
 package com.example.ptt.setup
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
@@ -17,7 +18,13 @@ import kotlinx.coroutines.flow.StateFlow
  * under which a pass/fail is reported in `PUT /v1/devices/me` `checklist`; it is null for rows that
  * are never reported (informational rows and the OEM row, which cannot be checked). Never rename a key.
  */
-enum class ChecklistItem(val wireKey: String?, @StringRes val title: Int, @StringRes val why: Int) {
+enum class ChecklistItem(
+    val wireKey: String?,
+    @StringRes val title: Int,
+    @StringRes val why: Int,
+    /** Set for a row that asks for its runtime permission itself, not through a settings page. */
+    val asks: AskedPermission? = null
+) {
     NOTIFICATIONS("notifications", R.string.check_notifications, R.string.check_notifications_why),
     LOCK_SCREEN("lock_screen", R.string.check_lock_screen, R.string.check_lock_screen_why),
     MICROPHONE("microphone", R.string.check_microphone, R.string.check_microphone_why),
@@ -31,8 +38,35 @@ enum class ChecklistItem(val wireKey: String?, @StringRes val title: Int, @Strin
     INSTALL_PACKAGES("install_packages", R.string.check_install, R.string.check_install_why),
 
     /** Asked for from the row itself; [ChecklistRow.permission] says whether Android restricted it (ADR 0022). */
-    CALL_PHONE("call_phone", R.string.check_call_phone, R.string.check_call_phone_why),
+    CALL_PHONE("call_phone", R.string.check_call_phone, R.string.check_call_phone_why, AskedPermission.CALL_PHONE),
+
+    /** As [CALL_PHONE]: sending a text page's message. */
+    SEND_SMS("send_sms", R.string.check_send_sms, R.string.check_send_sms_why, AskedPermission.SEND_SMS),
     FOREGROUND_SERVICES(null, R.string.check_fgs, R.string.check_fgs_why)
+}
+
+/**
+ * A runtime permission a checklist row asks for itself (ADR 0022), and the row's line for each state that is not
+ * granted. Android 13 and later may refuse either as a restricted setting for an app installed from an APK file.
+ */
+enum class AskedPermission(
+    val permission: String,
+    @StringRes val notAsked: Int,
+    @StringRes val denied: Int,
+    @StringRes val restricted: Int
+) {
+    CALL_PHONE(
+        Manifest.permission.CALL_PHONE,
+        R.string.check_permission_not_asked,
+        R.string.check_call_phone_denied,
+        R.string.check_call_phone_restricted
+    ),
+    SEND_SMS(
+        Manifest.permission.SEND_SMS,
+        R.string.check_permission_not_asked,
+        R.string.check_send_sms_denied,
+        R.string.check_send_sms_restricted
+    )
 }
 
 enum class RowStatus {
@@ -116,7 +150,8 @@ class SetupChecklist(
                     oem
                 ),
                 ChecklistRow(ChecklistItem.INSTALL_PACKAGES, status(probe.canInstallPackages())),
-                callPhoneRow(probe.callPhone()),
+                askedRow(ChecklistItem.CALL_PHONE),
+                askedRow(ChecklistItem.SEND_SMS),
                 // Declared in the manifest; the services that use them arrive with the alert and talk PRs.
                 ChecklistRow(ChecklistItem.FOREGROUND_SERVICES, RowStatus.INFO)
             )
@@ -124,8 +159,10 @@ class SetupChecklist(
     }
 
     /** Red until granted, whether not yet asked, refused or restricted: each raises the badge. */
-    private fun callPhoneRow(state: PermissionState) =
-        ChecklistRow(ChecklistItem.CALL_PHONE, status(state == PermissionState.GRANTED), permission = state)
+    private fun askedRow(item: ChecklistItem): ChecklistRow {
+        val state = probe.asked(checkNotNull(item.asks).permission)
+        return ChecklistRow(item, status(state == PermissionState.GRANTED), permission = state)
+    }
 
     fun refresh(): ChecklistState = evaluate().also { _state.value = it }
 
@@ -187,8 +224,8 @@ object ChecklistLinks {
         ChecklistItem.MICROPHONE, ChecklistItem.OEM_BACKGROUND, ChecklistItem.FOREGROUND_SERVICES ->
             appDetails(packageName)
 
-        // The app's info page: Permissions > Phone, and the "Allow restricted settings" menu item.
-        ChecklistItem.CALL_PHONE -> appDetails(packageName)
+        // The app's info page: Permissions > Phone or SMS, and the "Allow restricted settings" menu item.
+        ChecklistItem.CALL_PHONE, ChecklistItem.SEND_SMS -> appDetails(packageName)
 
         ChecklistItem.FULL_SCREEN ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

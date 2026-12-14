@@ -1,6 +1,5 @@
 package com.example.ptt.setup
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import androidx.activity.compose.LocalActivity
@@ -59,8 +58,9 @@ fun ChecklistScreen(viewModel: SetupViewModel, onBack: () -> Unit) {
         Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineMedium)
         Text(stringResource(R.string.setup_intro))
         state.rows.forEach { row ->
-            if (row.item == ChecklistItem.CALL_PHONE) {
-                CallPhoneRow(row, viewModel::refreshChecklist) { open(context, row.item) }
+            val asks = row.item.asks
+            if (asks != null) {
+                AskedPermissionRow(row, asks, viewModel::refreshChecklist) { open(context, row.item) }
             } else {
                 ChecklistRowView(row) { open(context, row.item) }
             }
@@ -73,15 +73,16 @@ fun ChecklistScreen(viewModel: SetupViewModel, onBack: () -> Unit) {
 }
 
 /**
- * The `CALL_PHONE` row asks for the permission itself and remembers how the request ended, so it can tell a
- * refusal in the dialog from Android's restricted settings, which refuse without showing one (ADR 0022). Both
- * lead to the app's info page; the restricted case explains the "Allow restricted settings" step.
+ * A row that asks for its permission ([asks]: `CALL_PHONE`, `SEND_SMS`) itself and remembers how the request
+ * ended, so it can tell a refusal in the dialog from Android's restricted settings, which refuse without showing
+ * one (ADR 0022). Both lead to the app's info page; the restricted case explains the "Allow restricted settings"
+ * step.
  */
 @Composable
-private fun CallPhoneRow(row: ChecklistRow, onChanged: () -> Unit, onOpen: () -> Unit) {
+private fun AskedPermissionRow(row: ChecklistRow, asks: AskedPermission, onChanged: () -> Unit, onOpen: () -> Unit) {
     val context = LocalContext.current
     val activity = LocalActivity.current
-    val permission = Manifest.permission.CALL_PHONE
+    val permission = asks.permission
     val rationale = { activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, permission) } == true }
     // Saved: the result can arrive in a new activity (rotation, or process death behind the dialog).
     var rationaleBefore by rememberSaveable { mutableStateOf(false) }
@@ -97,9 +98,9 @@ private fun CallPhoneRow(row: ChecklistRow, onChanged: () -> Unit, onOpen: () ->
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         RowHeader(row)
         val detail = when (row.permission) {
-            PermissionState.NOT_ASKED -> R.string.check_call_phone_not_asked
-            PermissionState.DENIED -> R.string.check_call_phone_denied
-            PermissionState.RESTRICTED -> R.string.check_call_phone_restricted
+            PermissionState.NOT_ASKED -> asks.notAsked
+            PermissionState.DENIED -> asks.denied
+            PermissionState.RESTRICTED -> asks.restricted
             PermissionState.GRANTED, null -> null
         }
         if (detail != null) Text(stringResource(detail))

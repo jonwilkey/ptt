@@ -52,11 +52,14 @@ interface SystemProbe {
      */
     fun urgentChannelBypassesDnd(): Boolean?
 
-    /** `CALL_PHONE`: granted, or what the last request from the checklist ended in ([PermissionRequests]). */
-    fun callPhone(): PermissionState
+    /**
+     * A runtime [permission] the checklist asks for itself (`CALL_PHONE`, `SEND_SMS`): granted, or what the last
+     * request from the checklist ended in ([PermissionRequests]).
+     */
+    fun asked(permission: String): PermissionState
 }
 
-/** A runtime permission the checklist asks for itself (`CALL_PHONE`), as far as the app can tell. */
+/** A runtime permission the checklist asks for itself (`CALL_PHONE`, `SEND_SMS`), as far as the app can tell. */
 enum class PermissionState {
     GRANTED,
 
@@ -162,12 +165,12 @@ class AndroidSystemProbe(private val context: Context) : SystemProbe {
      * Seen granted, the record of the last request is forgotten, so a later revoke in Settings reads as not yet
      * asked rather than an old RESTRICTED or DENIED. A recorded GRANTED that no longer holds reads the same.
      */
-    override fun callPhone(): PermissionState {
-        if (granted(Manifest.permission.CALL_PHONE) == true) {
-            read { PermissionRequests.forget(context, Manifest.permission.CALL_PHONE) }
+    override fun asked(permission: String): PermissionState {
+        if (granted(permission) == true) {
+            read { PermissionRequests.forget(context, permission) }
             return PermissionState.GRANTED
         }
-        val recorded = read { PermissionRequests.recorded(context, Manifest.permission.CALL_PHONE) }
+        val recorded = read { PermissionRequests.recorded(context, permission) }
         return recorded?.takeIf { it != PermissionState.GRANTED } ?: PermissionState.NOT_ASKED
     }
 

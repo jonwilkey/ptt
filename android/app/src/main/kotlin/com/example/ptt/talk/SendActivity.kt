@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +32,7 @@ import com.example.ptt.R
 import com.example.ptt.crypto.PageKind
 import com.example.ptt.handoff.ChooserCard
 import com.example.ptt.handoff.ChooserDialog
+import com.example.ptt.handoff.EndPageDialog
 import com.example.ptt.ui.theme.PttTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -209,23 +209,7 @@ fun SendScreen(
 
         is SendUi.Confirm -> Unit
     }
-    if (ui is SendUi.Confirm) {
-        AlertDialog(
-            onDismissRequest = onClose,
-            title = { Text(stringResource(R.string.family_confirm_title)) },
-            text = {
-                Text(
-                    if (ui.peerName != null) {
-                        stringResource(R.string.family_confirm_text, ui.peerName)
-                    } else {
-                        stringResource(R.string.family_confirm_text_unknown)
-                    }
-                )
-            },
-            confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.family_confirm_yes)) } },
-            dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.devices_cancel)) } }
-        )
-    }
+    if (ui is SendUi.Confirm) EndPageDialog(ui.peerName, onConfirm, onClose)
 }
 
 @Composable

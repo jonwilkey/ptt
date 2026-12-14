@@ -20,7 +20,9 @@ import com.example.ptt.alert.WaitingNotifier
 import com.example.ptt.crypto.DeviceKeyStore
 import com.example.ptt.data.ActivePageRepository
 import com.example.ptt.data.SettingsRepository
+import com.example.ptt.handoff.AndroidSmsSender
 import com.example.ptt.handoff.PageStatusShowing
+import com.example.ptt.handoff.SmsSender
 import com.example.ptt.net.DeviceTalkAuth
 import com.example.ptt.net.DeviceTokenStore
 import com.example.ptt.net.EnrollmentState
@@ -289,6 +291,10 @@ object AlertModule {
         updateRequired = minSupported::isRequired,
         sentPages = sentPages
     )
+
+    @Provides
+    @Singleton
+    fun smsSender(@ApplicationContext context: Context): SmsSender = AndroidSmsSender(context)
 
     /** What the talk screen listens to for a page ending. */
     @Provides

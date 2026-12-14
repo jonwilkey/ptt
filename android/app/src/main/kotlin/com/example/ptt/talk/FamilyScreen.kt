@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +31,8 @@ import com.example.ptt.R
 import com.example.ptt.crypto.EnvelopePayload
 import com.example.ptt.crypto.PageKind
 import com.example.ptt.handoff.ChooserDialog
+import com.example.ptt.handoff.ComposeIntents
+import com.example.ptt.handoff.EndPageDialog
 import com.example.ptt.handoff.openSentPage
 
 @Composable
@@ -51,6 +52,11 @@ fun FamilyContent(viewModel: FamilyViewModel, onBack: () -> Unit) {
                 is FamilyEvent.Open -> {
                     message = null
                     openSentPage(context, it.pageId, it.kind, it.name)
+                }
+
+                is FamilyEvent.Compose -> {
+                    message = null
+                    context.startActivity(ComposeIntents.intent(context, it.person.userId, it.level, it.person.name))
                 }
 
                 is FamilyEvent.Message -> message = it
@@ -100,23 +106,7 @@ fun FamilyScreen(
         TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
     }
     chooser?.let { ChooserDialog(it.person.name, it.level, it.options, onChoose, onCloseChooser) }
-    confirm?.let {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.family_confirm_title)) },
-            text = {
-                Text(
-                    if (it.currentName != null) {
-                        stringResource(R.string.family_confirm_text, it.currentName)
-                    } else {
-                        stringResource(R.string.family_confirm_text_unknown)
-                    }
-                )
-            },
-            confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.family_confirm_yes)) } },
-            dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.devices_cancel)) } }
-        )
-    }
+    confirm?.let { EndPageDialog(it.currentName, onConfirm, onDismiss) }
 }
 
 @Composable
