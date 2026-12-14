@@ -51,7 +51,7 @@ class DevicesViewModelTest {
 
     @Test
     fun aServerRefusedRevokeMapsToItsOwnMessage() = runBlocking {
-        val vm = DevicesViewModel(h.revoker, f.rosters, f.settings, f.tokens)
+        val vm = h.devicesViewModel()
         assertEquals(DevicesMessage.SERVER_REFUSED, vm.messageFor(RevokeResult.ServerRefusedRevoke))
         assertEquals(DevicesMessage.REMOVED, vm.messageFor(RevokeResult.Done))
     }
@@ -60,7 +60,7 @@ class DevicesViewModelTest {
     fun theRetryLoopFinishesAPendingRevokeAndStopsWhenCancelled() = runBlocking {
         f.fake.reply("PUT", "/v1/roster", 204)
         f.fake.reply("POST", revokePath, 503)
-        val vm = DevicesViewModel(h.revoker, f.rosters, f.settings, f.tokens)
+        val vm = h.devicesViewModel()
         vm.remove(other.id)
         waitFor("removal") { f.fake.count("POST", revokePath) >= 1 }
         waitFor("pending stored") { runBlocking { f.settings.pendingRevocations() }.isNotEmpty() }

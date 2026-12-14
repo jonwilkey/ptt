@@ -115,6 +115,10 @@ class Roster(
         const val FORMAT_2 = 2L
 
         private val E164 = Regex("""\+[1-9][0-9]{6,14}""")
+
+        /** True when [number] is in the E.164 form a roster's phone numbers must take. */
+        internal fun isValidPhone(number: String): Boolean = E164.matches(number)
+
         private val FORMAT_1_KEYS = setOf("format", "version", "issued_at", "devices")
         private val FORMAT_2_KEYS = FORMAT_1_KEYS + "phones"
 
