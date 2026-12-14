@@ -34,7 +34,7 @@ func TestParse(t *testing.T) {
 	}
 
 	bad := map[string][]byte{
-		"format 2":        payload(`"format":2,"version":2,"issued_at":5`, dev(idA, "")),
+		"format 3":        payload(`"format":3,"version":2,"issued_at":5`, dev(idA, "")),
 		"version 0":       payload(`"format":1,"version":0,"issued_at":5`, dev(idA, "")),
 		"no issued_at":    payload(`"format":1,"version":2`, dev(idA, "")),
 		"duplicate id":    payload(head, dev(idA, ""), dev(idA, "")),
@@ -63,6 +63,84 @@ func TestParse(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Parse(p); err == nil {
 				t.Fatal("accepted")
+			}
+		})
+	}
+}
+
+const head2 = `"format":2,"version":2,"issued_at":5`
+
+// payload2 is a format 2 payload with one device per user (idA's user is idA, idB's is idB).
+func payload2(phones string) []byte {
+	devB := strings.Replace(dev(idB, ""), `"user_id":"`+idA, `"user_id":"`+idB, 1)
+	return []byte(`{` + head2 + `,"devices":[` + dev(idA, "") + `,` + devB + `]` + phones + `}`)
+}
+
+func TestParseFormat1HasNoPhones(t *testing.T) {
+	r, err := Parse(payload(head, dev(idA, "")))
+	if err != nil || r.Phones != nil {
+		t.Fatalf("format 1: Phones = %v, err = %v", r.Phones, err)
+	}
+}
+
+func TestParseFormat2(t *testing.T) {
+	r, err := Parse(payload2(`,"phones":{"` + idA + `":"+15555550100","` + idB + `":"+441234567"}`))
+	if err != nil || r.Version != 2 || len(r.Devices) != 2 {
+		t.Fatalf("valid format 2: %+v %v", r, err)
+	}
+	if len(r.Phones) != 2 || r.Phones[idA] != "+15555550100" || r.Phones[idB] != "+441234567" {
+		t.Errorf("Phones = %v", r.Phones)
+	}
+	// 7 and 15 digits are the bounds.
+	if _, err := Parse(payload2(`,"phones":{"` + idA + `":"+1234567"}`)); err != nil {
+		t.Errorf("7 digits: %v", err)
+	}
+	if _, err := Parse(payload2(`,"phones":{"` + idA + `":"+123456789012345"}`)); err != nil {
+		t.Errorf("15 digits: %v", err)
+	}
+
+	phone := func(v string) string { return `,"phones":{"` + idA + `":` + v + `}` }
+	idC := "5f0c2d8e-1b3a-4c7d-9e6f-a2b4c6d8e0f1"
+	bad := []struct {
+		name string
+		p    []byte
+		want string // in the error, so a row cannot pass by failing on another rule
+	}{
+		{"format 1 with phones", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"format":1`, 1)), `unexpected key "phones"`},
+		{"format 2 without phones", payload2(""), `missing key "phones"`},
+		{"empty phones", payload2(`,"phones":{}`), `phones: empty`},
+		{"phones null", payload2(`,"phones":null`), `null value for "phones"`},
+		{"phones not an object", payload2(`,"phones":["+15555550100"]`), `phones: not a JSON object`},
+		{"unknown key", payload2(phone(`"+15555550100"`) + `,"x":1`), `unexpected key "x"`},
+		{"number not a string", payload2(phone(`15555550100`)), `phones: bad number`},
+		{"leading 0", payload2(phone(`"+05555550100"`)), `phones: bad number`},
+		{"too short", payload2(phone(`"+123456"`)), `phones: bad number`},
+		{"too long", payload2(phone(`"+1234567890123456"`)), `phones: bad number`},
+		{"non-ASCII digits", payload2(phone(`"+1555555١100"`)), `phones: bad number`},
+		{"escaped non-ASCII digit", payload2(phone(`"+1555555\u0661100"`)), `phones: bad number`},
+		{"fullwidth digit", payload2(phone(`"+1555555０100"`)), `phones: bad number`},
+		{"missing +", payload2(phone(`"15555550100"`)), `phones: bad number`},
+		{"spaces", payload2(phone(`"+1 555 555 0100"`)), `phones: bad number`},
+		{"trailing newline", payload2(phone(`"+15555550100\n"`)), `phones: bad number`},
+		{"empty number", payload2(phone(`""`)), `phones: bad number`},
+		{"uppercase uuid key", payload2(`,"phones":{"` + strings.ToUpper(idA) + `":"+15555550100"}`), `phones: invalid key`},
+		{"non-uuid key", payload2(`,"phones":{"alex":"+15555550100"}`), `phones: invalid key`},
+		{"key not a listed user", payload2(`,"phones":{"` + idC + `":"+15555550100"}`), `is not a listed user`},
+		// Device idB belongs to user idA, so idB is a device id but not a user id.
+		{"key is a device id not a user id", payload(head2+`,"phones":{"`+idB+`":"+15555550100"}`, dev(idA, ""), dev(idB, "")), `is not a listed user`},
+		{"duplicate key", payload2(`,"phones":{"` + idA + `":"+15555550100","` + idA + `":"+15555550101"}`), `phones: duplicate key`},
+		{"Phones key", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"phones"`, `"Phones"`, 1)), `unexpected key "Phones"`},
+		{"format 3", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"format":3`, 1)), `unsupported format 3`},
+		{"format as string", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"format":"2"`, 1)), `cannot unmarshal`},
+		// The loose format read takes the last "format"; StrictObject then rejects the payload.
+		{"repeated format", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"format":1,"format":2`, 1)), `duplicate key "format"`},
+		{"Format key", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"Format":2,"format":1`, 1)), `unexpected key "Format"`},
+		{"format 2.0", []byte(strings.Replace(string(payload2(phone(`"+15555550100"`))), `"format":2`, `"format":2.0`, 1)), `cannot unmarshal`},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := Parse(c.p); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, c.want)
 			}
 		})
 	}

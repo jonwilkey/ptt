@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/jonwilkey/ptt/server/internal/db"
@@ -19,11 +20,16 @@ import (
 )
 
 const (
-	// Format is the only payload format this server understands.
-	Format = 1
+	// FormatDevices is the payload format without phone numbers.
+	FormatDevices = 1
+	// FormatPhones is FormatDevices plus a required, non-empty phones map (ADR 0023).
+	FormatPhones = 2
 	// maxNameRunes bounds display and device names, as at enrollment.
 	maxNameRunes = 64
 )
+
+// e164 is a phone number in E.164 form: +, then 7 to 15 ASCII digits, the first not 0.
+var e164 = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
 
 // Device is one roster entry.
 type Device struct {
@@ -41,6 +47,8 @@ type Roster struct {
 	Version  int64
 	IssuedAt int64
 	Devices  []Device
+	// Phones maps a user id to that person's E.164 number; nil in format 1.
+	Phones map[string]string
 }
 
 // Find returns the entry for device id.
@@ -54,7 +62,6 @@ func (r Roster) Find(id string) (Device, bool) {
 }
 
 type payloadJSON struct {
-	Format   int             `json:"format"`
 	Version  int64           `json:"version"`
 	IssuedAt int64           `json:"issued_at"`
 	Devices  json.RawMessage `json:"devices"`
@@ -70,13 +77,30 @@ type deviceJSON struct {
 	X25519      string `json:"x25519"`
 }
 
-// Parse decodes and validates a roster payload: format 1, a positive version and issued_at,
+// Parse decodes and validates a roster payload: format 1 or 2, a positive version and issued_at,
 // devices strictly sorted by id (so unique) with canonical UUIDs, 32-byte keys, valid names,
-// and at least one admin (otherwise nobody could publish again). Field names are exact and
-// case-sensitive, none repeats, none is missing or null, and there are no unknown fields or
-// trailing data (see wire.StrictObject).
+// and at least one admin (otherwise nobody could publish again). Format 2 also requires a
+// non-empty phones map from listed user ids to E.164 numbers; format 1 must not have one.
+// Field names are exact and case-sensitive, none repeats, none is missing or null, and there
+// are no unknown fields or trailing data (see wire.StrictObject).
 func Parse(payload []byte) (Roster, error) {
-	top, err := wire.StrictObject(payload, "format", "version", "issued_at", "devices")
+	// The format picks the key set. This lenient read cannot be fooled by a key such as
+	// "Format" or a repeated "format": StrictObject below rejects both.
+	var f struct {
+		Format int `json:"format"`
+	}
+	if err := json.Unmarshal(payload, &f); err != nil {
+		return Roster{}, fmt.Errorf("roster payload: %w", err)
+	}
+	keys := []string{"format", "version", "issued_at", "devices"}
+	switch f.Format {
+	case FormatDevices:
+	case FormatPhones:
+		keys = append(keys, "phones")
+	default:
+		return Roster{}, fmt.Errorf("roster payload: unsupported format %d", f.Format)
+	}
+	top, err := wire.StrictObject(payload, keys...)
 	if err != nil {
 		return Roster{}, fmt.Errorf("roster payload: %w", err)
 	}
@@ -89,9 +113,6 @@ func Parse(payload []byte) (Roster, error) {
 	var p payloadJSON
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return Roster{}, fmt.Errorf("roster payload: %w", err)
-	}
-	if p.Format != Format {
-		return Roster{}, fmt.Errorf("roster payload: unsupported format %d", p.Format)
 	}
 	if p.Version <= 0 || p.IssuedAt <= 0 {
 		return Roster{}, errors.New("roster payload: version and issued_at must be positive")
@@ -131,7 +152,40 @@ func Parse(payload []byte) (Roster, error) {
 	if admins == 0 {
 		return Roster{}, errors.New("roster payload: no admin device")
 	}
+	if f.Format == FormatPhones {
+		if r.Phones, err = parsePhones(top["phones"], r.Devices); err != nil {
+			return Roster{}, err
+		}
+	}
 	return r, nil
+}
+
+// parsePhones checks a format 2 phones map: non-empty, keyed by the user id of a listed device,
+// each value an E.164 string.
+func parsePhones(raw json.RawMessage, devices []Device) (map[string]string, error) {
+	members, err := wire.StrictMap(raw, wire.ValidUUID)
+	if err != nil {
+		return nil, fmt.Errorf("roster payload: phones: %w", err)
+	}
+	if len(members) == 0 {
+		return nil, errors.New("roster payload: phones: empty")
+	}
+	users := make(map[string]bool, len(devices))
+	for _, d := range devices {
+		users[d.UserID] = true
+	}
+	phones := make(map[string]string, len(members))
+	for user, v := range members {
+		if !users[user] {
+			return nil, fmt.Errorf("roster payload: phones: %s is not a listed user", user)
+		}
+		var number string
+		if err := json.Unmarshal(v, &number); err != nil || !e164.MatchString(number) {
+			return nil, fmt.Errorf("roster payload: phones: bad number for %s", user)
+		}
+		phones[user] = number
+	}
+	return phones, nil
 }
 
 // Outcomes of Publish other than success or a database failure.
