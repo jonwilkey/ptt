@@ -105,5 +105,7 @@ badge like any other checklist item.
   2. the receiver (parsing format 2, handoff);
   3. the sender (chooser, compose and status screens).
 
-  Each release is installed on every family phone before the next one goes out.
+  Each release is installed on every family phone before the next one goes out. (Amended by
+  [ADR 0024](0024-call-and-text-pages-ship-in-one-android-release.md): the three ship as one
+  Android release, after the server.)
 - The release device tests gain call-back and open-message cases (docs/runbooks/phones.md).
