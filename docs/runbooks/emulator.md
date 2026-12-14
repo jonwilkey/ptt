@@ -70,8 +70,29 @@ Doze and battery timing, Do Not Disturb and silent mode on real phones, cellular
 battery cost and real audio. Run the "Release device tests" in [phones.md](phones.md) before a release
 that touches alerting, answering or audio.
 
-## Known gap
+## Two emulators
 
-Enrolling a second emulator needs the admin's Add-device QR text. That screen is FLAG_SECURE and the text
-is not readable over adb, so only the first (bootstrap) admin can be enrolled by the harness. This is not
-solved here.
+A sender-to-receiver test (a page from A rings B) needs a second AVD and a second enrolled device. Check
+free memory first (two emulators take about 4 GB) and build the APK before starting either.
+
+1. `scripts/emulator.sh setup ptt-b`, then start both AVDs and address each with `ANDROID_SERIAL`
+   (`emulator-5554`, `emulator-5556`). Enroll A as the bootstrap admin as above.
+2. On A, open the admin's Add device screen for the new person. It is FLAG_SECURE, so `emulator.sh shot` is
+   black, but the emulator console captures its own framebuffer:
+   `adb -s emulator-5554 emu screenrecord screenshot <png>`. Decode the QR in that PNG (for example with
+   the zxing `core` jar already in `~/.gradle/caches`) to get the `pttenroll1:` line, and enroll B by
+   pasting it as in step 4 of the daily loop. Delete the PNG and the decoded line afterwards.
+3. Debug builds have no Firebase, so neither device registers an FCM token, and the server ends a page at
+   once when nobody can be reached. On the dev database only, give each device a placeholder `fcm_token`.
+   The server then records every push in fake FCM (`dev-server.sh fake-fcm`, `/internal/fake-fcm`).
+4. Relay each recorded push to the emulator whose device it names, as a `FakePushReceiver` broadcast
+   (`ANDROID_SERIAL=<serial> emulator.sh push key=value...`, every field of the push's data map). Pages
+   then take the real signed-envelope path, including `delivered` and `page_answered`. There is no relay
+   script in `scripts/` yet; a short loop that polls `/internal/fake-fcm` and remembers what it has sent
+   is enough.
+
+Emulator-to-emulator voice calls to the console numbers (+1555521xxxx) can drop after a few seconds, so a
+call handoff is checked by the dial intent (logcat), not by the other emulator ringing. SMS between the two
+emulators reports "Success" on the sender but never reaches the receiver's modem; inject the same text on
+the receiver from its console (`adb -s <serial> emu sms send <sender number> <text>`) and leave real
+delivery to the phones.md device tests.
