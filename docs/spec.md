@@ -532,11 +532,11 @@ Build in this order so paging and answering (the most valuable and riskiest part
    - Exit: a deliberately broken release rolls back automatically; a Vultr backup restores onto a scratch VPS.
 7. **Family rollout.** Enroll every phone with both parents as admins, walk each person through setup, run Test alert on each, and write a one-page "how to use it" guide in `docs/`.
    - Exit: all release acceptance targets met.
-8. **Call and text pages** ([ADR 0022](adr/0022-call-and-text-pages.md), [ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md)). In this order, with each Android release installed on every phone before the next goes out:
+8. **Call and text pages** ([ADR 0022](adr/0022-call-and-text-pages.md), [ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md), [ADR 0024](adr/0024-call-and-text-pages-ship-in-one-android-release.md)). The server first, then one Android release; no admin enters a number until every phone runs it:
    1. the server (`kind`, ending on answer, roster `phones`);
-   2. the roster phone field and the admin screen for numbers;
-   3. the receiver (envelope format 2, `HandoffActivity`, `CALL_PHONE`);
-   4. the sender (chooser, compose and status screens, `SEND_SMS`).
+   2. one Android release with the roster phone field and the admin screen for numbers, the
+      receiver (envelope format 2, `HandoffActivity`, `CALL_PHONE`) and the sender (chooser,
+      compose and status screens, `SEND_SMS`).
    - Exit: the call and text release device tests pass on both family phone models.
 
 ## Open questions

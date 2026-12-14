@@ -41,6 +41,8 @@ trunk ─┬─ S1
 
 - S1, S2 and A1 are independent and branch from trunk. S1 and S2 touch disjoint server files.
   Only one Gradle build runs at a time (CLAUDE.md), so the android chain is serial anyway.
+- **Superseded for releases by [ADR 0024](../adr/0024-call-and-text-pages-ship-in-one-android-release.md):**
+  A1-A6 ship as one Android release after the server release; the gates below still order merges.
 - **Deploy gates, not merge gates.** S1 is deployed before an admin enters the first number. S2
   and S3 are deployed before android release 3 is installed anywhere. Each android release is on
   every family phone before the next one goes out (ADR 0022) and before an admin enters the first

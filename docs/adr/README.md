@@ -47,3 +47,4 @@ ADR that supersedes the old one.
 - [0021 — Renovate auto-merges CLI tool pins, Ansible collections and OpenTofu providers; a daily job retries failed PRs](0021-renovate-auto-merges-tools-collections-providers.md)
 - [0022 — Call and text pages hand off to the phone's own Phone and SMS apps](0022-call-and-text-pages.md)
 - [0023 — Family phone numbers live in the signed roster](0023-phone-numbers-in-the-signed-roster.md)
+- [0024 — Call and text pages ship in one Android release](0024-call-and-text-pages-ship-in-one-android-release.md)
