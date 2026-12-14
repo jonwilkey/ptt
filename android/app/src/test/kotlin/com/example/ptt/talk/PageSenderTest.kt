@@ -7,6 +7,7 @@ import com.example.ptt.crypto.DeviceKeys
 import com.example.ptt.crypto.DropReason
 import com.example.ptt.crypto.EnvelopePayload
 import com.example.ptt.crypto.PageEnvelopes
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.crypto.PagePush
 import com.example.ptt.crypto.ReceiveResult
 import com.example.ptt.crypto.RecoveryResult
@@ -16,7 +17,9 @@ import com.example.ptt.data.OutboxDao
 import com.example.ptt.data.OutboxEntity
 import com.example.ptt.data.OutboxKind
 import com.example.ptt.data.PageRole
+import com.example.ptt.handoff.ChooserOptions
 import com.example.ptt.net.CreatePageRequest
+import com.example.ptt.push.SentPage
 import com.example.ptt.setup.ADMIN_USER
 import com.example.ptt.setup.ISSUED_AT
 import com.example.ptt.setup.USER
@@ -26,6 +29,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -307,5 +311,65 @@ class PageSenderTest {
         assertTrue(h.selfPages.contains(id))
         val other = (rig.sender.send(ADMIN_USER, "normal", endCurrent = true) as SendResult.Sent).pageId
         assertFalse(h.selfPages.contains(other))
+    }
+
+    @Test
+    fun eachKindSetsTheRequestTheEnvelopeAndTheRow() = runTest {
+        val rig = rig()
+        val talk = (rig.sender.send(ADMIN_USER, "normal") as SendResult.Sent).pageId
+        val talkRow = rows().single { it.pageId == talk && it.kind == OutboxKind.PAGE }
+        // A talk request is the same bytes as before call pages: no `kind` key, under the app's JSON settings too.
+        val appJson = Json {
+            explicitNulls = false
+            encodeDefaults = false
+        }
+        val talkRequest = requestOf(talkRow)
+        assertNull(talkRequest.kind)
+        assertFalse(Json.parseToJsonElement(talkRow.body).jsonObject.containsKey("kind"))
+        assertFalse(appJson.encodeToString(CreatePageRequest.serializer(), talkRequest).contains("\"kind\""))
+        val talkPayload = EnvelopePayload.parse(toSigned(talkRequest).payload)
+        assertEquals(1L, talkPayload.format)
+        assertEquals(PageKind.TALK, talkPayload.kind)
+        assertEquals(PageKind.TALK, f.activePage.current()!!.kind)
+
+        val call = (rig.sender.send(LEE_USER, "urgent", PageKind.CALL, endCurrent = true) as SendResult.Sent).pageId
+        val callRow = rows().single { it.pageId == call && it.kind == OutboxKind.PAGE }
+        assertTrue(Json.parseToJsonElement(callRow.body).jsonObject.containsKey("kind"))
+        val callRequest = requestOf(callRow)
+        assertEquals("call", callRequest.kind)
+        assertTrue(appJson.encodeToString(CreatePageRequest.serializer(), callRequest).contains("\"kind\":\"call\""))
+        val callPayload = EnvelopePayload.parse(toSigned(callRequest).payload)
+        assertEquals(2L, callPayload.format)
+        assertEquals(PageKind.CALL, callPayload.kind)
+        val row = f.activePage.current()!!
+        assertEquals(call, row.pageId)
+        assertEquals(PageKind.CALL, row.kind)
+        assertEquals(PageRole.SENDER, row.role)
+        // Remembered beyond the row, for an answer that arrives after it is gone.
+        assertEquals(SentPage(PageKind.TALK, "Pat"), h.sentPages.get(talk))
+        assertEquals(SentPage(PageKind.CALL, "Lee"), h.sentPages.get(call))
+    }
+
+    @Test
+    fun aTestAlertStaysTalk() = runTest {
+        val rig = rig()
+        val self = (rig.sender.sendToSelf("normal") as SendResult.Sent).pageId
+        val request = requestOf(rows().single { it.pageId == self && it.kind == OutboxKind.PAGE })
+        assertNull(request.kind)
+    }
+
+    @Test
+    fun theChooserOffersCallAndTextOnlyWithBothNumbers() = runTest {
+        val rig = rig()
+        val talkOnly = ChooserOptions(call = false, text = false)
+        assertEquals(talkOnly, rig.sender.options(ADMIN_USER))
+        h.holdPhones(mapOf(USER to "+15550100", ADMIN_USER to "+15550101"))
+        assertEquals(ChooserOptions(call = true, text = true), rig.sender.options(ADMIN_USER))
+        assertEquals(talkOnly, rig.sender.options(LEE_USER))
+        // Not enrolled: this phone's own user is unknown.
+        f.tokens.clear()
+        assertEquals(talkOnly, rig.sender.options(ADMIN_USER))
+        f.rosters.clear()
+        assertEquals(talkOnly, rig.sender.options(ADMIN_USER))
     }
 }

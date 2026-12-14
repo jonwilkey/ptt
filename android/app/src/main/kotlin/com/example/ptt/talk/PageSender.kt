@@ -8,11 +8,14 @@ import com.example.ptt.crypto.DeviceKeyStore
 import com.example.ptt.crypto.DeviceKeys
 import com.example.ptt.crypto.DeviceKeysUnavailable
 import com.example.ptt.crypto.PageEnvelopes
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.crypto.Roster
 import com.example.ptt.crypto.SignedObject
 import com.example.ptt.data.ActivePageEntity
 import com.example.ptt.data.ActivePageRepository
 import com.example.ptt.data.PageRole
+import com.example.ptt.handoff.ChooserOptions
+import com.example.ptt.handoff.chooserOptions
 import com.example.ptt.net.CreatePageRequest
 import com.example.ptt.net.DeviceTokenStore
 import com.example.ptt.net.SignedObjectDto
@@ -20,6 +23,8 @@ import com.example.ptt.outbox.Outbox
 import com.example.ptt.outbox.OutboxAction
 import com.example.ptt.push.ActivePageRules
 import com.example.ptt.push.SelfPages
+import com.example.ptt.push.SentPage
+import com.example.ptt.push.SentPages
 import com.example.ptt.push.SessionKeys
 import com.example.ptt.setup.RosterSync
 import java.time.Clock
@@ -74,7 +79,8 @@ class PageSender(
     private val selfPages: SelfPages,
     private val clock: Clock,
     private val newId: () -> String = { UUID.randomUUID().toString() },
-    private val updateRequired: suspend () -> Boolean = { false }
+    private val updateRequired: suspend () -> Boolean = { false },
+    private val sentPages: SentPages = SentPages()
 ) {
     private val rules = ActivePageRules(engine, sessionKeys, clock)
 
@@ -93,11 +99,32 @@ class PageSender(
     }
 
     /**
-     * Sends a [level] page to [toUser]. With a live page in the slot and no [endCurrent] nothing changes and
+     * What the chooser offers for a page to [toUser] (ADR 0022): Talk always; Call and Text only when the held
+     * roster has a number for both that person and this phone's own user. Talk only while either is unknown.
+     */
+    suspend fun options(toUser: String): ChooserOptions = try {
+        val roster = rosterSync.heldRoster()
+        val self = tokens.deviceId()?.let { roster?.find(it)?.userId }
+        if (roster == null || self == null) TALK_ONLY else chooserOptions(roster, self, toUser)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+        // Talk still works (its send reports why if it cannot); only the type is logged.
+        Log.w(TAG, "options failed: ${e.javaClass.simpleName}")
+        TALK_ONLY
+    }
+
+    /**
+     * Sends a [level] page of [kind] to [toUser]. With a live page in the slot and no [endCurrent] nothing changes and
      * the result is [SendResult.Busy]; with it, the current page is ended first (see [endCurrentPage]).
      */
     @Suppress("ReturnCount")
-    suspend fun send(toUser: String, level: String, endCurrent: Boolean = false): SendResult = lock.withLock {
+    suspend fun send(
+        toUser: String,
+        level: String,
+        kind: PageKind = PageKind.TALK,
+        endCurrent: Boolean = false
+    ): SendResult = lock.withLock {
         if (updateRequired()) return SendResult.UpdateRequired
         val self = tokens.deviceId() ?: return SendResult.NotReady
         val roster = rosterSync.heldRoster() ?: return SendResult.NotReady
@@ -116,7 +143,7 @@ class PageSender(
             // A page to this phone's own user is received here too, and the receiver keeps the key it unwraps (a
             // key already held would make the dispatcher drop the push as a repeat).
             val sender = Sender(roster, self, keys, keepKey = toUser != selfUser)
-            sender.send(toUser, level, endCurrent)
+            sender.send(toUser, level, kind, endCurrent)
         } catch (e: CancellationException) {
             throw e
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
@@ -128,13 +155,13 @@ class PageSender(
 
     /** One send with what [send] has checked: this device, the roster and the keys. */
     private inner class Sender(val roster: Roster, val self: String, val keys: DeviceKeys, val keepKey: Boolean) {
-        suspend fun send(toUser: String, level: String, endCurrent: Boolean): SendResult {
+        suspend fun send(toUser: String, level: String, kind: PageKind, endCurrent: Boolean): SendResult {
             val pageId = newId()
             val sessionId = newId()
             val live = activePage.current()?.takeUnless { rules.isReplaceable(it, pageId, urgent = false) }
             if (live != null && !endCurrent) return SendResult.Busy(nameOf(roster, live.peerUserId))
             // Built before anything is ended, so a failure here leaves the user's page alone.
-            val built = PageEnvelopes.build(roster, self, keys, toUser, pageId, sessionId, level, clock.millis())
+            val built = PageEnvelopes.build(roster, self, keys, toUser, pageId, sessionId, level, clock.millis(), kind)
             var stored = false
             try {
                 if (live != null) endCurrentPage(live)
@@ -145,8 +172,10 @@ class PageSender(
                 } else {
                     selfPages.add(pageId)
                 }
-                store(CreatePageRequest(pageId, toUser, level, sessionId, built.signed.toDto()))
+                val wireKind = kind.wire.takeIf { kind.handsOff }
+                store(CreatePageRequest(pageId, toUser, level, sessionId, built.signed.toDto(), wireKind), kind)
                 stored = true
+                sentPages.add(pageId, SentPage(kind, nameOf(roster, toUser)))
             } finally {
                 if (!stored) sessionKeys.clear(pageId)
             }
@@ -155,8 +184,16 @@ class PageSender(
     }
 
     /** The row first, so the screen opened next finds it; then the durable request. */
-    private suspend fun store(request: CreatePageRequest) {
-        activePage.start(request.id, PageRole.SENDER, request.sessionId, request.to, request.level, STATE_SENDING)
+    private suspend fun store(request: CreatePageRequest, kind: PageKind) {
+        activePage.start(
+            request.id,
+            PageRole.SENDER,
+            request.sessionId,
+            request.to,
+            request.level,
+            STATE_SENDING,
+            kind
+        )
         try {
             outbox.enqueue(OutboxAction.Page(request))
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
@@ -208,6 +245,7 @@ class PageSender(
         const val TAG = "PageSender"
         const val STATE_SENDING = ActivePageRules.STATE_SENDING
         const val STATE_ANSWERED = "answered"
+        val TALK_ONLY = ChooserOptions(call = false, text = false)
     }
 }
 

@@ -84,7 +84,7 @@ class SenderWaiting(
             }
             return
         }
-        waiting.show(live.pageId, name, live.state)
+        waiting.show(live.pageId, name, live.state, live.kind)
         waiting.retain(live.pageId)
         if (live.state == ActivePageRules.STATE_SENDING) {
             delay(live.createdAt + Outbox.PAGE_SEND_WINDOW_MS - clock.millis())

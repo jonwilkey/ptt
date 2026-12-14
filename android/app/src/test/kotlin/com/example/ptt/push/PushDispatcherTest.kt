@@ -18,6 +18,7 @@ import com.example.ptt.data.OutboxDao
 import com.example.ptt.data.OutboxEntity
 import com.example.ptt.data.OutboxKind
 import com.example.ptt.data.PageRole
+import com.example.ptt.handoff.PageStatusShowing
 import com.example.ptt.net.SessionEndReason
 import com.example.ptt.net.WsPageState
 import com.example.ptt.outbox.Outbox
@@ -107,7 +108,9 @@ class PushDispatcherTest {
         useEngine: AlertEngine = engine,
         useActivePage: ActivePageRepository = f.activePage,
         useSelfPages: SelfPages = selfPages,
-        useHosting: TalkHosting = TalkHosting()
+        useHosting: TalkHosting = TalkHosting(),
+        useStatus: PageStatusShowing = PageStatusShowing(),
+        useSentPages: SentPages = SentPages()
     ) = PushDispatcher(
         f.sync,
         f.tokens,
@@ -122,7 +125,9 @@ class PushDispatcherTest {
         timeoutMs,
         useSelfPages,
         useHosting,
-        { checkIns++ }
+        { checkIns++ },
+        useStatus,
+        useSentPages
     )
 
     private fun build(
@@ -491,9 +496,55 @@ class PushDispatcherTest {
         assertEquals(listOf("ack-unknown:nobody"), notices.events)
     }
 
-    private fun senderRow(pageId: String): ActivePageEntity = runBlocking {
-        f.activePage.start(pageId, PageRole.SENDER, "s", ADMIN_USER, "normal", "ringing")
+    private fun senderRow(pageId: String, kind: PageKind = PageKind.TALK): ActivePageEntity = runBlocking {
+        f.activePage.start(pageId, PageRole.SENDER, "s", ADMIN_USER, "normal", "ringing", kind)
         f.activePage.current()!!
+    }
+
+    @Test
+    fun aCallOrTextPageAnsweredEndsTheSendersPageAndSaysSo() = runBlocking {
+        for (kind in listOf(PageKind.CALL, PageKind.TEXT)) {
+            notices.events.clear()
+            val id = "sent-${kind.wire}"
+            senderRow(id, kind)
+            sessionKeys.put(id, ByteArray(32))
+            val events = mutableListOf<PageEvent>()
+            val d = dispatcher()
+            val job = launch(Dispatchers.Unconfined) { d.events.toList(events) }
+            d.dispatch(mapOf("type" to "page_answered", "page_id" to id))
+            job.cancel()
+            assertEquals(listOf("sender-answered:$id:Pat:${kind.wire}"), notices.events)
+            // The server ended the page at its answer: the slot and the key are free.
+            assertNull(f.activePage.current())
+            assertNull(sessionKeys.get(id))
+            assertEquals(listOf<PageEvent>(PageEvent.Answered(id)), events)
+        }
+    }
+
+    @Test
+    fun aCallAnsweredAfterItsRowIsGoneStillSaysCallingYou() = runBlocking {
+        // End raced the answer (or the push is repeated): the row is gone, but what was sent is remembered.
+        val sent = SentPages()
+        sent.add("sent-call", SentPage(PageKind.CALL, "Pat"))
+        dispatcher(useSentPages = sent).dispatch(mapOf("type" to "page_answered", "page_id" to "sent-call"))
+        assertEquals(listOf("sender-answered:sent-call:Pat:call"), notices.events)
+        assertNull(f.activePage.current())
+    }
+
+    @Test
+    fun aPageAnsweredThatNothingIsKnownOfOpensNoScreen() = runBlocking {
+        dispatcher().dispatch(mapOf("type" to "page_answered", "page_id" to "forgotten"))
+        assertEquals(listOf("sender-answered:forgotten:null:unknown"), notices.events)
+    }
+
+    @Test
+    fun aCallAnsweredWhileItsStatusScreenShowsPostsNoNotice() = runBlocking {
+        senderRow("sent-call", PageKind.CALL)
+        val status = PageStatusShowing()
+        status.show("sent-call")
+        dispatcher(useStatus = status).dispatch(mapOf("type" to "page_answered", "page_id" to "sent-call"))
+        assertTrue(notices.events.isEmpty())
+        assertNull(f.activePage.current())
     }
 
     @Test

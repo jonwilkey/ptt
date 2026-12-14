@@ -15,10 +15,15 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.ptt.R
 import com.example.ptt.crypto.EnvelopePayload
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.OutboxKind
 import com.example.ptt.data.PttDatabase
+import com.example.ptt.handoff.ChooserOptions
+import com.example.ptt.handoff.PageStatusActivity
+import com.example.ptt.handoff.PageStatusIntents
 import com.example.ptt.net.CreatePageRequest
 import com.example.ptt.setup.ADMIN_USER
+import com.example.ptt.setup.USER
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +52,8 @@ private const val TEST_TIMEOUT_MS = 60_000L
 private val PAT_NORMAL = SendRequest(ADMIN_USER, EnvelopePayload.LEVEL_NORMAL, "Pat")
 private val PAT_URGENT = SendRequest(ADMIN_USER, EnvelopePayload.LEVEL_URGENT, "Pat")
 private val LEE_NORMAL = SendRequest(LEE_USER, EnvelopePayload.LEVEL_NORMAL, "Lee")
+private const val SELF_PHONE = "+15550100"
+private const val PAT_PHONE = "+15550101"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -89,9 +96,16 @@ class SendEntryTest {
         }
     }
 
-    private fun send(vm: SendViewModel, request: SendRequest) {
+    /** Accepts [request], unlocks, and picks [kind] in the chooser. */
+    private fun send(vm: SendViewModel, request: SendRequest, kind: PageKind = PageKind.TALK) {
         assertTrue(vm.accept(request))
         vm.run()
+        choose(vm, kind)
+    }
+
+    private fun choose(vm: SendViewModel, kind: PageKind = PageKind.TALK) {
+        poll { vm.ui.value is SendUi.Choose }
+        vm.choose(kind)
     }
 
     @Test(timeout = TEST_TIMEOUT_MS)
@@ -118,6 +132,8 @@ class SendEntryTest {
         poll { events.isNotEmpty() }
         assertFalse(vm.accept(PAT_NORMAL))
         assertFalse(vm.accept(LEE_NORMAL))
+        // What the screen shows is the accepted request, never a rejected one.
+        assertEquals(PAT_NORMAL, vm.accepted.value)
         vm.run()
         vm.confirmEnd()
         Thread.sleep(200)
@@ -231,8 +247,89 @@ class SendEntryTest {
         assertTrue(pageRows().isEmpty())
         assertEquals(SendUi.Unlocking, vm.ui.value)
         vm.unlocked(second, true)
+        // The unlock shows the chooser; nothing is sent before a choice.
+        poll { vm.ui.value is SendUi.Choose }
+        assertTrue(pageRows().isEmpty())
+        choose(vm)
         poll { events.size == 1 }
         assertEquals("urgent", Json.decodeFromString(CreatePageRequest.serializer(), pageRows().single().body).level)
+    }
+
+    @Test(timeout = TEST_TIMEOUT_MS)
+    fun theUnlockShowsTheChooserWithWhatTheRosterAllows() = runTest {
+        val vm = with(h) { viewModel(rig().sender) }
+        assertNull(vm.accepted.value)
+        assertTrue(vm.accept(PAT_NORMAL))
+        vm.run()
+        poll { vm.ui.value is SendUi.Choose }
+        assertEquals(SendUi.Choose(ChooserOptions(call = false, text = false)), vm.ui.value)
+        // A repeat of the request while choosing is rejected and leaves the chooser's request alone.
+        assertFalse(vm.accept(PAT_NORMAL))
+        assertEquals(PAT_NORMAL, vm.accepted.value)
+        h.holdPhones(mapOf(USER to SELF_PHONE, ADMIN_USER to PAT_PHONE))
+        val withNumbers = viewModel(sender = with(h) { rig().sender })
+        assertTrue(withNumbers.accept(PAT_NORMAL))
+        withNumbers.unlocked(withNumbers.newUnlock(), true)
+        poll { withNumbers.ui.value is SendUi.Choose }
+        assertEquals(SendUi.Choose(ChooserOptions(call = true, text = true)), withNumbers.ui.value)
+        // Not offered: Call without numbers, and Text until its compose screen exists.
+        vm.choose(PageKind.CALL)
+        withNumbers.choose(PageKind.TEXT)
+        Thread.sleep(100)
+        assertTrue(pageRows().isEmpty())
+    }
+
+    @Test(timeout = TEST_TIMEOUT_MS)
+    fun aCallIsSentOnceAndOpensTheStatusScreenNotTheTalkScreen() = runTest {
+        h.holdPhones(mapOf(USER to SELF_PHONE, ADMIN_USER to PAT_PHONE))
+        val vm = with(h) { viewModel(rig().sender) }
+        val events = CopyOnWriteArrayList<SendEvent>()
+        backgroundScope.launch(Dispatchers.Unconfined) { vm.events.toList(events) }
+        assertTrue(vm.accept(PAT_NORMAL))
+        vm.run()
+        poll { vm.ui.value is SendUi.Choose }
+        vm.choose(PageKind.CALL)
+        vm.choose(PageKind.CALL)
+        vm.choose(PageKind.TALK)
+        poll { events.isNotEmpty() }
+        Thread.sleep(100)
+        val open = events.single() as SendEvent.Open
+        assertEquals(PageKind.CALL, open.kind)
+        val request = Json.decodeFromString(CreatePageRequest.serializer(), pageRows().single().body)
+        assertEquals(open.pageId, request.id)
+        assertEquals("call", request.kind)
+        assertEquals(PageKind.CALL, h.f.activePage.current()?.kind)
+        val started = shadowOf(app).nextStartedActivity
+        assertEquals(PageStatusActivity::class.java.name, started.component?.className)
+        assertEquals(open.pageId, started.getStringExtra(PageStatusIntents.EXTRA_PAGE_ID))
+        assertEquals("Pat", started.getStringExtra(PageStatusIntents.EXTRA_NAME))
+        // Nothing else: no talk screen, and no talk service (a call page's sender never joins).
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test(timeout = TEST_TIMEOUT_MS)
+    fun theEndQuestionKeepsTheChosenKindAndAnotherKindIsNotTheSamePage() = runTest {
+        h.holdPhones(mapOf(USER to SELF_PHONE, ADMIN_USER to PAT_PHONE))
+        val first = with(h) { rig().sender }.also { sender = it }.let(::viewModel)
+        val events = CopyOnWriteArrayList<SendEvent>()
+        backgroundScope.launch(Dispatchers.Unconfined) { first.events.toList(events) }
+        send(first, PAT_NORMAL)
+        poll { events.size == 1 }
+        val talkPage = (events[0] as SendEvent.Open).pageId
+        // The same person and level, but a call: not the talk page already live, so it asks.
+        val call = viewModel(sender)
+        backgroundScope.launch(Dispatchers.Unconfined) { call.events.toList(events) }
+        send(call, PAT_NORMAL, PageKind.CALL)
+        poll { call.ui.value is SendUi.Confirm }
+        call.confirmEnd()
+        poll { events.size == 2 }
+        val open = events[1] as SendEvent.Open
+        assertEquals(PageKind.CALL, open.kind)
+        assertTrue(open.pageId != talkPage)
+        val row = h.f.activePage.current()!!
+        assertEquals(open.pageId, row.pageId)
+        assertEquals(PageKind.CALL, row.kind)
     }
 
     @Test(timeout = TEST_TIMEOUT_MS)

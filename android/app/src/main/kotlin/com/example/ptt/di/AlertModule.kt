@@ -20,6 +20,7 @@ import com.example.ptt.alert.WaitingNotifier
 import com.example.ptt.crypto.DeviceKeyStore
 import com.example.ptt.data.ActivePageRepository
 import com.example.ptt.data.SettingsRepository
+import com.example.ptt.handoff.PageStatusShowing
 import com.example.ptt.net.DeviceTalkAuth
 import com.example.ptt.net.DeviceTokenStore
 import com.example.ptt.net.EnrollmentState
@@ -36,6 +37,7 @@ import com.example.ptt.push.PushDispatcher
 import com.example.ptt.push.RosterSyncScheduler
 import com.example.ptt.push.RosterSyncWorker
 import com.example.ptt.push.SelfPages
+import com.example.ptt.push.SentPages
 import com.example.ptt.push.SessionKeys
 import com.example.ptt.push.SocketPageEvents
 import com.example.ptt.setup.RosterSync
@@ -77,6 +79,10 @@ object AlertModule {
     @Provides
     @Singleton
     fun selfPages() = SelfPages()
+
+    @Provides
+    @Singleton
+    fun sentPages() = SentPages()
 
     @Provides
     @Singleton
@@ -129,6 +135,10 @@ object AlertModule {
     @Provides
     @Singleton
     fun talkHosting() = TalkHosting()
+
+    @Provides
+    @Singleton
+    fun pageStatusShowing() = PageStatusShowing()
 
     @Provides
     @Singleton
@@ -238,7 +248,9 @@ object AlertModule {
         clock: Clock,
         selfPages: SelfPages,
         hosting: TalkHosting,
-        checkIns: CheckInScheduler
+        checkIns: CheckInScheduler,
+        statusShowing: PageStatusShowing,
+        sentPages: SentPages
     ) = PushDispatcher(
         rosterSync,
         tokens,
@@ -252,7 +264,9 @@ object AlertModule {
         clock,
         selfPages = selfPages,
         hosting = hosting,
-        checkInScheduler = checkIns
+        checkInScheduler = checkIns,
+        statusShowing = statusShowing,
+        sentPages = sentPages
     )
 
     @Provides
@@ -268,10 +282,12 @@ object AlertModule {
         notices: PageNotices,
         selfPages: SelfPages,
         clock: Clock,
-        minSupported: MinSupported
+        minSupported: MinSupported,
+        sentPages: SentPages
     ) = PageSender(
         rosterSync, tokens, keyStore, outbox, activePage, sessionKeys, engine, notices, selfPages, clock,
-        updateRequired = minSupported::isRequired
+        updateRequired = minSupported::isRequired,
+        sentPages = sentPages
     )
 
     /** What the talk screen listens to for a page ending. */

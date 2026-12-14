@@ -14,8 +14,10 @@ import com.example.ptt.outbox.FakePttApi
 import com.example.ptt.outbox.Outbox
 import com.example.ptt.outbox.VirtualClock
 import com.example.ptt.push.SelfPages
+import com.example.ptt.push.SentPages
 import com.example.ptt.push.SessionKeys
 import com.example.ptt.setup.ISSUED_AT
+import com.example.ptt.setup.RosterSync
 import com.example.ptt.setup.SetupFixture
 import com.example.ptt.setup.TestAdmin
 import com.example.ptt.setup.USER
@@ -45,6 +47,7 @@ class SenderHarness(tmp: File) {
     val notices = FakeNotices()
     val keys = SessionKeys()
     val selfPages = SelfPages()
+    val sentPages = SentPages()
     val patA = TestAdmin()
     val patB = TestAdmin(PAT_B)
     val leeKeys = DeviceKeys.create(InMemoryDeviceKeyStore())
@@ -63,6 +66,12 @@ class SenderHarness(tmp: File) {
         }
     }
 
+    /** Holds the same roster again, as version 2, with [phones] (user id to E.164 number). */
+    fun holdPhones(phones: Map<String, String>) = runBlocking {
+        val withPhones = Roster(2, ISSUED_AT, roster.devices, phones)
+        f.rosters.save(2, "{}", String(withPhones.encodePayload(), Charsets.UTF_8))
+    }
+
     /** What the sender's "app too old" test answers. */
     @Volatile
     var updateRequired = false
@@ -72,7 +81,12 @@ class SenderHarness(tmp: File) {
     /** Epoch plus the virtual time, so `created_at` is positive. */
     fun TestScope.rig(): Rig = rig(backgroundScope) { ISSUED_AT + currentTime }
 
-    fun rig(scope: CoroutineScope, outboxDao: OutboxDao = f.db.outboxDao(), now: () -> Long): Rig {
+    fun rig(
+        scope: CoroutineScope,
+        outboxDao: OutboxDao = f.db.outboxDao(),
+        sync: RosterSync = f.sync,
+        now: () -> Long
+    ): Rig {
         val clock = VirtualClock(now)
         val outbox = Outbox(outboxDao, api, Json, clock, { }, scope, Backoff(Random(1)))
         val engine = AlertEngine(
@@ -88,8 +102,9 @@ class SenderHarness(tmp: File) {
         // Predictable ids, in the UUID shape the envelope demands.
         val ids = { "00000000-0000-4000-8000-%012d".format(++counter) }
         val sender = PageSender(
-            f.sync, f.tokens, f.keyStore, outbox, f.activePage, keys, engine, notices, selfPages, clock, ids,
-            updateRequired = { updateRequired }
+            sync, f.tokens, f.keyStore, outbox, f.activePage, keys, engine, notices, selfPages, clock, ids,
+            updateRequired = { updateRequired },
+            sentPages = sentPages
         )
         return Rig(sender, engine, outbox)
     }

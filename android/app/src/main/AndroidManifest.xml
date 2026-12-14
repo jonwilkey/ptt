@@ -125,6 +125,17 @@
             android:taskAffinity="com.example.ptt.send" />
 
         <!--
+            The sender's status screen of a call or text page (handoff.PageStatusActivity). Not exported, not in
+            Recents, and no showWhenLocked: it is the sender's, reached from the chooser or its own notification.
+        -->
+        <activity
+            android:name=".handoff.PageStatusActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity="com.example.ptt.status" />
+
+        <!--
             Placeholder talk screen: shows over the lock screen so notification and full-screen intents work.
             Its own task affinity keeps MainActivity out of that task (Back and End return to the lock screen),
             and it stays out of Recents.

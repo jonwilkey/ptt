@@ -48,8 +48,12 @@ interface PageNotices {
     /** A `page_ack` for a page this phone has no record of. */
     fun acknowledgedUnknown(pageId: String)
 
-    /** Sender side: [name] answered the page this phone sent. */
-    fun senderAnswered(pageId: String, name: String?)
+    /**
+     * Sender side: [name] answered the page of [kind] this phone sent: "<name> answered" for a talk page, "<name>
+     * is calling you" for a call page, "<name> opened your text" for a text page. A null [kind] (nothing is known
+     * of the page any more) reads like a talk page's but opens nothing.
+     */
+    fun senderAnswered(pageId: String, name: String?, kind: PageKind? = PageKind.TALK)
 
     /** Sender side, for the page states that deserve a notification (`failed`, `missed`). */
     fun senderState(pageId: String, state: String, name: String?)

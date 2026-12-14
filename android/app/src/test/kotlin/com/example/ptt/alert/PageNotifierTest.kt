@@ -217,6 +217,27 @@ class PageNotifierTest {
     }
 
     @Test
+    fun aCallOrTextPageAnsweredSaysWhatHappensNext() {
+        notifier.senderAnswered(PAGE, "Dad", PageKind.CALL)
+        val call = posted()
+        assertEquals("Dad is calling you", call.title())
+        // The page is over: there is no screen to return to.
+        assertNull(call.contentIntent)
+        notifier.senderAnswered(PAGE, "Dad", PageKind.TEXT)
+        assertEquals("Dad opened your text", posted().title())
+        notifier.senderAnswered(PAGE, null, PageKind.CALL)
+        assertEquals("Your call is being returned", posted().title())
+    }
+
+    @Test
+    fun anAnsweredPageOfUnknownKindOpensNoScreen() {
+        notifier.senderAnswered(PAGE, "Dad", kind = null)
+        val n = posted()
+        assertEquals("Dad answered", n.title())
+        assertNull(n.contentIntent)
+    }
+
+    @Test
     fun failedAndMissedSenderStatesPostAShortNotification() {
         notifier.senderState(PAGE, "failed", "Dad")
         assertEquals("Page to Dad failed", posted().title())

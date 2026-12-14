@@ -1,7 +1,14 @@
 package com.example.ptt.talk
 
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -9,11 +16,21 @@ import androidx.compose.ui.test.performClick
 import com.example.ptt.MainActivity
 import com.example.ptt.R
 import com.example.ptt.crypto.EnvelopePayload
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.OutboxKind
+import com.example.ptt.data.RosterDao
+import com.example.ptt.data.RosterEntity
+import com.example.ptt.data.RosterRepository
+import com.example.ptt.handoff.ChooserOptions
+import com.example.ptt.handoff.PageStatusActivity
+import com.example.ptt.handoff.PageStatusIntents
 import com.example.ptt.net.CreatePageRequest
 import com.example.ptt.setup.ADMIN_USER
 import com.example.ptt.setup.ISSUED_AT
+import com.example.ptt.setup.RosterSync
+import com.example.ptt.setup.USER
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +41,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -108,6 +126,106 @@ class FamilyTest {
     }
 
     @Test
+    fun aTapShowsTheChooserAndACallKeepsItsKindThroughTheQuestion() = runTest {
+        h.holdPhones(mapOf(USER to "+15550100", ADMIN_USER to "+15550101"))
+        val vm = with(h) { viewModel(rig().sender) }
+        val events = CopyOnWriteArrayList<FamilyEvent>()
+        backgroundScope.launch(Dispatchers.Unconfined) { vm.events.toList(events) }
+        vm.choose(pat, "normal")
+        poll { vm.chooser.value != null && sendFinished() }
+        assertEquals(FamilyChooser(pat, "normal", ChooserOptions(call = true, text = true)), vm.chooser.value)
+        vm.choose(lee, "normal")
+        poll { vm.chooser.value?.person == lee && sendFinished() }
+        assertEquals(ChooserOptions(call = false, text = false), vm.chooser.value?.options)
+        vm.dismissChooser()
+        assertNull(vm.chooser.value)
+        assertTrue(pageRows().isEmpty())
+
+        vm.page(lee, "normal")
+        awaitEvents(events, 1)
+        vm.page(pat, "normal", PageKind.CALL)
+        awaitConfirm(vm)
+        assertEquals(FamilyConfirm(pat, "normal", "Lee", PageKind.CALL), vm.confirm.value)
+        vm.confirmEnd()
+        awaitEvents(events, 2)
+        val open = events[1] as FamilyEvent.Open
+        assertEquals(PageKind.CALL, open.kind)
+        assertEquals(PageKind.CALL, h.f.activePage.current()?.kind)
+        val row = pageRows().single { it.pageId == open.pageId }
+        assertEquals("call", Json.decodeFromString(CreatePageRequest.serializer(), row.body).kind)
+    }
+
+    @Test
+    fun onlyTheLatestTapShowsTheChooserAndNotAfterItWasDismissed() = runTest {
+        val dao = GatedRosterDao(h.f.db.rosterDao())
+        val f = h.f
+        val rosters = RosterRepository(dao, f.clock)
+        val sync = RosterSync(f.api, rosters, f.contacts, f.settings, f.tokens, f.keyStore, f.clock)
+        val vm = viewModel(h.rig(backgroundScope, sync = sync) { ISSUED_AT + currentTime }.sender)
+        val leeChooser = FamilyChooser(lee, "urgent", ChooserOptions(call = false, text = false))
+
+        // Two quick taps, the second person's lookup done first: the first one's late result must not win.
+        vm.choose(pat, "normal")
+        val patLookup = dao.awaitWaiter(0)
+        vm.choose(lee, "urgent")
+        val leeLookup = dao.awaitWaiter(1)
+        leeLookup.complete(Unit)
+        poll { vm.chooser.value != null }
+        assertEquals(leeChooser, vm.chooser.value)
+        patLookup.complete(Unit)
+        poll { sendFinished() }
+        assertEquals(leeChooser, vm.chooser.value)
+
+        // Dismissed before the lookup is done: the chooser must not pop up later.
+        vm.dismissChooser()
+        vm.choose(pat, "normal")
+        vm.dismissChooser()
+        dao.awaitWaiter(2).complete(Unit)
+        poll { sendFinished() }
+        assertNull(vm.chooser.value)
+    }
+
+    /** The roster reads wait, one gate per read in the order they start, until the test lets each through. */
+    private class GatedRosterDao(private val real: RosterDao) : RosterDao by real {
+        private val waiters = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
+
+        override suspend fun get(): RosterEntity? {
+            val gate = CompletableDeferred<Unit>()
+            waiters += gate
+            gate.await()
+            return real.get()
+        }
+
+        /** The gate of the [index]th read, once it has started. */
+        fun awaitWaiter(index: Int): CompletableDeferred<Unit> {
+            val deadline = System.currentTimeMillis() + 10_000
+            while (waiters.size <= index) {
+                check(System.currentTimeMillis() < deadline) { "no read $index" }
+                Thread.sleep(10)
+            }
+            return waiters[index]
+        }
+    }
+
+    @Test
+    fun aCallFromTheFamilyScreenOpensTheStatusScreen() {
+        h.holdPhones(mapOf(USER to "+15550100", ADMIN_USER to "+15550101"))
+        val rig = h.rig(appScope) { ISSUED_AT }
+        val vm = viewModel(rig.sender)
+        compose.runOnUiThread { compose.activity.setContent { FamilyContent(vm) { } } }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Pat")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Page Pat").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Call")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Text").assertIsNotEnabled()
+        compose.onNodeWithText("Call").performClick()
+        compose.waitUntil(5_000) { shadowOf(compose.activity).peekNextStartedActivity() != null }
+        val started = shadowOf(compose.activity).nextStartedActivity
+        assertEquals(PageStatusActivity::class.java.name, started.component?.className)
+        assertEquals("Pat", started.getStringExtra(PageStatusIntents.EXTRA_NAME))
+        assertEquals(PageKind.CALL, runBlocking { h.f.activePage.current() }!!.kind)
+    }
+
+    @Test
     fun aPersonWithNoPhonesIsSaidSo() = runTest {
         val vm = with(h) { viewModel(rig().sender) }
         val events = CopyOnWriteArrayList<FamilyEvent>()
@@ -127,6 +245,11 @@ class FamilyTest {
             compose.onAllNodes(hasText("Lee")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Urgent page to Lee").performClick()
+        // The chooser first: Lee has no number, so only Talk works.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Talk")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Call").assertIsNotEnabled()
+        compose.onNodeWithText("Text").assertIsNotEnabled()
+        compose.onNodeWithText("Talk").performClick()
         compose.waitUntil(5_000) { shadowOf(compose.activity).peekNextStartedActivity() != null }
         val started = shadowOf(compose.activity).nextStartedActivity
         assertEquals(TalkActivity::class.java.name, started.component?.className)
@@ -161,6 +284,21 @@ class FamilyTest {
         compose.onNodeWithText("End it and page").performClick()
         assertEquals(1, dismissed)
         assertEquals(1, confirmed)
+    }
+
+    @Test
+    fun theSendEntryPointShowsTheChooserAndItsOtherStatesInTheSameDialogCard() {
+        var ui by mutableStateOf<SendUi>(SendUi.Choose(ChooserOptions(call = false, text = false)))
+        val request = SendRequest(ADMIN_USER, "urgent", "Pat")
+        compose.runOnUiThread {
+            compose.activity.setContent { SendScreen(ui, request, {}, {}, {}) }
+        }
+        // Over the home screen too, the chooser is a card in a dialog (with its scrim), like the Family screen's.
+        compose.onNodeWithText("Urgent page to Pat").assert(hasAnyAncestor(isDialog()))
+        compose.onNodeWithText("Talk").assert(hasAnyAncestor(isDialog()))
+        ui = SendUi.Failed(R.string.family_no_phones, "Pat")
+        compose.onNodeWithText("No phones for Pat.").assert(hasAnyAncestor(isDialog()))
+        compose.onNodeWithText("Close").assert(hasAnyAncestor(isDialog()))
     }
 
     @Test

@@ -12,6 +12,7 @@ import com.example.ptt.crypto.PageKind
 import com.example.ptt.handoff.HandoffActivity
 import com.example.ptt.handoff.HandoffIntents
 import com.example.ptt.handoff.HandoffPage
+import com.example.ptt.handoff.answeredText
 import com.example.ptt.handoff.handoffButton
 import com.example.ptt.handoff.handoffLine
 import com.example.ptt.handoff.handoffPage
@@ -125,18 +126,18 @@ class PageNotifier(private val context: Context) : PageNotices {
         notify(pageId, notification)
     }
 
-    override fun senderAnswered(pageId: String, name: String?) {
-        val title = if (name != null) {
-            context.getString(R.string.notif_sender_answered, name)
+    override fun senderAnswered(pageId: String, name: String?, kind: PageKind?) {
+        val (named, nameless) = if (kind == null || kind == PageKind.TALK) {
+            R.string.notif_sender_answered to R.string.notif_sender_answered_unknown
         } else {
-            context.getString(R.string.notif_sender_answered_unknown)
+            answeredText(kind)
         }
-        val notification = base(AlertChannels.STATUS)
-            .setContentTitle(title)
-            .setContentIntent(talk(pageId, TalkIntents.MODE_OUTGOING, name))
-            .setAutoCancel(true)
-            .build()
-        notify(pageId, notification)
+        val title = if (name != null) context.getString(named, name) else context.getString(nameless)
+        val builder = base(AlertChannels.STATUS).setContentTitle(title).setAutoCancel(true)
+        // A call or text page is over once answered: there is no screen of it to return to. Neither is there for
+        // a page of unknown kind: the talk screen could be the wrong one.
+        if (kind == PageKind.TALK) builder.setContentIntent(talk(pageId, TalkIntents.MODE_OUTGOING, name))
+        notify(pageId, builder.build())
     }
 
     override fun senderState(pageId: String, state: String, name: String?) {
