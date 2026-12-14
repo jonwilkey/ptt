@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0](https://github.com/jonwilkey/ptt/compare/android-v0.8.0...android-v0.9.0) (2026-12-14)
+
+
+### Features
+
+* **android:** accept envelope format 2 and keep a page's kind (ADR 0022) ([#224](https://github.com/jonwilkey/ptt/issues/224)) ([0fbe953](https://github.com/jonwilkey/ptt/commit/0fbe9538b9684b730b76ff4b4bf555eb179eed5c))
+* **android:** hand off call and text pages to the dialer or SMS app (ADR 0022) ([#225](https://github.com/jonwilkey/ptt/issues/225)) ([a500c54](https://github.com/jonwilkey/ptt/commit/a500c5461225fccc09887c9856e74328d719ffff))
+* **android:** let an admin set, change or clear a person's phone number (ADR 0023) ([#223](https://github.com/jonwilkey/ptt/issues/223)) ([5780949](https://github.com/jonwilkey/ptt/commit/5780949d30e9515f563cd3acf5ac352612f1b500))
+* **android:** read and write roster format 2 with phone numbers (ADR 0023) ([#221](https://github.com/jonwilkey/ptt/issues/221)) ([198511a](https://github.com/jonwilkey/ptt/commit/198511a448fec130467914740090576bf84636fc))
+* **android:** sender chooser and Call status screen (ADR 0022) ([#226](https://github.com/jonwilkey/ptt/issues/226)) ([002ab3e](https://github.com/jonwilkey/ptt/commit/002ab3e5174b7654e10049089fe6e2fd5cbe7e87))
+* **android:** sender Text page with SMS compose screen (ADR 0022) ([#228](https://github.com/jonwilkey/ptt/issues/228)) ([4010ba7](https://github.com/jonwilkey/ptt/commit/4010ba7b8c597c4b8f3dcd764b1e28de17afc099))
+
 ## [0.8.0](https://github.com/jonwilkey/ptt/compare/android-v0.7.3...android-v0.8.0) (2026-12-07)
 
 
