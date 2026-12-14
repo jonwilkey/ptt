@@ -10,6 +10,7 @@ const (
 	EndMissed    = "missed"    // a normal page went unanswered for 15 minutes
 	EndFailed    = "failed"    // no recipient could be pushed to
 	EndExpired   = "expired"   // an answered page reached its 15 minute limit
+	EndAnswered  = "answered"  // a call or text page ended at its first answer
 )
 
 // Kinds of FCM send error (the pttd_fcm_send_errors_total label).
@@ -52,7 +53,7 @@ func NewPages() *Pages {
 	}
 	p.Delivery.WithLabelValues()
 	p.Answer.WithLabelValues()
-	for _, r := range []string{EndCancelled, EndEnded, EndMissed, EndFailed, EndExpired} {
+	for _, r := range []string{EndCancelled, EndEnded, EndMissed, EndFailed, EndExpired, EndAnswered} {
 		p.Ended.WithLabelValues(r)
 	}
 	for _, k := range []string{FCMUnregistered, FCMPermanent, FCMTransient} {

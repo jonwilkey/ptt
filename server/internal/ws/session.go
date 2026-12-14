@@ -204,7 +204,9 @@ func (c *conn) onJoin(sessionID string) {
 		return
 	}
 	r, ok := roleIn(p, c.deviceID)
-	if !ok {
+	// A call or text page has no session (protocol §11.4): its sender never joins and its first
+	// answer ends it.
+	if !ok || pages.Kind(p.Kind).EndsOnAnswer() {
 		c.send(errorMsg{Type: "error", Code: errNotFound})
 		return
 	}

@@ -131,10 +131,13 @@ func (s *Service) Acknowledge(ctx context.Context, deviceID, pageID string) erro
 
 // Answer handles POST /v1/pages/{id}/answer: the first answer wins atomically (the check and
 // the update share one write transaction); the same device repeating it is a no-op, another
-// device gets ErrAlreadyAnswered.
+// device gets ErrAlreadyAnswered. A call or text page ends at its first answer (protocol section
+// 6): the answer pushes go out as for a talk page, but the page is deleted and tombstoned in the
+// same transaction, so no answered-page timer runs and any later answer gets ErrEnded.
 func (s *Service) Answer(ctx context.Context, deviceID, pageID string) error {
 	var (
 		won    bool
+		ends   bool // the page's kind ends it on this answer
 		sender string
 		sessID string
 		others []string
@@ -152,6 +155,11 @@ func (s *Service) Answer(ctx context.Context, deviceID, pageID string) error {
 			}
 			return ErrAlreadyAnswered
 		}
+		took = now.Sub(time.UnixMilli(p.CreatedAt))
+		if Kind(p.Kind).EndsOnAnswer() {
+			won, ends, sender, others = true, true, p.FromDevice, except(recipientsOf(p), deviceID)
+			return s.endPage(ctx, q, pageID, now)
+		}
 		n, err := q.MarkPageAnswered(ctx, sqlcdb.MarkPageAnsweredParams{
 			AnsweredBy: sql.NullString{String: deviceID, Valid: true},
 			AnsweredAt: sql.NullInt64{Int64: now.UnixMilli(), Valid: true},
@@ -161,18 +169,24 @@ func (s *Service) Answer(ctx context.Context, deviceID, pageID string) error {
 			return err
 		}
 		won, sender, sessID, others = n == 1, p.FromDevice, p.SessionID, except(recipientsOf(p), deviceID)
-		took = now.Sub(time.UnixMilli(p.CreatedAt))
 		return nil
 	})
 	if err != nil || !won {
 		return err
 	}
 	s.metrics.Answer.WithLabelValues().Observe(took.Seconds())
-	s.notify.Answered(sessID, pageID, deviceID)
-	// A sender with a live socket hears "answered" there as well; the FCM page_answered below
-	// is sent regardless: the live window cannot prove the sender's process is alive, and this
-	// push is what reopens a dead sender's talk screen (protocol section 8).
-	s.notify.Progress(sessID, sender, pageID, "answered")
+	if ends {
+		s.metrics.Ended.WithLabelValues(metrics.EndAnswered).Inc()
+	}
+	// A page that ends here has no session and no socket can join one (protocol section 11.4),
+	// so its pushes go by FCM only.
+	if !ends {
+		s.notify.Answered(sessID, pageID, deviceID)
+		// A sender with a live socket hears "answered" there as well; the FCM page_answered
+		// below is sent regardless: the live window cannot prove the sender's process is alive,
+		// and this push is what reopens a dead sender's talk screen (protocol section 8).
+		s.notify.Progress(sessID, sender, pageID, "answered")
+	}
 	s.dispatch(func(ctx context.Context) {
 		s.sendTo(ctx, []string{sender}, answeredMsg(pageID))
 		s.sendTo(ctx, others, cancelMsg(pageID, "answered_elsewhere"))
