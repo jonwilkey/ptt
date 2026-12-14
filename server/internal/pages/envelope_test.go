@@ -59,7 +59,7 @@ func TestParseEnvelopeRejects(t *testing.T) {
 		"missing field":                envJSON(func(m map[string]any) { delete(m, "session_id") }),
 		"null field":                   envJSON(func(m map[string]any) { m["level"] = nil }),
 		"trailing data":                good + " {}",
-		"format 2":                     envJSON(func(m map[string]any) { m["format"] = 2 }),
+		"format 0":                     envJSON(func(m map[string]any) { m["format"] = 0 }),
 		"format as string":             envJSON(func(m map[string]any) { m["format"] = "1" }),
 		"fractional created_at":        strings.Replace(good, `"created_at":1789920000000`, `"created_at":1.5`, 1),
 		"zero created_at":              envJSON(func(m map[string]any) { m["created_at"] = 0 }),
@@ -89,6 +89,60 @@ func TestParseEnvelopeRejects(t *testing.T) {
 				t.Fatalf("accepted %s", in)
 			}
 		})
+	}
+}
+
+func TestParseEnvelopeKind(t *testing.T) {
+	format2 := func(kind any) func(m map[string]any) {
+		return func(m map[string]any) { m["format"] = 2; m["kind"] = kind }
+	}
+	tests := []struct {
+		name string
+		mod  func(m map[string]any)
+		want Kind // "" means rejected
+	}{
+		{"format 1 is talk", nil, KindTalk},
+		{"format 2 call", format2("call"), KindCall},
+		{"format 2 text", format2("text"), KindText},
+		{"format 2 talk", format2("talk"), ""},
+		{"format 2 without kind", func(m map[string]any) { m["format"] = 2 }, ""},
+		{"format 1 with kind", func(m map[string]any) { m["kind"] = "call" }, ""},
+		{"format 2 unknown kind", format2("video"), ""},
+		{"format 2 empty kind", format2(""), ""},
+		{"format 2 uppercase kind", format2("CALL"), ""},
+		{"format 2 kind not a string", format2(1), ""},
+		{"format 2 null kind", format2(nil), ""},
+		{"format 2 kind and an unknown field", func(m map[string]any) {
+			format2("call")(m)
+			m["extra"] = 1
+		}, ""},
+		{"format 3", func(m map[string]any) { format2("call")(m); m["format"] = 3 }, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := envJSON(tt.mod)
+			env, err := ParseEnvelope([]byte(in))
+			if tt.want == "" {
+				if err == nil {
+					t.Fatalf("accepted %s", in)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseEnvelope(%s): %v", in, err)
+			}
+			if env.Kind != tt.want || env.PageID != idPage || len(env.Keys) != 1 {
+				t.Errorf("env = %+v, want kind %q", env, tt.want)
+			}
+		})
+	}
+}
+
+func TestKindEndsOnAnswer(t *testing.T) {
+	for k, want := range map[Kind]bool{KindTalk: false, KindCall: true, KindText: true, "": false} {
+		if got := k.EndsOnAnswer(); got != want {
+			t.Errorf("%q.EndsOnAnswer() = %v, want %v", k, got, want)
+		}
 	}
 }
 

@@ -166,6 +166,10 @@ func TestSchemaConstraints(t *testing.T) {
 			return exec(`INSERT INTO active_pages (id, session_id, from_device, to_user, level, envelope, state, created_at)
 			             VALUES ('p1', 's1', 'd1', 'u1', 'loud', x'00', 'ringing', 1)`)
 		},
+		"bad page kind": func() error {
+			return exec(`INSERT INTO active_pages (id, session_id, from_device, to_user, level, envelope, state, created_at, kind)
+			             VALUES ('p1', 's1', 'd1', 'u1', 'urgent', x'00', 'ringing', 1, 'video')`)
+		},
 		"second roster row": func() error {
 			return exec(`INSERT INTO roster (id, version, signed_roster, signer_device, updated_at) VALUES (2, 1, x'00', 'd1', 1)`)
 		},
@@ -186,6 +190,37 @@ func TestSchemaConstraints(t *testing.T) {
 	n, err := sqlcdb.New(db).CountActivePages(ctx)
 	if err != nil || n != 1 {
 		t.Fatalf("CountActivePages = %d, %v; want 1", n, err)
+	}
+}
+
+// TestPageKindMigrationKeepsInFlightPages: a page in flight across migration 00006 becomes a
+// talk page, which is what every page before it was (ADR 0022).
+func TestPageKindMigrationKeepsInFlightPages(t *testing.T) {
+	db, _ := openTemp(t)
+	m := mustMigrator(t, db)
+	ctx := t.Context()
+	if err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DownTo(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, display_name, created_at) VALUES ('u1', 'Parent One', 1)`,
+		`INSERT INTO devices (id, user_id, name, token_hash, created_at) VALUES ('d1', 'u1', 'Pixel', zeroblob(32), 1)`,
+		`INSERT INTO active_pages (id, session_id, from_device, to_user, level, envelope, state, created_at)
+		 VALUES ('p1', 's1', 'd1', 'u1', 'normal', x'00', 'ringing', 1)`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := m.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err := sqlcdb.New(db).GetActivePage(ctx, "p1")
+	if err != nil || page.Kind != "talk" || page.State != "ringing" {
+		t.Fatalf("page after migration = %+v, %v; want a ringing talk page", page, err)
 	}
 }
 
