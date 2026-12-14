@@ -5,8 +5,16 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import com.example.ptt.R
+import com.example.ptt.crypto.PageKind
+import com.example.ptt.handoff.HandoffActivity
+import com.example.ptt.handoff.HandoffIntents
+import com.example.ptt.handoff.HandoffPage
+import com.example.ptt.handoff.handoffButton
+import com.example.ptt.handoff.handoffLine
+import com.example.ptt.handoff.handoffPage
 import com.example.ptt.talk.TalkIntents
 
 /**
@@ -25,19 +33,13 @@ class PageNotifier(private val context: Context) : PageNotices {
             page.urgent -> AlertChannels.PAGE_URGENT
             else -> AlertChannels.PAGE_NORMAL
         }
-        val text = when {
-            acknowledgedElsewhere -> R.string.notif_acknowledged_elsewhere
-            !alerting -> R.string.notif_acknowledged_here
-            page.urgent -> R.string.notif_urgent_text
-            else -> R.string.notif_normal_text
-        }
         val builder = base(channel)
             .setContentTitle(incomingTitle(page))
-            .setContentText(context.getString(text))
+            .setContentText(context.getString(incomingText(page.kind, alerting, acknowledgedElsewhere, page.urgent)))
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setAutoCancel(false)
             .setOnlyAlertOnce(!renotify)
-            .setContentIntent(talk(page.pageId, TalkIntents.MODE_ANSWER, page.fromName))
+            .setContentIntent(open(page, TalkIntents.MODE_ANSWER))
         if (alerting) {
             // A ringing page must not be swipeable into a tone that nothing on screen can stop: it is ongoing,
             // and if the user removes it anyway (Android 14 allows that) it is posted again while still
@@ -50,9 +52,11 @@ class PageNotifier(private val context: Context) : PageNotices {
                     context.getString(R.string.action_acknowledged),
                     action(page.pageId, AlertActionReceiver.ACTION_ACKNOWLEDGE)
                 )
-            if (page.urgent) {
-                builder.setFullScreenIntent(talk(page.pageId, TalkIntents.MODE_INCOMING, page.fromName), true)
+            // A call or text page's own button (Call back / Open message) does what its tap does.
+            if (page.kind.handsOff) {
+                builder.addAction(0, context.getString(handoffButton(page.kind)), open(page, TalkIntents.MODE_ANSWER))
             }
+            if (page.urgent) builder.setFullScreenIntent(open(page, TalkIntents.MODE_INCOMING), true)
         }
         notify(page.pageId, builder.build())
     }
@@ -61,15 +65,34 @@ class PageNotifier(private val context: Context) : PageNotices {
 
     private fun incomingTitle(page: IncomingPage): String {
         val name = page.fromName ?: context.getString(R.string.unknown_caller)
-        return context.getString(if (page.urgent) R.string.notif_urgent_title else R.string.notif_normal_title, name)
+        val title = when {
+            page.kind.handsOff -> handoffLine(page.kind)
+            page.urgent -> R.string.notif_urgent_title
+            else -> R.string.notif_normal_title
+        }
+        return context.getString(title, name)
+    }
+
+    /**
+     * A talk page opens the talk screen; a call or text page opens [HandoffActivity], which unlocks, answers and
+     * hands off ([HandoffIntents.MODE_ANSWER]) or, for the urgent full-screen intent, shows its button first.
+     * [mode] is the [TalkIntents] mode; [HandoffIntents] uses the same two words.
+     */
+    private fun open(page: IncomingPage, mode: String): PendingIntent = if (page.kind.handsOff) {
+        HandoffIntents.pendingIntent(context, page.handoffPage(), mode)
+    } else {
+        talk(page.pageId, mode, page.fromName)
     }
 
     override fun answered(page: IncomingPage) {
         val name = page.fromName ?: context.getString(R.string.unknown_caller)
+        // An answered call or text page has ended: its tap only hands off again (no second answer), never the
+        // talk screen.
+        val mode = if (page.kind.handsOff) HandoffIntents.MODE_MISSED else TalkIntents.MODE_ANSWER
         val notification = base(AlertChannels.STATUS)
             .setContentTitle(context.getString(R.string.notif_answered_title))
             .setContentText(context.getString(R.string.notif_answered_text, name))
-            .setContentIntent(talk(page.pageId, TalkIntents.MODE_ANSWER, page.fromName))
+            .setContentIntent(open(page, mode))
             .build()
         notify(page.pageId, notification)
     }
@@ -78,16 +101,20 @@ class PageNotifier(private val context: Context) : PageNotices {
 
     override fun answeredElsewhere(pageId: String) = shortLived(pageId, R.string.notif_answered_elsewhere)
 
-    override fun missed(pageId: String, name: String?) {
-        val title = if (name != null) {
-            context.getString(R.string.notif_missed_from, name)
-        } else {
-            context.getString(R.string.notif_missed)
+    /** A missed call or text page still hands off from its tap, with the number from this phone's roster. */
+    override fun missed(pageId: String, name: String?, kind: PageKind, fromUser: String?) {
+        val (from, nameless) = when (kind) {
+            PageKind.TALK -> R.string.notif_missed_from to R.string.notif_missed
+            PageKind.CALL -> R.string.notif_missed_call_from to R.string.notif_missed_call
+            PageKind.TEXT -> R.string.notif_missed_text_from to R.string.notif_missed_text
         }
-        notify(
-            pageId,
-            base(AlertChannels.STATUS).setContentTitle(title).setAutoCancel(true).build()
-        )
+        val title = if (name != null) context.getString(from, name) else context.getString(nameless)
+        val builder = base(AlertChannels.STATUS).setContentTitle(title).setAutoCancel(true)
+        if (kind.handsOff && fromUser != null) {
+            val page = HandoffPage(pageId, kind, fromUser, name)
+            builder.setContentIntent(HandoffIntents.pendingIntent(context, page, HandoffIntents.MODE_MISSED))
+        }
+        notify(pageId, builder.build())
     }
 
     override fun acknowledgedUnknown(pageId: String) {
@@ -174,6 +201,46 @@ class PageNotifier(private val context: Context) : PageNotices {
     )
 
     companion object {
+        /** The incoming notification's text: a call or text page says what its tap does. */
+        @StringRes
+        fun incomingText(kind: PageKind, alerting: Boolean, acknowledgedElsewhere: Boolean, urgent: Boolean): Int {
+            val texts = INCOMING_TEXTS.getValue(kind)
+            return when {
+                acknowledgedElsewhere -> texts.acknowledgedElsewhere
+                !alerting -> texts.acknowledgedHere
+                urgent -> texts.urgent
+                else -> texts.normal
+            }
+        }
+
+        private class IncomingTexts(
+            @StringRes val normal: Int,
+            @StringRes val urgent: Int,
+            @StringRes val acknowledgedHere: Int,
+            @StringRes val acknowledgedElsewhere: Int
+        )
+
+        private val INCOMING_TEXTS = mapOf(
+            PageKind.TALK to IncomingTexts(
+                R.string.notif_normal_text,
+                R.string.notif_urgent_text,
+                R.string.notif_acknowledged_here,
+                R.string.notif_acknowledged_elsewhere
+            ),
+            PageKind.CALL to IncomingTexts(
+                R.string.notif_call_normal_text,
+                R.string.notif_call_urgent_text,
+                R.string.notif_call_acknowledged_here,
+                R.string.notif_call_acknowledged_elsewhere
+            ),
+            PageKind.TEXT to IncomingTexts(
+                R.string.notif_text_normal_text,
+                R.string.notif_text_urgent_text,
+                R.string.notif_text_acknowledged_here,
+                R.string.notif_text_acknowledged_elsewhere
+            )
+        )
+
         const val PAGE_NOTIFICATION_ID = 1
         const val TEST_NOTIFICATION_ID = 2
         const val TEST_TAG = "test"

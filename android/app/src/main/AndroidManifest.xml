@@ -19,6 +19,9 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Answering a call page places the call back (ADR 0022); without it the dialer opens prefilled. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- Sideloaded family app, not distributed through Play: alerts must not be delayed by Doze. -->
     <uses-permission
         android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
@@ -133,6 +136,19 @@
             android:launchMode="singleTop"
             android:showWhenLocked="true"
             android:taskAffinity="com.example.ptt.talk"
+            android:turnScreenOn="true" />
+
+        <!--
+            Call and text pages (ADR 0022): unlocks, answers and starts the dialer or SMS app, and is the urgent
+            full-screen screen of such a page. Shows over the lock screen like the talk screen, in its own task.
+            Standard launch mode: a second intent (tap after the full-screen screen) replaces it via CLEAR_TOP.
+        -->
+        <activity
+            android:name=".handoff.HandoffActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:taskAffinity="com.example.ptt.handoff"
             android:turnScreenOn="true" />
 
         <!--

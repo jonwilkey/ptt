@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.edit
 import com.example.ptt.alert.AlertChannels
 
 /**
@@ -50,6 +51,64 @@ interface SystemProbe {
      * app held Do Not Disturb access. Null if the channel does not exist yet.
      */
     fun urgentChannelBypassesDnd(): Boolean?
+
+    /** `CALL_PHONE`: granted, or what the last request from the checklist ended in ([PermissionRequests]). */
+    fun callPhone(): PermissionState
+}
+
+/** A runtime permission the checklist asks for itself (`CALL_PHONE`), as far as the app can tell. */
+enum class PermissionState {
+    GRANTED,
+
+    /** Never asked from the checklist (or asked and the answer not seen). */
+    NOT_ASKED,
+
+    /** The user refused in the system dialog; asking again can show it again, or Settings can grant it. */
+    DENIED,
+
+    /**
+     * Refused without the system dialog ever showing: Android's restricted settings for an app installed from an
+     * APK file (ADR 0022), or a permission Android no longer asks for. Only the app's info page can lift it.
+     */
+    RESTRICTED
+}
+
+/**
+ * Remembers how the checklist's permission requests ended, which Android does not report: a refusal whose
+ * dialog never showed looks the same as "not yet asked" to [android.content.Context.checkSelfPermission] and
+ * to `shouldShowRequestPermissionRationale`. Kept in plain preferences: a hint for the checklist only.
+ */
+object PermissionRequests {
+    private const val PREFS = "permission_requests"
+
+    /**
+     * What a request ended in. After a refusal in a dialog that showed, Android asks for a rationale; a refusal
+     * with no rationale before or after means no dialog showed (restricted). The user's second refusal (rationale
+     * before, none after) is [PermissionState.DENIED]: Settings grants it, with no restricted step.
+     */
+    fun outcome(
+        granted: Boolean,
+        rationaleBefore: Boolean,
+        rationaleAfter: Boolean,
+        /** Restricted settings exist from Android 13; below it a refusal with no dialog is the user's. */
+        restrictedSettings: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    ): PermissionState = when {
+        granted -> PermissionState.GRANTED
+        rationaleBefore || rationaleAfter || !restrictedSettings -> PermissionState.DENIED
+        else -> PermissionState.RESTRICTED
+    }
+
+    fun forget(context: Context, permission: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { remove(permission) }
+    }
+
+    fun record(context: Context, permission: String, state: PermissionState) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(permission, state.name) }
+    }
+
+    fun recorded(context: Context, permission: String): PermissionState? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(permission, null)
+            ?.let { name -> PermissionState.entries.firstOrNull { it.name == name } }
 }
 
 /** [SystemProbe] backed by the real system services. */
@@ -98,6 +157,19 @@ class AndroidSystemProbe(private val context: Context) : SystemProbe {
 
     override fun urgentChannelBypassesDnd(): Boolean? =
         read { notifications?.getNotificationChannel(AlertChannels.PAGE_URGENT)?.canBypassDnd() }
+
+    /**
+     * Seen granted, the record of the last request is forgotten, so a later revoke in Settings reads as not yet
+     * asked rather than an old RESTRICTED or DENIED. A recorded GRANTED that no longer holds reads the same.
+     */
+    override fun callPhone(): PermissionState {
+        if (granted(Manifest.permission.CALL_PHONE) == true) {
+            read { PermissionRequests.forget(context, Manifest.permission.CALL_PHONE) }
+            return PermissionState.GRANTED
+        }
+        val recorded = read { PermissionRequests.recorded(context, Manifest.permission.CALL_PHONE) }
+        return recorded?.takeIf { it != PermissionState.GRANTED } ?: PermissionState.NOT_ASKED
+    }
 
     private fun granted(permission: String): Boolean? =
         read { context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED }

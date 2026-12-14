@@ -386,7 +386,7 @@ a boolean (`true` = green, `false` = red). A present `checklist` **replaces** th
 evaluate is left out and counts as neither red nor green. The server stores the object as JSON
 in `devices.checklist_status`. The keys the app sends today (`ChecklistItem.wireKey`, never
 renamed): `notifications`, `lock_screen`, `microphone`, `full_screen`, `dnd_access`, `battery`,
-`install_packages`. The server does not interpret keys: any `false` value is red, for
+`install_packages`, `call_phone`. The server does not interpret keys: any `false` value is red, for
 `GET /v1/contacts` and for the heartbeat alert ([operations.md](operations.md#phone-heartbeat)).
 
 Like every authenticated call, this one refreshes `devices.last_seen_at` (written at most once a

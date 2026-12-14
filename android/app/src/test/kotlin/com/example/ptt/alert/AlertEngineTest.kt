@@ -174,6 +174,18 @@ class AlertEngineTest {
     }
 
     @Test
+    fun aMissedCallOrTextPageKeepsItsKindAndSenderForTheHandoff() = runTest {
+        val rig = rig()
+        rig.activate(normal.copy(kind = PageKind.CALL))
+        rig.engine.miss(NORMAL)
+        assertEquals(1, notices.count("missed:$NORMAL:Mom:call:$PEER"))
+        // A page this process no longer rings takes its kind and sender from its row.
+        rig.repo.start("p-9", PageRole.RECEIVER, "s", PEER, "normal", "ringing", PageKind.TEXT)
+        rig.engine.miss("p-9", fallbackName = "Dad")
+        assertEquals(1, notices.count("missed:p-9:Dad:text:$PEER"))
+    }
+
+    @Test
     fun anAcknowledgedNormalPageStopsRetriggeringButStillGetsMissed() = runTest {
         val rig = rig()
         rig.activate(normal)

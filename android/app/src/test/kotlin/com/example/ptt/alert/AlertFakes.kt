@@ -1,5 +1,6 @@
 package com.example.ptt.alert
 
+import com.example.ptt.crypto.PageKind
 import kotlinx.coroutines.delay
 
 /** One ordered log of everything the alert engine did to the phone, so tests can assert sequences. */
@@ -126,8 +127,8 @@ class FakeNotices : PageNotices {
         events += "answered-elsewhere:$pageId"
     }
 
-    override fun missed(pageId: String, name: String?) {
-        events += "missed:$pageId:$name"
+    override fun missed(pageId: String, name: String?, kind: PageKind, fromUser: String?) {
+        events += "missed:$pageId:$name" + if (kind == PageKind.TALK) "" else ":${kind.wire}:$fromUser"
     }
 
     override fun acknowledgedUnknown(pageId: String) {

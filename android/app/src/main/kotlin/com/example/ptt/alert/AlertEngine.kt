@@ -1,6 +1,7 @@
 package com.example.ptt.alert
 
 import android.util.Log
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.ActivePageRepository
 import com.example.ptt.data.AlertSettings
 import com.example.ptt.data.AlertSoundChoice
@@ -76,11 +77,29 @@ class AlertEngine(
         devices.volume.restoreLeftover()
         // Likewise an ongoing page notification of a dead process: nothing here knows that page.
         notices.dropLeftovers()
-        // For the life of the app, not of a screen: a final refusal of this phone's answer leaves nothing to keep.
+        // For the life of the app, not of a screen: a final refusal of this phone's answer leaves nothing to keep,
+        // and nor does an accepted answer to a call or text page.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            outbox.outcomes.filter { it.kind == OutboxKind.ANSWER && it.result is OutboxOutcome.Result.Rejected }
-                .collect { answerRefused(it.pageId) }
+            outbox.outcomes.filter { it.kind == OutboxKind.ANSWER }.collect {
+                when (it.result) {
+                    is OutboxOutcome.Result.Rejected -> answerRefused(it.pageId)
+                    is OutboxOutcome.Result.Sent -> answerAccepted(it.pageId)
+                    else -> Unit
+                }
+            }
         }
+    }
+
+    /**
+     * The server took this phone's `answer`. A call or text page ends with it (protocol section 8) and no session
+     * follows, so its receiver row and session key go now; until then they stay, so a re-push of the page is
+     * still recognised as the one already answered. A talk page keeps both for its session.
+     */
+    private suspend fun answerAccepted(pageId: String) {
+        val row = guardedOrNull("answer accepted") { activePage.current() }
+            ?.takeIf { it.pageId == pageId && it.role == PageRole.RECEIVER && it.kind.handsOff } ?: return
+        sessionKeys.clear(row.pageId)
+        guarded("answer accepted end") { activePage.end(pageId) }
     }
 
     /**
@@ -234,7 +253,17 @@ class AlertEngine(
         val page = end(pageId)
         // The local timer and the server's push both arrive; the second must not replace the named
         // notification with a nameless one, so a page already marked missed is left as it is.
-        if (markMissed(pageId)) notices.missed(pageId, page?.fromName ?: fallbackName)
+        if (markMissed(pageId)) {
+            // A page this process no longer rings (it died) still has its row: its kind and sender hand off.
+            val row = if (page != null) {
+                null
+            } else {
+                guardedOrNull("miss row") { activePage.current() }
+                    ?.takeIf { it.pageId == pageId && it.role == PageRole.RECEIVER }
+            }
+            val kind = page?.kind ?: row?.kind ?: PageKind.TALK
+            notices.missed(pageId, page?.fromName ?: fallbackName, kind, page?.fromUserId ?: row?.peerUserId)
+        }
         guarded("miss") { activePage.end(pageId) }
         sessionKeys.clear(pageId)
     }

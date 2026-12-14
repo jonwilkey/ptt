@@ -189,6 +189,54 @@ Pass (spec): Idle battery drain from the app under 1% per day (Android battery u
 Measured as: both phones fully charged, app set up, otherwise idle, for 24 h. Settings, Battery,
 Battery usage shows Family PTT under 1%.
 
+### 11. Call back and Open message on a locked phone
+
+Spec (Testing, device tests; not an acceptance target): Call and text pages, normal and urgent, to
+a locked phone: Call back places the call after the unlock, and Open message opens the thread with
+the sender in the default SMS app; the sent text appears in the sender's own thread. (The last
+clause needs the sender's Text, a later release.)
+
+Before you start: both phones' numbers are set on the admin screen (signed roster), and the sender
+runs a release with the Talk/Call/Text chooser.
+
+Measured as, per model, with the receiver locked (screen off) unless a case says otherwise:
+
+- [ ] Normal call page: the notification reads "<name> wants a call back". Tap it (or its
+  **Call back** button): Android asks to unlock; after the unlock the call to the sender is placed
+  with no further tap, the alert stops, and the sender's status screen shows "<name> is calling you".
+- [ ] Urgent call page: the full-screen screen shows "<name> wants a call back" and **Call back**;
+  the same unlock, call and stop follow.
+- [ ] Normal and urgent text page: "<name> sent you a text" and **Open message**; after the unlock the
+  default SMS app opens on the thread with the sender, and the sender sees "<name> opened your text".
+- [ ] Unlocked phone: the tap goes straight to the dialer or SMS app (no unlock prompt).
+- [ ] Cancel the unlock (Back on the PIN screen): nothing is sent, the page keeps ringing, and the
+  sender still sees it as not answered. Tapping again offers the unlock again.
+- [ ] Page ends while the PIN screen is up: tap Call back, then have the sender press End before you
+  unlock. After the unlock no call is placed and no answer is sent; "Page cancelled" (or, for a
+  missed page, "Missed call request from <name>") stays.
+- [ ] Without `CALL_PHONE` (Settings, Apps, Family PTT, Permissions, Phone, Don't allow): Call back
+  opens the dialer with the sender's number filled in, and the call is not placed until you press
+  call. The setup checklist's Phone calls row is red and the widget shows the warning badge.
+- [ ] Missed call page (normal, left 15 min): "Missed call request from <name>" stays; tapping it
+  asks to unlock, then places the call (or opens the prefilled dialer). A missed text page reads
+  "Missed text from <name>" and opens the thread.
+- [ ] Restricted settings: on a phone where Family PTT was installed by opening the APK file, tap
+  **Allow** on the checklist's Phone calls row and record here whether Android showed the permission
+  dialog or refused at once (the row then says it was restricted). If restricted, follow the row's
+  text (Open settings, the menu at the top right, Allow restricted settings, then Permissions, Phone,
+  Allow) and record that the row turns green.
+  Pixel model A: ______  Pixel model B: ______
+
+Perf: the "one tap from the notification" target (test 5) is now an unlock and then a handoff. On
+each Pixel, time from the tap on a locked phone's call notification (PIN entry included, typed at
+a steady pace) to the dialer's in-call screen, 3 tries, and record it next to test 5's tap to talk
+screen time:
+
+| Model | Test 5: tap to talk screen | Tap to dialer (call page) |
+| --- | --- | --- |
+| Pixel model A | | |
+| Pixel model B | | |
+
 ### Manual items not covered by a target
 
 - [ ] Bluetooth headset connected and disconnected in the middle of a session: audio moves and talk
