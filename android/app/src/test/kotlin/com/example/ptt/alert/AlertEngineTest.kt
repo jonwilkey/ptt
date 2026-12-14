@@ -1,6 +1,7 @@
 package com.example.ptt.alert
 
 import androidx.test.core.app.ApplicationProvider
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.ActivePageRepository
 import com.example.ptt.data.AlertSettings
 import com.example.ptt.data.AlertSoundChoice
@@ -426,6 +427,18 @@ class AlertEngineTest {
         assertEquals("session-9", row.sessionId)
         assertEquals(PEER, row.peerUserId)
         assertEquals("answered", row.state)
+        assertEquals(PageKind.TALK, row.kind)
+    }
+
+    @Test
+    fun answeringACallPageThatRangWithoutARowKeepsItsKind() = runTest {
+        val rig = rig()
+        rig.engine.start(IncomingPage(NORMAL, "normal", PEER, "Mom", "session-9", kind = PageKind.CALL))
+        rig.engine.answer(NORMAL)
+        val row = rig.repo.current()!!
+        assertEquals(NORMAL, row.pageId)
+        assertEquals("answered", row.state)
+        assertEquals(PageKind.CALL, row.kind)
     }
 
     @Test

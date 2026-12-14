@@ -157,7 +157,8 @@ class PushDispatcher(
             envelope.level,
             result.sender.userId,
             result.sender.displayName,
-            envelope.sessionId
+            envelope.sessionId,
+            envelope.kind
         )
         // Held in memory from here, so a re-push arriving while `delivered` is in flight is recognised.
         sessionKeys.put(page.pageId, result.sessionKey)
@@ -215,7 +216,15 @@ class PushDispatcher(
         // This page was answered while it was being delivered: the answered row must not go back to ringing.
         val answeredHere = current?.pageId == page.pageId && current.state == STATE_ANSWERED
         if (!answeredHere && (current == null || rules.isReplaceable(current, page.pageId, page.urgent))) {
-            activePage.start(page.pageId, PageRole.RECEIVER, page.sessionId, page.fromUserId, page.level, state)
+            activePage.start(
+                page.pageId,
+                PageRole.RECEIVER,
+                page.sessionId,
+                page.fromUserId,
+                page.level,
+                state,
+                page.kind
+            )
         }
     }
 

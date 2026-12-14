@@ -6,7 +6,9 @@ import com.example.ptt.alert.FakeNotices
 import com.example.ptt.alert.FakeServiceControl
 import com.example.ptt.crypto.BuiltEnvelope
 import com.example.ptt.crypto.DeviceKeys
+import com.example.ptt.crypto.EnvelopePayload
 import com.example.ptt.crypto.PageEnvelopes
+import com.example.ptt.crypto.PageKind
 import com.example.ptt.crypto.Roster
 import com.example.ptt.crypto.RosterDevice
 import com.example.ptt.data.ActivePageDao
@@ -123,17 +125,21 @@ class PushDispatcherTest {
         { checkIns++ }
     )
 
-    private fun build(level: String = "normal", pageId: String = UUID.randomUUID().toString()): BuiltEnvelope =
-        PageEnvelopes.build(
-            roster,
-            sender.id,
-            sender.keys,
-            USER,
-            pageId,
-            UUID.randomUUID().toString(),
-            level,
-            ISSUED_AT
-        )
+    private fun build(
+        level: String = "normal",
+        pageId: String = UUID.randomUUID().toString(),
+        kind: PageKind = PageKind.TALK
+    ): BuiltEnvelope = PageEnvelopes.build(
+        roster,
+        sender.id,
+        sender.keys,
+        USER,
+        pageId,
+        UUID.randomUUID().toString(),
+        level,
+        ISSUED_AT,
+        kind
+    )
 
     private fun pagePush(built: BuiltEnvelope, level: String = built.payload.level) = mapOf(
         "type" to "page",
@@ -172,8 +178,30 @@ class PushDispatcherTest {
         assertEquals("urgent", row.level)
         assertEquals(ADMIN_USER, row.peerUserId)
         assertEquals(built.payload.sessionId, row.sessionId)
+        assertEquals(PageKind.TALK, row.kind)
         assertArrayEquals(built.sessionKey, sessionKeys.get(id))
         assertTrue(outboxKinds().isEmpty())
+    }
+
+    @Test
+    fun aFormat2CallPageAlertsAndKeepsItsKind() = assertFormat2PageKeepsItsKind(PageKind.CALL)
+
+    @Test
+    fun aFormat2TextPageAlertsAndKeepsItsKind() = assertFormat2PageKeepsItsKind(PageKind.TEXT)
+
+    private fun assertFormat2PageKeepsItsKind(kind: PageKind) = runBlocking {
+        val built = build(kind = kind)
+        assertEquals(EnvelopePayload.FORMAT_2, built.payload.format)
+        serveDelivered(built)
+        dispatcher().dispatch(pagePush(built))
+        val id = built.payload.pageId
+        // Alerting is unchanged for now: a call or text page rings like a talk page.
+        assertEquals(listOf("incoming:$id:normal:alerting=true:elsewhere=false"), notices.events)
+        assertEquals(kind, engine.pageOf(id)?.kind)
+        val row = f.activePage.current()!!
+        assertEquals(id, row.pageId)
+        assertEquals("ringing", row.state)
+        assertEquals(kind, row.kind)
     }
 
     @Test

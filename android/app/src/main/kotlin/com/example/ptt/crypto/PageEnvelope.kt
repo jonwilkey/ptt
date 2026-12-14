@@ -2,7 +2,28 @@ package com.example.ptt.crypto
 
 import java.security.SecureRandom
 
-/** A parsed page envelope payload (docs/protocol.md section 7). [keys] maps device id to enc || ct. */
+/**
+ * What a page asks of its recipient (ADR 0022): [TALK] opens a voice session; [CALL] and [TEXT] are hands-off pages
+ * that hand off to the phone's dialer or SMS app. [wire] is the envelope's and the REST API's `kind`.
+ */
+enum class PageKind(val wire: String) {
+    TALK("talk"),
+    CALL("call"),
+    TEXT("text");
+
+    /** No session follows a call or text page: the first answer ends it. */
+    val handsOff: Boolean get() = this != TALK
+
+    companion object {
+        /** The kind whose [wire] is exactly [wire], or null. */
+        fun fromWire(wire: String): PageKind? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/**
+ * A parsed page envelope payload (docs/protocol.md section 7). [keys] maps device id to enc || ct. [kind] is
+ * [PageKind.TALK] for format 1; format 2 carries a call or text page's kind.
+ */
 // The constructor mirrors the protocol's fixed envelope fields.
 @Suppress("LongParameterList")
 class EnvelopePayload(
@@ -12,36 +33,56 @@ class EnvelopePayload(
     val toUser: String,
     val level: String,
     val createdAt: Long,
-    val keys: Map<String, ByteArray>
+    val keys: Map<String, ByteArray>,
+    val kind: PageKind = PageKind.TALK
 ) {
+    /** The payload's format: 1 for a talk page (so apps that predate format 2 still get it), 2 otherwise. */
+    val format: Long get() = if (kind == PageKind.TALK) FORMAT_1 else FORMAT_2
+
+    /** Section 7's fields in its order; format 2 appends `kind`. */
     internal fun encode(): ByteArray {
         val keyList = keys.toSortedMap().entries.joinToString(",") { """"${it.key}":"${B64u.encode(it.value)}"""" }
+        val kindField = if (kind == PageKind.TALK) "" else ""","kind":${JsonText.quote(kind.wire)}"""
         return (
-            """{"format":$FORMAT,"page_id":"$pageId","session_id":"$sessionId","from_device":"$fromDevice",""" +
-                """"to_user":"$toUser","level":${JsonText.quote(level)},"created_at":$createdAt,"keys":{$keyList}}"""
+            """{"format":$format,"page_id":"$pageId","session_id":"$sessionId","from_device":"$fromDevice",""" +
+                """"to_user":"$toUser","level":${JsonText.quote(level)},"created_at":$createdAt,"keys":{$keyList}""" +
+                """$kindField}"""
             ).toByteArray(Charsets.UTF_8)
     }
 
     companion object {
-        const val FORMAT = 1L
+        /** Format 1: a talk page. */
+        const val FORMAT_1 = 1L
+
+        /** Format 2: format 1 plus a required `kind`, call or text (ADR 0022). */
+        const val FORMAT_2 = 2L
         const val LEVEL_NORMAL = "normal"
         const val LEVEL_URGENT = "urgent"
         const val WRAPPED_KEY_BYTES = 80
         const val MAX_RECIPIENTS = 64
 
+        private val FORMAT_1_KEYS =
+            setOf("format", "page_id", "session_id", "from_device", "to_user", "level", "created_at", "keys")
+        private val FORMAT_2_KEYS = FORMAT_1_KEYS + "kind"
+
         /** Strictly parses an envelope payload, as the server does; throws [ProtocolException]. */
         fun parse(payload: ByteArray): EnvelopePayload {
-            val top = StrictJson.parse(payload).asObject("envelope").exactly(
-                "format",
-                "page_id",
-                "session_id",
-                "from_device",
-                "to_user",
-                "level",
-                "created_at",
-                "keys"
-            )
-            ensure(top.number("format") == FORMAT) { "unsupported envelope format" }
+            val top = StrictJson.parse(payload).asObject("envelope")
+            val kind = when (top.number("format")) {
+                FORMAT_1 -> {
+                    top.exactly(FORMAT_1_KEYS)
+                    PageKind.TALK
+                }
+
+                FORMAT_2 -> {
+                    val wire = top.exactly(FORMAT_2_KEYS).string("kind")
+                    // Talk is not allowed in format 2: a talk page always uses format 1.
+                    PageKind.fromWire(wire)?.takeIf { it.handsOff }
+                        ?: protocolError("format 2 kind must be call or text")
+                }
+
+                else -> protocolError("unsupported envelope format")
+            }
             val envelope = EnvelopePayload(
                 pageId = top.string("page_id"),
                 sessionId = top.string("session_id"),
@@ -53,7 +94,8 @@ class EnvelopePayload(
                     Validation.requireUuid(id, "keys entry id")
                     val text = (value as? JsonValue.Str)?.value ?: protocolError("wrapped key must be a string")
                     B64u.decodeExact(text, WRAPPED_KEY_BYTES, "wrapped key")
-                }
+                },
+                kind = kind
             )
             envelope.requireWellFormed()
             return envelope
@@ -115,6 +157,7 @@ object PageEnvelopes {
      * Builds and signs an envelope from [senderId] to user [toUser]: a fresh 32-byte session key from
      * [random], wrapped for exactly the devices of [toUser] in the verified [roster] (never from the
      * server's contacts list). The sender must be an admin-or-not entry of [roster] whose keys are [keys].
+     * A [PageKind.TALK] page is format 1; a call or text page is format 2.
      */
     @Suppress("LongParameterList")
     fun build(
@@ -126,6 +169,7 @@ object PageEnvelopes {
         sessionId: String,
         level: String,
         createdAt: Long,
+        kind: PageKind = PageKind.TALK,
         random: SecureRandom = SecureRandom()
     ): BuiltEnvelope {
         val sender = roster.find(senderId)
@@ -138,7 +182,7 @@ object PageEnvelopes {
                 .encrypt(sessionKey, info(pageId, sessionId, device.id))
             device.id to ciphertext
         }
-        val payload = EnvelopePayload(pageId, sessionId, senderId, toUser, level, createdAt, wrapped)
+        val payload = EnvelopePayload(pageId, sessionId, senderId, toUser, level, createdAt, wrapped, kind)
         val bytes = payload.encode()
         // Reject anything the server or a receiver would reject, before it is signed.
         EnvelopePayload.parse(bytes)

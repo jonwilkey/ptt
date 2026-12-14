@@ -203,7 +203,15 @@ class AlertEngine(
             if (row != null) {
                 activePage.updateState(pageId, STATE_ANSWERED)
             } else if (page != null) {
-                activePage.start(pageId, PageRole.RECEIVER, page.sessionId, page.fromUserId, page.level, STATE_ANSWERED)
+                activePage.start(
+                    pageId,
+                    PageRole.RECEIVER,
+                    page.sessionId,
+                    page.fromUserId,
+                    page.level,
+                    STATE_ANSWERED,
+                    page.kind
+                )
             }
         }
     }
