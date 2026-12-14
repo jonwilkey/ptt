@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0](https://github.com/jonwilkey/ptt/compare/server-v0.6.4...server-v0.7.0) (2026-12-14)
+
+
+### Features
+
+* **server:** accept a page's kind on create (ADR 0022) ([#220](https://github.com/jonwilkey/ptt/issues/220)) ([33880d6](https://github.com/jonwilkey/ptt/commit/33880d64db0af9c2f12c670d5b4bade8216d86db))
+* **server:** accept roster format 2 with phone numbers (ADR 0023) ([#219](https://github.com/jonwilkey/ptt/issues/219)) ([a0a5b7f](https://github.com/jonwilkey/ptt/commit/a0a5b7f1c5dc0d77d6930da1125667f59dacaee8))
+* **server:** end a call or text page on its first answer (ADR 0022) ([#222](https://github.com/jonwilkey/ptt/issues/222)) ([0f30e74](https://github.com/jonwilkey/ptt/commit/0f30e7492b765e01d122a275f37f57c154331d05))
+
 ## [0.6.4](https://github.com/jonwilkey/ptt/compare/server-v0.6.3...server-v0.6.4) (2026-12-12)
 
 
