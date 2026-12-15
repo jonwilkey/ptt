@@ -21,6 +21,92 @@ runs:
         fi
         docker image inspect ptt/pttd:ci --format 'ptt/pttd:ci is {{.Id}}'
 
+    # Some hosted runners already listen on 443 (or 80), so Caddy cannot publish it. Free the
+    # ports rather than remap them, so that the smoke test keeps checking production's bindings.
+    - name: Free ports 80 and 443
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Listening sockets, and bound sockets that do not listen yet: both fail Docker's bind.
+        listeners() {
+          { sudo ss -Htlnp '( sport = :80 or sport = :443 )'; sudo ss -HtBnp '( sport = :80 or sport = :443 )'; } || true
+        }
+        pids_of() { grep -o 'pid=[0-9]*' <<< "$1" | cut -d= -f2 | sort -u || true; }
+        unit_of() { ps -o unit= -p "$1" 2> /dev/null | xargs || true; }
+        own_unit="$(unit_of $$)"
+        # Never touch pid 1, Docker itself, or this job's own unit.
+        protected() {
+          local unit
+          unit="$(unit_of "$1")"
+          [ "$1" = 1 ] || [ "$unit" = docker.service ] || [ "$unit" = containerd.service ] ||
+            { [ -n "$own_unit" ] && [ "$unit" = "$own_unit" ]; }
+        }
+        found="$(listeners)"
+        if [ -z "$found" ]; then
+          exit 0
+        fi
+        echo "::warning::Ports 80/443 were already in use on the runner: $(tr '\n' ';' <<< "$found")"
+        echo "$found"
+        pids="$(pids_of "$found")"
+        for pid in $pids; do
+          ps -o pid=,unit=,cmd= -p "$pid" || true
+        done
+        docker ps
+        # A container publishing the port is removed; other owners are stopped through their
+        # systemd socket or service, or killed.
+        for port in 80 443; do
+          for c in $(docker ps -q --filter "publish=$port"); do
+            echo "Removing container $c, which publishes port $port"
+            docker rm -f "$c"
+          done
+        done
+        for pid in $pids; do
+          if ! ps -p "$pid" > /dev/null; then
+            continue # already gone
+          fi
+          if [ "$pid" = 1 ]; then
+            echo "Stopping the systemd sockets on ports 80/443 (pid 1)"
+            sudo systemctl list-sockets --all --no-legend | awk '$1 ~ /:(80|443)$/ {print $2}' |
+              xargs -r sudo systemctl stop || true
+            continue
+          fi
+          unit="$(unit_of "$pid")"
+          if protected "$pid"; then
+            echo "Leaving pid $pid of $unit running (Docker's own port binding, or this job)"
+            continue
+          fi
+          case "$unit" in
+            *.service)
+              echo "Stopping $unit (pid $pid)"
+              sudo systemctl stop "${unit%.service}.socket" 2> /dev/null || true
+              sudo systemctl stop "$unit" || true
+              ;;
+            *)
+              echo "Killing pid $pid ($unit)"
+              sudo kill "$pid" || true
+              ;;
+          esac
+        done
+        for i in $(seq 15); do
+          found="$(listeners)"
+          if [ -z "$found" ]; then
+            echo "Ports 80 and 443 are free."
+            exit 0
+          fi
+          if [ "$i" = 7 ]; then
+            for pid in $(pids_of "$found"); do
+              if ! protected "$pid"; then
+                echo "Killing pid $pid ($(unit_of "$pid")) with SIGKILL"
+                sudo kill -9 "$pid" || true
+              fi
+            done
+          fi
+          sleep 1
+        done
+        echo "::error::Ports 80/443 are still in use after 15 s: $(tr '\n' ';' <<< "$found")"
+        echo "$found"
+        exit 1
+
     - name: Start the stack
       shell: bash
       run: docker compose up -d --wait --wait-timeout 120
