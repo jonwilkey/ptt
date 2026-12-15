@@ -23,8 +23,6 @@ import com.example.ptt.data.RosterDao
 import com.example.ptt.data.RosterEntity
 import com.example.ptt.data.RosterRepository
 import com.example.ptt.handoff.ChooserOptions
-import com.example.ptt.handoff.ComposeActivity
-import com.example.ptt.handoff.ComposeIntents
 import com.example.ptt.handoff.PageStatusActivity
 import com.example.ptt.handoff.PageStatusIntents
 import com.example.ptt.net.CreatePageRequest
@@ -159,6 +157,36 @@ class FamilyTest {
     }
 
     @Test
+    fun aTextIsSentLikeACallThroughTheQuestion() = runTest {
+        h.holdPhones(mapOf(USER to "+15550100", ADMIN_USER to "+15550101"))
+        val vm = with(h) { viewModel(rig().sender) }
+        val events = CopyOnWriteArrayList<FamilyEvent>()
+        backgroundScope.launch(Dispatchers.Unconfined) { vm.events.toList(events) }
+        vm.page(pat, "urgent", PageKind.TEXT)
+        awaitEvents(events, 1)
+        // Sent at once (ADR 0025): the page only says "I sent you a text".
+        val first = events.single() as FamilyEvent.Open
+        assertEquals(FamilyEvent.Open(first.pageId, "Pat", PageKind.TEXT), first)
+        val request = Json.decodeFromString(CreatePageRequest.serializer(), pageRows().single().body)
+        assertEquals(first.pageId, request.id)
+        assertEquals("text", request.kind)
+        assertEquals("urgent", request.level)
+        assertEquals(PageKind.TEXT, h.f.activePage.current()?.kind)
+
+        // With that page live, a text at another level asks first, as a call does.
+        vm.page(pat, "normal", PageKind.TEXT)
+        awaitConfirm(vm)
+        assertEquals(FamilyConfirm(pat, "normal", "Pat", PageKind.TEXT), vm.confirm.value)
+        vm.confirmEnd()
+        awaitEvents(events, 2)
+        val second = events[1] as FamilyEvent.Open
+        assertEquals(PageKind.TEXT, second.kind)
+        assertEquals(second.pageId, h.f.activePage.current()?.pageId)
+        val row = pageRows().single { it.pageId == second.pageId }
+        assertEquals("text", Json.decodeFromString(CreatePageRequest.serializer(), row.body).kind)
+    }
+
+    @Test
     fun onlyTheLatestTapShowsTheChooserAndNotAfterItWasDismissed() = runTest {
         val dao = GatedRosterDao(h.f.db.rosterDao())
         val f = h.f
@@ -229,7 +257,7 @@ class FamilyTest {
     }
 
     @Test
-    fun textFromTheFamilyScreenOpensTheComposeScreenAndSendsNoPage() {
+    fun aTextFromTheFamilyScreenOpensTheStatusScreen() {
         h.holdPhones(mapOf(USER to "+15550100", ADMIN_USER to "+15550101"))
         val rig = h.rig(appScope) { ISSUED_AT }
         val vm = viewModel(rig.sender)
@@ -240,12 +268,12 @@ class FamilyTest {
         compose.onNodeWithText("Text").assertIsEnabled().performClick()
         compose.waitUntil(5_000) { shadowOf(compose.activity).peekNextStartedActivity() != null }
         val started = shadowOf(compose.activity).nextStartedActivity
-        assertEquals(ComposeActivity::class.java.name, started.component?.className)
-        assertEquals(SendRequest(ADMIN_USER, "urgent", "Pat"), ComposeIntents.request(started))
+        assertEquals(PageStatusActivity::class.java.name, started.component?.className)
+        assertEquals("Pat", started.getStringExtra(PageStatusIntents.EXTRA_NAME))
         assertNull(vm.chooser.value)
-        Thread.sleep(100)
-        assertTrue(runBlocking { pageRows() }.isEmpty())
-        assertNull(runBlocking { h.f.activePage.current() })
+        val active = runBlocking { h.f.activePage.current() }!!
+        assertEquals(PageKind.TEXT, active.kind)
+        assertEquals("urgent", active.level)
     }
 
     @Test

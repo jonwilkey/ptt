@@ -40,14 +40,12 @@ enum class ChecklistItem(
     /** Asked for from the row itself; [ChecklistRow.permission] says whether Android restricted it (ADR 0022). */
     CALL_PHONE("call_phone", R.string.check_call_phone, R.string.check_call_phone_why, AskedPermission.CALL_PHONE),
 
-    /** As [CALL_PHONE]: sending a text page's message. */
-    SEND_SMS("send_sms", R.string.check_send_sms, R.string.check_send_sms_why, AskedPermission.SEND_SMS),
     FOREGROUND_SERVICES(null, R.string.check_fgs, R.string.check_fgs_why)
 }
 
 /**
  * A runtime permission a checklist row asks for itself (ADR 0022), and the row's line for each state that is not
- * granted. Android 13 and later may refuse either as a restricted setting for an app installed from an APK file.
+ * granted. Android 13 and later may refuse it as a restricted setting for an app installed from an APK file.
  */
 enum class AskedPermission(
     val permission: String,
@@ -60,12 +58,6 @@ enum class AskedPermission(
         R.string.check_permission_not_asked,
         R.string.check_call_phone_denied,
         R.string.check_call_phone_restricted
-    ),
-    SEND_SMS(
-        Manifest.permission.SEND_SMS,
-        R.string.check_permission_not_asked,
-        R.string.check_send_sms_denied,
-        R.string.check_send_sms_restricted
     )
 }
 
@@ -151,7 +143,6 @@ class SetupChecklist(
                 ),
                 ChecklistRow(ChecklistItem.INSTALL_PACKAGES, status(probe.canInstallPackages())),
                 askedRow(ChecklistItem.CALL_PHONE),
-                askedRow(ChecklistItem.SEND_SMS),
                 // Declared in the manifest; the services that use them arrive with the alert and talk PRs.
                 ChecklistRow(ChecklistItem.FOREGROUND_SERVICES, RowStatus.INFO)
             )
@@ -224,8 +215,8 @@ object ChecklistLinks {
         ChecklistItem.MICROPHONE, ChecklistItem.OEM_BACKGROUND, ChecklistItem.FOREGROUND_SERVICES ->
             appDetails(packageName)
 
-        // The app's info page: Permissions > Phone or SMS, and the "Allow restricted settings" menu item.
-        ChecklistItem.CALL_PHONE, ChecklistItem.SEND_SMS -> appDetails(packageName)
+        // The app's info page: Permissions > Phone, and the "Allow restricted settings" menu item.
+        ChecklistItem.CALL_PHONE -> appDetails(packageName)
 
         ChecklistItem.FULL_SCREEN ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

@@ -53,13 +53,13 @@ interface SystemProbe {
     fun urgentChannelBypassesDnd(): Boolean?
 
     /**
-     * A runtime [permission] the checklist asks for itself (`CALL_PHONE`, `SEND_SMS`): granted, or what the last
+     * A runtime [permission] the checklist asks for itself (`CALL_PHONE`): granted, or what the last
      * request from the checklist ended in ([PermissionRequests]).
      */
     fun asked(permission: String): PermissionState
 }
 
-/** A runtime permission the checklist asks for itself (`CALL_PHONE`, `SEND_SMS`), as far as the app can tell. */
+/** A runtime permission the checklist asks for itself (`CALL_PHONE`), as far as the app can tell. */
 enum class PermissionState {
     GRANTED,
 
