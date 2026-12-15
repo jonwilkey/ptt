@@ -52,7 +52,6 @@ see [../setup.md](../setup.md) section 8). To publish an android release, see
    - Manufacturer background settings: informational. On Pixels there is nothing to do.
    - Install unknown apps: allow (needed for self-updates).
    - Phone calls: tap Allow (answering a call page places the call).
-   - SMS: tap Allow (a text page sends its message as an SMS).
    - Foreground service types: informational.
 6. Add the widget: long-press the home screen, Widgets, "Family PTT". Check that its row for the
    other people shows Page and Urgent.
@@ -195,8 +194,7 @@ Battery usage shows Family PTT under 1%.
 
 Spec (Testing, device tests; not an acceptance target): Call and text pages, normal and urgent, to
 a locked phone: Call back places the call after the unlock, and Open message opens the thread with
-the sender in the default SMS app; the sent text appears in the sender's own thread. The sender's
-side of a text page is test 12.
+the sender in the default SMS app. The sender's side of a text page is test 12.
 
 Before you start: both phones' numbers are set on the admin screen (signed roster), and the sender
 runs a release with the Talk/Call/Text chooser.
@@ -241,38 +239,23 @@ screen time:
 
 ### 12. Sending a text page
 
-Spec (Testing, device tests; not an acceptance target): the sent text appears in the sender's own
-thread. Spec "Call and text pages": the SMS goes first, from the sender's own number on the default
-SMS subscription; if it fails, the screen shows the error and no page is sent.
+Spec "Call and text pages" ([ADR 0025](../adr/0025-text-page-without-sending-sms.md)): a text page
+says "I sent you a text"; the sender texts in their own SMS app first, and the app sends no SMS.
 
-Before you start: both phones' numbers are set on the admin screen (signed roster), and the
-sender's setup checklist SMS row is green.
+Before you start: both phones' numbers are set on the admin screen (signed roster). From the
+sender's own SMS app, send the receiver a text.
 
 Measured as, per model (each phone in turn as the sender):
 
-- [ ] Normal text page: Page, Text, type a message, Send. The compose screen closes and the status
-  screen shows "Text page to <name>". The receiver gets the SMS (it may land just after the page)
-  and the notification "<name> sent you a text"; Open message lands in that same thread, and the
-  sender's status screen shows "<name> opened your text" and closes.
+- [ ] Normal text page: Page, Text. There is no compose screen: the status screen opens at once
+  with "Text page to <name>". The receiver gets "<name> sent you a text"; Open message lands in
+  the thread holding the text you sent, and the sender's status screen shows "<name> opened your
+  text" and closes.
 - [ ] Urgent text page from the widget (locked sender): the widget asks to unlock first, then the
-  chooser, then the compose screen. The receiver gets the urgent full-screen screen with
+  chooser, then the status screen. The receiver gets the urgent full-screen screen with
   **Open message**.
-- [ ] Sender's own thread: open the sender's SMS app; the message shows in its thread with the
-  receiver, as sent.
-- [ ] Long message (over 160 characters, or 70 with an emoji): it arrives whole, and the page is
-  sent only after it went.
-- [ ] SMS failure: turn on airplane mode on the sender (Wi-Fi off), Text, Send. The screen shows
-  "The text was not sent: ..." and keeps the message; the receiver gets no page. Turn airplane
-  mode off and Send again: the text and the page go.
-- [ ] Without `SEND_SMS` (Settings, Apps, Family PTT, Permissions, SMS, Don't allow): Send says to
-  allow SMS in Setup and sends nothing. The setup checklist's SMS row is red and the widget shows
-  the warning badge.
-- [ ] Restricted settings: on a phone where Family PTT was installed by opening the APK file, tap
-  **Allow** on the checklist's SMS row and record whether Android showed the permission dialog or
-  refused at once (the row then says it was restricted). If restricted, follow the row's text
-  (Open settings, the menu at the top right, Allow restricted settings, then Permissions, SMS,
-  Allow) and record that the row turns green.
-  Pixel model A: ______  Pixel model B: ______
+- [ ] No SMS permission: the app's permissions in Settings (Apps, Family PTT, Permissions) list no
+  SMS, and Play Protect shows no warning for the app.
 
 ### Manual items not covered by a target
 

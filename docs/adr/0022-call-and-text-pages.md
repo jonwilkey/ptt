@@ -1,6 +1,7 @@
 # 0022. Call and text pages hand off to the phone's own Phone and SMS apps
 
-- Status: Accepted
+- Status: Accepted; the sender's text flow and `SEND_SMS` are replaced by
+  [ADR 0025](0025-text-page-without-sending-sms.md) (the app sends no SMS)
 - Date: 2026-12-12
 
 ## Context

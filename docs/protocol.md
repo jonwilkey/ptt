@@ -386,7 +386,8 @@ a boolean (`true` = green, `false` = red). A present `checklist` **replaces** th
 evaluate is left out and counts as neither red nor green. The server stores the object as JSON
 in `devices.checklist_status`. The keys the app sends today (`ChecklistItem.wireKey`, never
 renamed): `notifications`, `lock_screen`, `microphone`, `full_screen`, `dnd_access`, `battery`,
-`install_packages`, `call_phone`, `send_sms`. The server does not interpret keys: any `false`
+`install_packages`, `call_phone`. Android 0.9.0 also sent `send_sms`, which later releases drop
+([ADR 0025](adr/0025-text-page-without-sending-sms.md)). The server does not interpret keys: any `false`
 value is red, for `GET /v1/contacts` and for the heartbeat alert
 ([operations.md](operations.md#phone-heartbeat)).
 
