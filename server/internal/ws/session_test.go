@@ -225,9 +225,12 @@ func TestSessionEndFromAParticipant(t *testing.T) {
 	if !f.pageGone(p) {
 		t.Error("the page row is not deleted, or has no tombstone")
 	}
-	if f.hub.Sessions() != 0 || f.hub.Sockets() != 0 {
-		t.Errorf("sessions=%d sockets=%d after the end", f.hub.Sessions(), f.hub.Sockets())
+	// Ended drops the session before it queues the close frame, but a socket is only dropped once
+	// its read loop has consumed the client's echoed close, after the client already saw ours.
+	if f.hub.Sessions() != 0 {
+		t.Errorf("sessions=%d after the end", f.hub.Sessions())
 	}
+	waitUntil(t, func() bool { return f.hub.Sockets() == 0 })
 	// Both were live: no FCM fallback.
 	f.wantFCM()
 }
