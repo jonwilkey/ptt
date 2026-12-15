@@ -22,7 +22,7 @@ The app is for "I need to talk to you soon, or right now." Less urgent messages 
 
 - iOS, desktop, or web clients.
 - Play Store distribution.
-- A messenger of our own: the app never stores or relays message text (text pages send a normal SMS, [ADR 0022](adr/0022-call-and-text-pages.md)). Also no location sharing, images, or video.
+- A messenger of our own: the app never stores or relays message text (a text page only says "I sent you a text"; the sender texts in their own SMS app, [ADR 0025](adr/0025-text-page-without-sending-sms.md)). Also no location sharing, images, or video.
 - History of pages or conversations, on the phones or the server.
 - Offsite backups, and a standby or staging server.
 
@@ -38,7 +38,7 @@ The app is for "I need to talk to you soon, or right now." Less urgent messages 
 | Server | Single Go binary in a Docker container, SQLite, on a Seattle VPS (\~$5–6/mo) | Close to carrier exchanges; not affected by home power or ISP outages |
 | Server data | Accounts, devices, the signed family roster (including family phone numbers, [ADR 0023](adr/0023-phone-numbers-in-the-signed-roster.md)), and in-flight pages only; no audio, message text, history, or message metadata | Nothing sensitive to leak, and little to back up |
 | Widget | Two buttons per family member, Page and Urgent; each opens a chooser of Talk, Call or Text ([ADR 0022](adr/0022-call-and-text-pages.md)) | Widgets can't detect press-and-hold, and the second tap says what the sender wants to happen next |
-| Call and text pages | Alert exactly like a talk page; answering unlocks the phone and hands off to the phone's own dialer (`ACTION_CALL`) or SMS app (`smsto:`); the sender's text goes out as an SMS through `SmsManager` ([ADR 0022](adr/0022-call-and-text-pages.md)) | Persistent alerting for conversations better suited to a call or a text, without building a phone or messenger |
+| Call and text pages | Alert exactly like a talk page; answering unlocks the phone and hands off to the phone's own dialer (`ACTION_CALL`) or SMS app (`smsto:`); a text page carries no text and the app sends no SMS ([ADR 0022](adr/0022-call-and-text-pages.md), [ADR 0025](adr/0025-text-page-without-sending-sms.md)) | Persistent alerting for conversations better suited to a call or a text, without building a phone or messenger |
 | Admins | Both parents | No single point of failure for enrollment, approvals, or secrets |
 | Expected load | 2–6 users, \~20 sessions/day | Sizing and cost assume this |
 
@@ -94,7 +94,7 @@ Sound, vibration and repeats are per-phone settings (Home › Settings: Alerts);
 
 - They alert exactly like a talk page: the same levels, sounds, repeats, Acknowledged action, 15-minute timeout for normal pages, and urgent full-screen screen.
 - **Call (sender):** the page is sent at once. A status screen shows the same progress as the talk screen (Sending, Delivered, Acknowledged, Not delivered yet, No answer, Failed) and End, with no hold-to-talk. When the receiver answers it shows "Mom is calling you" and closes; the sender's phone then rings with an ordinary incoming call.
-- **Text (sender):** a compose screen takes the message. **Send** sends it as an SMS from the sender's own number, on the phone's default SMS subscription, then sends the page and shows the status screen; when the receiver answers it shows "Mom opened your text" and closes. If the SMS fails to send, the screen shows the error and no page is sent. The text exists only in the app's memory while it is composed; it is never written to the app's database or outbox and never reaches the server.
+- **Text (sender):** means "I sent you a text and need you to read it": the sender has already texted in their own SMS app ([ADR 0025](adr/0025-text-page-without-sending-sms.md)). Like Call, the page is sent at once and the status screen shows its progress; when the receiver answers it shows "Mom opened your text" and closes. The app takes no message text and sends no SMS.
 - **Receiver:** the notification reads "Dad wants a call back" or "Dad sent you a text", and its tap (or the urgent screen's **Call back** / **Open message** button) asks Android to unlock the phone. Once it is unlocked, the app answers the page and either places a call to the sender (`ACTION_CALL`, or the prefilled dialer if the call permission is missing) or opens the conversation with the sender in the default SMS app (`smsto:`). If the unlock is cancelled, nothing is sent and the page keeps alerting.
 - Answering ends the page at once on both sides: there is no talk session. The waiting notification and the one-page-at-a-time rule apply as for talk pages.
 - A missed call or text page leaves "Missed call request from Dad" or "Missed text from Dad"; its tap still calls back or opens the thread.
@@ -134,7 +134,7 @@ One Kotlin app module with clear packages; the project is family-sized, so multi
 | `talk` | `TalkActivity` (can show over the lock screen) + `TalkService` (foreground, microphone type): outgoing-page progress, urgent Answer screen, WebSocket session, floor control, clip fallback |
 | `audio` | Recorder (AudioRecord + MediaCodec Opus), player (MediaCodec decode + AudioTrack), jitter buffer, in-memory transmission buffer |
 | `crypto` | Device keys, family roster verification and signing, page envelopes, per-frame audio encryption |
-| `handoff` | Call and text pages ([ADR 0022](adr/0022-call-and-text-pages.md)): the Talk/Call/Text chooser, the text compose screen and its `SmsManager` send, the sender's status screen, and `HandoffActivity` (can show over the lock screen), which unlocks, answers, and starts the dialer or SMS app |
+| `handoff` | Call and text pages ([ADR 0022](adr/0022-call-and-text-pages.md)): the Talk/Call/Text chooser, the sender's status screen, and `HandoffActivity` (can show over the lock screen), which unlocks, answers, and starts the dialer or SMS app |
 | `widget` | Glance widget whose Page and Urgent buttons open the chooser; checklist warning badge |
 | `data` | Room DB (contacts, roster, outbox, active page), repositories |
 | `net` | REST client, WebSocket client, auth interceptor, certificate pinning |
@@ -180,7 +180,6 @@ The setup screen checks each item, explains why it's needed, deep-links to the r
 | OEM background and lock-screen settings (e.g. Samsung "Never sleeping apps", Xiaomi "Show on lock screen") | Per-manufacturer checklist with instructions; empty for the family's Pixels, kept for future phones |
 | Install unknown apps (`REQUEST_INSTALL_PACKAGES`) | Self-updates |
 | Phone calls (`CALL_PHONE`) | Answering a call page places the call back without another tap ([ADR 0022](adr/0022-call-and-text-pages.md)) |
-| SMS (`SEND_SMS`) | Sending a text page's message |
 | Foreground service types: `specialUse`, `microphone` | Alert and talk services |
 
 A **Test alert** button sends a normal and an urgent page to the same phone through the server, proving the whole path end to end, including answering from the lock screen.
@@ -486,7 +485,7 @@ The riskiest behavior is "a page reaches a sleeping phone, keeps alerting, and o
 - Fuzz test for the binary audio frame parser.
 - Android unit tests: outbox retries, alert-level policy, first-talker rule, clip-mode switching thresholds, update verification (wrong hash or signer must be rejected), crypto (envelope and frame round trips; wrong key, tampered header or frame, unsigned roster, and rolled-back roster must all be rejected).
 - Robolectric tests: notification channels, incoming-page notification contents and tap intent, widget rendering.
-- Call and text pages: server tests that `kind` must match the envelope, that `answer` ends a call or text page at once and that `join` is refused for one, and that roster `phones` are validated. Android tests for the chooser's enabled states, envelope format 2, the handoff intents, the fallback without `CALL_PHONE`, and that the composed text never reaches the database, the outbox or a request.
+- Call and text pages: server tests that `kind` must match the envelope, that `answer` ends a call or text page at once and that `join` is refused for one, and that roster `phones` are validated. Android tests for the chooser's enabled states, envelope format 2, the handoff intents, the fallback without `CALL_PHONE`, and that the app declares no SMS permission.
 - Debug builds include a test-only receiver that injects fake push payloads, so alert and answer flows can be tested on an emulator without Firebase, and a network impairment setting that adds delay and frame loss in the client's WebSocket layer.
 
 **Manual, on both family phone models (Pixel 10a and the older Pixel) before a release that touches alerting, answering, or audio**
@@ -498,7 +497,7 @@ The riskiest behavior is "a page reaches a sleeping phone, keeps alerting, and o
 - Bluetooth headset connected and disconnected mid-session.
 - After a session, confirm the app's files and cache directories hold no audio.
 - Self-update from the previous release.
-- Call and text pages, normal and urgent, to a locked phone: Call back places the call after the unlock, and Open message opens the thread with the sender in the default SMS app; the sent text appears in the sender's own thread.
+- Call and text pages, normal and urgent, to a locked phone: Call back places the call after the unlock, and Open message opens the thread with the sender in the default SMS app.
 
 **Release acceptance targets**
 
@@ -537,6 +536,8 @@ Build in this order so paging and answering (the most valuable and riskiest part
    2. one Android release with the roster phone field and the admin screen for numbers, the
       receiver (envelope format 2, `HandoffActivity`, `CALL_PHONE`) and the sender (chooser,
       compose and status screens, `SEND_SMS`).
+   3. One Android release removes the compose screen and `SEND_SMS`: a text page only says "I
+      sent you a text" ([ADR 0025](adr/0025-text-page-without-sending-sms.md)).
    - Exit: the call and text release device tests pass on both family phone models.
 
 ## Open questions

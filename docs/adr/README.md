@@ -48,3 +48,4 @@ ADR that supersedes the old one.
 - [0022 — Call and text pages hand off to the phone's own Phone and SMS apps](0022-call-and-text-pages.md)
 - [0023 — Family phone numbers live in the signed roster](0023-phone-numbers-in-the-signed-roster.md)
 - [0024 — Call and text pages ship in one Android release](0024-call-and-text-pages-ship-in-one-android-release.md)
+- [0025 — A text page says "I sent you a text"; the app sends no SMS](0025-text-page-without-sending-sms.md)
