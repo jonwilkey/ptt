@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/jonwilkey/ptt/compare/android-v0.9.0...android-v0.10.0) (2026-12-15)
+
+
+### Features
+
+* **android:** a text page says "I sent you a text"; drop SEND_SMS (ADR 0025) ([#237](https://github.com/jonwilkey/ptt/issues/237)) ([221ae6b](https://github.com/jonwilkey/ptt/commit/221ae6b978adc5681e9e933342f0cc19cf6bdc75))
+
 ## [0.9.0](https://github.com/jonwilkey/ptt/compare/android-v0.8.0...android-v0.9.0) (2026-12-14)
 
 
