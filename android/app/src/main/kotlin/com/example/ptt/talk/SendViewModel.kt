@@ -10,7 +10,6 @@ import com.example.ptt.data.ActivePageEntity
 import com.example.ptt.data.ActivePageRepository
 import com.example.ptt.data.PageRole
 import com.example.ptt.handoff.ChooserOptions
-import com.example.ptt.handoff.ComposeIntents
 import com.example.ptt.handoff.openSentPage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -137,8 +136,8 @@ class SendViewModel @Inject constructor(
 
     /**
      * The user chose [chosen] in the chooser: send it, asking first if a page of another person, level or kind
-     * is live. Text sends nothing here: it opens the compose screen, which sends the SMS and then the page. Only
-     * from the chooser, and only a choice it offers.
+     * is live. Text is sent like Call: it only tells them you sent a text (ADR 0025). Only from the chooser, and only
+     * a choice it offers.
      */
     @Synchronized
     fun choose(chosen: PageKind) {
@@ -148,16 +147,9 @@ class SendViewModel @Inject constructor(
             PageKind.CALL -> ui.options.call
             PageKind.TEXT -> ui.options.text
         }
-        when {
-            !offered -> Unit
-
-            chosen == PageKind.TEXT -> compose()
-
-            else -> {
-                kind = chosen
-                send(endCurrent = false)
-            }
-        }
+        if (!offered) return
+        kind = chosen
+        send(endCurrent = false)
     }
 
     /** The user agreed to end the current page for the request, of the kind already chosen. */
@@ -213,13 +205,6 @@ class SendViewModel @Inject constructor(
     private fun open(pageId: String, name: String?, kind: PageKind) {
         openSentPage(context, pageId, kind, name)
         finish(SendEvent.Open(pageId, name, kind))
-    }
-
-    /** Opens the compose screen for the request (the unlock has passed already) and closes this one. */
-    private fun compose() {
-        val req = request ?: return
-        context.startActivity(ComposeIntents.intent(context, req.userId, req.level, req.name))
-        finish(SendEvent.Close)
     }
 
     /** The home screen is the "Update required" screen while the app is too old; show it instead of sending. */

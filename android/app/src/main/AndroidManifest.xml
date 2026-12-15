@@ -21,8 +21,6 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Answering a call page places the call back (ADR 0022); without it the dialer opens prefilled. -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
-    <!-- Sending a text page's message as an ordinary SMS from the sender's own number (ADR 0022). -->
-    <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- Sideloaded family app, not distributed through Play: alerts must not be delayed by Doze. -->
     <uses-permission
@@ -136,18 +134,6 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:taskAffinity="com.example.ptt.status" />
-
-        <!--
-            The text page's compose screen (handoff.ComposeActivity). Not exported, not in Recents (no snapshot of
-            the message), and no showWhenLocked: it is reached only from the chooser after the phone is unlocked.
-        -->
-        <activity
-            android:name=".handoff.ComposeActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:taskAffinity="com.example.ptt.compose"
-            android:windowSoftInputMode="adjustResize" />
 
         <!--
             Placeholder talk screen: shows over the lock screen so notification and full-screen intents work.

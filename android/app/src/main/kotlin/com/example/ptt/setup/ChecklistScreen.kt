@@ -73,7 +73,7 @@ fun ChecklistScreen(viewModel: SetupViewModel, onBack: () -> Unit) {
 }
 
 /**
- * A row that asks for its permission ([asks]: `CALL_PHONE`, `SEND_SMS`) itself and remembers how the request
+ * A row that asks for its permission ([asks]: `CALL_PHONE`) itself and remembers how the request
  * ended, so it can tell a refusal in the dialog from Android's restricted settings, which refuse without showing
  * one (ADR 0022). Both lead to the app's info page; the restricted case explains the "Allow restricted settings"
  * step.

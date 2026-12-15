@@ -19,8 +19,6 @@ import com.example.ptt.crypto.PageKind
 import com.example.ptt.data.OutboxKind
 import com.example.ptt.data.PttDatabase
 import com.example.ptt.handoff.ChooserOptions
-import com.example.ptt.handoff.ComposeActivity
-import com.example.ptt.handoff.ComposeIntents
 import com.example.ptt.handoff.PageStatusActivity
 import com.example.ptt.handoff.PageStatusIntents
 import com.example.ptt.net.CreatePageRequest
@@ -284,23 +282,27 @@ class SendEntryTest {
     }
 
     @Test(timeout = TEST_TIMEOUT_MS)
-    fun textOpensTheComposeScreenAndSendsNoPage() = runTest {
+    fun aTextIsSentLikeACallAndOpensTheStatusScreen() = runTest {
         h.holdPhones(mapOf(USER to SELF_PHONE, ADMIN_USER to PAT_PHONE))
         val vm = with(h) { viewModel(rig().sender) }
         val events = CopyOnWriteArrayList<SendEvent>()
         backgroundScope.launch(Dispatchers.Unconfined) { vm.events.toList(events) }
         send(vm, PAT_URGENT, PageKind.TEXT)
         poll { events.isNotEmpty() }
-        assertEquals(SendEvent.Close, events.single())
-        val started = shadowOf(app).nextStartedActivity
-        assertEquals(ComposeActivity::class.java.name, started.component?.className)
-        assertEquals(PAT_URGENT, ComposeIntents.request(started))
-        // Once done, nothing else is chosen or sent from here.
-        vm.choose(PageKind.TALK)
         Thread.sleep(100)
-        assertTrue(pageRows().isEmpty())
-        assertNull(h.f.activePage.current())
+        val open = events.single() as SendEvent.Open
+        assertEquals(PageKind.TEXT, open.kind)
+        val request = Json.decodeFromString(CreatePageRequest.serializer(), pageRows().single().body)
+        assertEquals(open.pageId, request.id)
+        assertEquals("text", request.kind)
+        assertEquals("urgent", request.level)
+        assertEquals(PageKind.TEXT, h.f.activePage.current()?.kind)
+        val started = shadowOf(app).nextStartedActivity
+        assertEquals(PageStatusActivity::class.java.name, started.component?.className)
+        assertEquals(open.pageId, started.getStringExtra(PageStatusIntents.EXTRA_PAGE_ID))
+        assertEquals("Pat", started.getStringExtra(PageStatusIntents.EXTRA_NAME))
         assertNull(shadowOf(app).nextStartedActivity)
+        assertNull(shadowOf(app).nextStartedService)
     }
 
     @Test(timeout = TEST_TIMEOUT_MS)

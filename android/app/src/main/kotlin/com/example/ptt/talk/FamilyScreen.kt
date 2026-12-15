@@ -31,7 +31,6 @@ import com.example.ptt.R
 import com.example.ptt.crypto.EnvelopePayload
 import com.example.ptt.crypto.PageKind
 import com.example.ptt.handoff.ChooserDialog
-import com.example.ptt.handoff.ComposeIntents
 import com.example.ptt.handoff.EndPageDialog
 import com.example.ptt.handoff.openSentPage
 
@@ -52,11 +51,6 @@ fun FamilyContent(viewModel: FamilyViewModel, onBack: () -> Unit) {
                 is FamilyEvent.Open -> {
                     message = null
                     openSentPage(context, it.pageId, it.kind, it.name)
-                }
-
-                is FamilyEvent.Compose -> {
-                    message = null
-                    context.startActivity(ComposeIntents.intent(context, it.person.userId, it.level, it.person.name))
                 }
 
                 is FamilyEvent.Message -> message = it

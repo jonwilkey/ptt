@@ -6,6 +6,7 @@ import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
@@ -237,13 +238,12 @@ class SetupChecklistTest {
                 "dnd_access",
                 "battery",
                 "install_packages",
-                "call_phone",
-                "send_sms"
+                "call_phone"
             ),
             state.serverMap().keys
         )
         assertTrue(state.serverMap().values.all { it })
-        assertEquals(12, state.rows.size)
+        assertEquals(11, state.rows.size)
         assertEquals(RowStatus.INFO, state.rows.first { it.item == ChecklistItem.FOREGROUND_SERVICES }.status)
     }
 
@@ -256,7 +256,7 @@ class SetupChecklistTest {
         assertEquals(true, state.serverMap()["dnd_access"])
     }
 
-    // ---- CALL_PHONE and SEND_SMS (ADR 0022) ----
+    // ---- CALL_PHONE (ADR 0022) ----
 
     private fun askedChecklist(item: ChecklistItem, state: PermissionState) =
         SetupChecklist(FakeProbe(asked = mapOf(item.asks!!.permission to state))).evaluate()
@@ -264,12 +264,9 @@ class SetupChecklistTest {
     @Test
     fun theAskedPermissionRowsAreGreenOnlyWhenGrantedAndSayWhyOtherwise() {
         assertEquals(Manifest.permission.CALL_PHONE, ChecklistItem.CALL_PHONE.asks?.permission)
-        assertEquals(Manifest.permission.SEND_SMS, ChecklistItem.SEND_SMS.asks?.permission)
-        assertEquals(
-            listOf(ChecklistItem.CALL_PHONE, ChecklistItem.SEND_SMS),
-            ChecklistItem.entries.filter { it.asks != null }
-        )
-        for (item in listOf(ChecklistItem.CALL_PHONE, ChecklistItem.SEND_SMS)) {
+        // Text pages no longer send an SMS (ADR 0025): CALL_PHONE is the only permission a row asks for.
+        assertEquals(listOf(ChecklistItem.CALL_PHONE), ChecklistItem.entries.filter { it.asks != null })
+        for (item in listOf(ChecklistItem.CALL_PHONE)) {
             val granted = askedChecklist(item, PermissionState.GRANTED).rows.first { it.item == item }
             assertEquals(RowStatus.PASS, granted.status)
             assertEquals(PermissionState.GRANTED, granted.permission)
@@ -278,7 +275,7 @@ class SetupChecklistTest {
                 val row = checklist.rows.first { it.item == item }
                 assertEquals("$item $state", RowStatus.FAIL, row.status)
                 assertEquals(state, row.permission)
-                // Counted by the widget badge and reported red, like the other permissions; the other row is green.
+                // Counted by the widget badge and reported red, like the other permissions; the other rows are green.
                 assertTrue(checklist.hasFailures)
                 assertEquals(false, checklist.serverMap()[item.wireKey])
                 assertEquals(1, checklist.serverMap().values.count { !it })
@@ -288,9 +285,24 @@ class SetupChecklistTest {
                 ChecklistLinks.intentFor(item, "com.example.ptt").action
             )
         }
-        // Each row words its own restricted case: the SMS row never sends the user to the Phone permission.
-        assertTrue(AskedPermission.SEND_SMS.restricted != AskedPermission.CALL_PHONE.restricted)
-        assertTrue(AskedPermission.SEND_SMS.denied != AskedPermission.CALL_PHONE.denied)
+    }
+
+    @Test
+    fun theAppDeclaresNoSmsPermission() {
+        // A text page only says "I sent you a text" (ADR 0025); SMS permissions are restricted and got the
+        // sideloaded app flagged as harmful by Play Protect.
+        val requested = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions.orEmpty().toList()
+        assertTrue(requested.contains(Manifest.permission.CALL_PHONE))
+        for (sms in listOf(
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.READ_SMS,
+            Manifest.permission.RECEIVE_SMS,
+            Manifest.permission.RECEIVE_MMS,
+            Manifest.permission.RECEIVE_WAP_PUSH
+        )) {
+            assertFalse(sms, requested.contains(sms))
+        }
     }
 
     @Test
@@ -308,7 +320,7 @@ class SetupChecklistTest {
 
     @Test
     fun theRealProbeTellsNotYetAskedFromRestrictedAndGranted() {
-        for (item in listOf(ChecklistItem.CALL_PHONE, ChecklistItem.SEND_SMS)) {
+        for (item in listOf(ChecklistItem.CALL_PHONE)) {
             val permission = item.asks!!.permission
             shadowOf(app).denyPermissions(permission)
             assertEquals(PermissionState.NOT_ASKED, probe().asked(permission))
@@ -328,11 +340,10 @@ class SetupChecklistTest {
             PermissionRequests.record(app, permission, PermissionState.GRANTED)
             assertEquals(PermissionState.NOT_ASKED, probe().asked(permission))
         }
-        // One permission's record never colours the other's row.
+        // One permission's record never colours another's row.
         shadowOf(app).denyPermissions(Manifest.permission.CALL_PHONE)
-        PermissionRequests.record(app, Manifest.permission.SEND_SMS, PermissionState.RESTRICTED)
+        PermissionRequests.record(app, Manifest.permission.RECORD_AUDIO, PermissionState.RESTRICTED)
         assertEquals(PermissionState.NOT_ASKED, probe().asked(Manifest.permission.CALL_PHONE))
-        assertEquals(PermissionState.RESTRICTED, probe().asked(Manifest.permission.SEND_SMS))
     }
 
     @Test

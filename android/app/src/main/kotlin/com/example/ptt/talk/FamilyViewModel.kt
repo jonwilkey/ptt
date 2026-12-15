@@ -50,9 +50,6 @@ sealed interface FamilyEvent {
     /** The page was stored and queued: open the sender's screen for it (talk or status, by [kind]). */
     data class Open(val pageId: String, val name: String, val kind: PageKind = PageKind.TALK) : FamilyEvent
 
-    /** Text was chosen: open the compose screen for a [level] text page to [person]. Nothing is sent yet. */
-    data class Compose(val person: FamilyPerson, val level: String) : FamilyEvent
-
     /** Nothing was sent; [name] fills the message's `%1$s`, if it has one. */
     data class Message(@StringRes val res: Int, val name: String? = null) : FamilyEvent
 }
@@ -107,15 +104,11 @@ class FamilyViewModel @Inject constructor(
 
     /**
      * A choice in the chooser (or a direct send). With a live page in the slot this asks first; see [confirmEnd].
-     * Text sends nothing here: its compose screen sends the SMS and then the page.
+     * Text is sent like Call: it only tells them you sent a text (ADR 0025).
      */
     fun page(person: FamilyPerson, level: String, kind: PageKind = PageKind.TALK) {
         dismissChooser()
-        if (kind == PageKind.TEXT) {
-            eventChannel.trySend(FamilyEvent.Compose(person, level))
-        } else {
-            send(person, level, kind, endCurrent = false)
-        }
+        send(person, level, kind, endCurrent = false)
     }
 
     /** The user agreed to end the current page for the one in [confirm]. */

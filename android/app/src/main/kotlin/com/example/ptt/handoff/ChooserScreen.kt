@@ -85,7 +85,7 @@ fun ChooserScreen(
 
 /**
  * "End the current page?", asked before a new page replaces the live one with [peerName] (null if unknown): the
- * one wording for the Family screen, the send entry point and the compose screen.
+ * one wording for the Family screen and the send entry point.
  */
 @Composable
 fun EndPageDialog(peerName: String?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
