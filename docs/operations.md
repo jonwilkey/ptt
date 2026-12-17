@@ -600,6 +600,44 @@ GitHub emails new issues to watchers, and both admins watch the repository, so a
 both of them with no extra setup. The run pings `ptt-security` with its own success or failure;
 findings are not failures.
 
+## ci-retry
+
+CI often failed with nothing wrong with the change: Docker Hub answering `429 Too Many Requests`
+to `docker/setup-buildx-action` and image pulls, Maven Central answering 429 to Gradle. Someone
+had to press "Re-run failed jobs" each time, and a Renovate PR on current `main` was reported
+stuck instead ([ADR 0026](adr/0026-ci-reruns-transient-failures.md)).
+
+`.github/workflows/ci-retry.yml` runs when a `ci` run completes with `failure` (`workflow_run`),
+for runs from this repository only (not forks). It checks out only `main`'s `.github/scripts` and
+runs `.github/scripts/ci-retry.sh <run-id> --max-attempts 3 --wait <60 s × the run's attempt>`:
+
+1. The run is not completed, did not fail, or has no job that failed or timed out: nothing to do.
+2. The run is at its 3rd attempt: left red (attempts exhausted).
+3. Every failed job's log (`gh run view --job <id> --log-failed`) matches a signature in the
+   script's `TRANSIENT_PATTERNS`: an HTTP 429 or rate-limit message, a 5xx from a registry or
+   download, a reset or timed-out connection to an HTTPS host, a TLS handshake timeout, a refused
+   HTTPS fetch. Each is tied to a fetch (a URL, port 443, Gradle's `from server`), because test
+   output says "status code 500" too. It waits, then reruns the failed jobs (`gh run rerun
+   --failed`), unless the run was rerun by someone else meanwhile.
+4. Any failed job matches none: left red. Test failures, lint, 404s and missing versions are
+   real, and a flaky test needs a fix, not a rerun. The one exception is Gradle's `Plugin
+   Repositories (could not resolve plugin artifact ...)`: Gradle hides the cause, and a missing
+   plugin reads the same, but each one seen was Maven Central throttling the runner (the same
+   tree passed on another runner), so it is rerun up to the cap.
+
+Each outcome is one line in the job summary; the job fails only on an error (it could not read
+the run or rerun it). The list is conservative on purpose: a false "transient" costs a rerun up
+to the cap, a false "real" costs a person. A new kind of transient failure is one pattern in
+`ci-retry.sh` plus a test line in `.github/scripts/scheduled-test.sh`.
+
+The job's token has `actions: write` (to read logs and rerun jobs) and `contents: read`.
+`workflow_run` runs with this repository's write token whatever the inspected run contains, so
+the job never checks out or runs code from that run. A rerun started with `GITHUB_TOKEN` may not
+fire another `workflow_run` event when it completes, so in practice a run may get only one
+automatic rerun. For Renovate PRs, `renovate-retry` is the daily backstop (below).
+`.github/scripts/ci-retry.sh <run-id> --dry-run` prints the decision without rerunning (needs
+`gh` signed in).
+
 ## renovate-retry
 
 Renovate auto-merges most minor and patch updates when CI passes (`renovate.json`; spec,
@@ -616,16 +654,22 @@ manual from `main`) with `.github/scripts/renovate-retry.sh`. For each open Reno
    commits the PR head lacks: tick ` - [ ] <!-- rebase-check -->` in the PR body. Renovate notices
    the edit, rebases onto `main` and CI reruns. A box already ticked is left for Renovate; a PR
    without the box gets a warning in the run log.
-3. **Stuck**: failing and open more than 2 days while already on current `main` (a retry cannot
-   help), or failing and open more than 7 days (daily retries have not helped). The run pings
+3. Failing **on** current `main`: if the PR's latest `ci` run failed, run `ci-retry.sh` on it
+   with a cap of 6 attempts ([ADR 0026](adr/0026-ci-reruns-transient-failures.md), see
+   "ci-retry"). When every failed job hit a transient upstream error, its failed jobs rerun. This
+   is the backstop for a registry that stayed down longer than `ci-retry`'s own 3 attempts.
+4. **Stuck**: failing and open more than 2 days while already on current `main`, with nothing
+   rerun in this run (a retry cannot help), or failing and open more than 7 days (daily retries
+   have not helped; a rerun in this run does not change that). The run pings
    `ptt-renovate/fail` with the stuck PRs' numbers and titles and the run URL; with nothing
    stuck it pings `ptt-renovate`. A run that errors pings `/fail` too.
 
 The PRs that need a person on purpose (sops and gitleaks bumps, whose pinned sha256 CI checks)
 fail until someone updates the hash, so they turn `ptt-renovate` down after 2 days as a reminder.
-The job's token has `pull-requests: write` (to edit PR bodies) and read access to checks and
-statuses; `.github/scripts/renovate-retry.sh --dry-run` prints what it would tick and ping
-without changing anything (needs `gh` signed in).
+The job's token has `pull-requests: write` (to edit PR bodies), `actions: write` (to read job
+logs and rerun jobs) and read access to checks and statuses;
+`.github/scripts/renovate-retry.sh --dry-run` prints what it would tick, rerun and ping without
+changing anything (needs `gh` signed in).
 
 ## Security scans as hard gates
 

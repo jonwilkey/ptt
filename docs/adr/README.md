@@ -49,3 +49,4 @@ ADR that supersedes the old one.
 - [0023 — Family phone numbers live in the signed roster](0023-phone-numbers-in-the-signed-roster.md)
 - [0024 — Call and text pages ship in one Android release](0024-call-and-text-pages-ship-in-one-android-release.md)
 - [0025 — A text page says "I sent you a text"; the app sends no SMS](0025-text-page-without-sending-sms.md)
+- [0026 — CI reruns jobs that failed on a transient upstream error; CI pulls through mirrors](0026-ci-reruns-transient-failures.md)

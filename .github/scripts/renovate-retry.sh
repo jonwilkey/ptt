@@ -3,24 +3,27 @@
 # rebaseWhen=conflicted, so Renovate never rebases a PR just because main moved, and a PR that
 # failed because of something fixed later on main stays red. For each open Renovate PR whose CI
 # has failed while main has commits the PR lacks, this ticks Renovate's rebase/retry checkbox in
-# the PR body; Renovate sees the edit, rebases the PR onto main and CI reruns.
+# the PR body; Renovate sees the edit, rebases the PR onto main and CI reruns. A failing PR already
+# on current main gets ci-retry.sh instead (ADR 0026): when its latest ci run failed only on
+# transient upstream errors, the failed jobs rerun (up to RERUN_MAX_ATTEMPTS attempts).
 #
 # A failing PR is stuck when it was opened more than STUCK_DAYS ago and is already on current main
-# (a retry cannot help), or when it was opened more than GIVE_UP_DAYS ago (daily retries have not
-# helped). The run pings the ptt-renovate Healthchecks.io check: ok when nothing is stuck, fail
-# with the stuck PRs otherwise. A PR still running CI is left alone.
+# with nothing rerun this time (a retry cannot help), or when it was opened more than GIVE_UP_DAYS
+# ago (daily retries have not helped). The run pings the ptt-renovate Healthchecks.io check: ok
+# when nothing is stuck, fail with the stuck PRs otherwise. A PR still running CI is left alone.
 #
 #   renovate-retry.sh [--dry-run]    --dry-run: read only; print what it would tick and ping.
 #
 # Env: GH_REPO (owner/name; default GITHUB_REPOSITORY, then the current gh repository),
 #      HC_PING_KEY (for hc-ping.sh), RUN_URL (appended to the ping body),
 #      RENOVATE_RETRY_NOW (tests only: epoch seconds to treat as "now").
-# Needs gh (pull-requests: write to edit PR bodies) and jq.
+# Needs gh (pull-requests: write to edit PR bodies, actions: write to rerun jobs) and jq.
 
 set -euo pipefail
 
 STUCK_DAYS=2
 GIVE_UP_DAYS=7
+RERUN_MAX_ATTEMPTS=6 # above ci-retry.yml's 3: the backstop when a registry stays down longer
 unticked=' - [ ] <!-- rebase-check -->'
 ticked=' - [x] <!-- rebase-check -->'
 
@@ -68,6 +71,7 @@ while IFS=$'\t' read -r number created head base state title; do
     continue
   fi
   age_days=$(((now - created) / 86400))
+  rerun=false
   # Commits on the base branch that the PR head does not have.
   behind="$(gh api "repos/${repo}/compare/${head}...${base}" --jq .ahead_by)"
   if [[ ! "$behind" =~ ^[0-9]+$ ]]; then
@@ -93,10 +97,33 @@ while IFS=$'\t' read -r number created head base state title; do
       echo "::warning::#${number}: failing, behind ${base}, but its body has no rebase/retry checkbox."
     fi
   else
-    echo "#${number}: failing on current ${base}."
+    # On current base: rerun the PR's latest ci run if it failed only on transient errors.
+    ci="$(gh run list --repo "$repo" --workflow ci.yml --commit "$head" --limit 1 --json databaseId,conclusion)"
+    ci_id="$(jq -r '.[0].databaseId // ""' <<< "$ci")"
+    ci_conclusion="$(jq -r '.[0].conclusion // ""' <<< "$ci")"
+    if [ -n "$ci_id" ] && [ "$ci_conclusion" = failure ]; then
+      ci_args=(--max-attempts "$RERUN_MAX_ATTEMPTS")
+      if [ "$dry_run" = true ]; then ci_args+=(--dry-run); fi
+      code=0
+      out="$("$here/ci-retry.sh" "$ci_id" "${ci_args[@]}")" || code=$?
+      case "$code" in
+        0)
+          rerun=true
+          echo "#${number}: failing on current ${base}; ${out}"
+          ;;
+        10 | 11 | 12) echo "#${number}: failing on current ${base}; ${out}" ;;
+        *)
+          echo "::error::#${number}: could not check ci run ${ci_id} for a transient failure."
+          exit 1
+          ;;
+      esac
+    else
+      echo "#${number}: failing on current ${base}."
+    fi
   fi
 
-  if { [ "$behind" -eq 0 ] && [ "$age_days" -ge "$STUCK_DAYS" ]; } || [ "$age_days" -ge "$GIVE_UP_DAYS" ]; then
+  if { [ "$behind" -eq 0 ] && [ "$rerun" = false ] && [ "$age_days" -ge "$STUCK_DAYS" ]; } ||
+    [ "$age_days" -ge "$GIVE_UP_DAYS" ]; then
     stuck+=("#${number} ${title} (open ${age_days} d)")
   fi
 done < "$tmp/prs.tsv"
