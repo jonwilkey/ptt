@@ -7,9 +7,10 @@
 
 [ADR 0021](0021-renovate-auto-merges-tools-collections-providers.md) made dependency updates merge
 themselves, with a daily `renovate-retry` job for PRs broken by something later fixed on `main`.
-Renovate PRs and `main` kept failing anyway. Of the 40 most recent failed `ci` runs (2026-11-29 to
-2026-12-16), most failed without anything being wrong with the change. An upstream registry had
-refused or dropped a request:
+Renovate PRs and `main` kept failing anyway. Of the failed `ci` runs from 2026-12-12 to
+2026-12-16, roughly half failed without anything being wrong with the change: an upstream
+registry had refused or dropped a request. The rest were real (flaky tests, a port clash, a bad
+wrapper checksum), and those should stay red. The transient ones:
 
 - Docker Hub answering `429 Too Many Requests` to `docker/setup-buildx-action` pulling
   `moby/buildkit`, and to base-image pulls. Anonymous Docker Hub limits are per IP address, and
@@ -56,8 +57,8 @@ needed a person to press "Re-run failed jobs".
 - A rate-limited or dropped download costs minutes instead of a person's attention. Renovate PRs
   that pass on rerun auto-merge as ADR 0021 intended.
 - A real failure whose log happens to contain a transient signature (for example, a plugin
-  version that does not exist) is rerun up to the cap before it stays red. That costs CI minutes but hides
-  nothing: the final attempt is red.
+  version that does not exist) is rerun up to the cap before it stays red. That costs CI minutes
+  but hides nothing: the final attempt is red.
 - A flaky test still needs a fix. It does not match the signatures and is not rerun.
 - The signature list lives in one script, which `ci-retry` and `renovate-retry` share. A new kind
   of transient failure is one pattern added there, with a test.
