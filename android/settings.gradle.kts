@@ -13,7 +13,8 @@ pluginManagement {
             name = "MavenCentralMirror"
         }
         // The Portal before Central: a plugin hosted only on the Portal would otherwise probe
-        // Central, and a 429 there fails resolution instead of falling through.
+        // Central, and a 429 there fails resolution (Gradle then disables the repository for the
+        // build) instead of falling through as a 404 does.
         gradlePluginPortal()
         mavenCentral()
     }
