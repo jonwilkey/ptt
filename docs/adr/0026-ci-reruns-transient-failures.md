@@ -29,16 +29,21 @@ needed a person to press "Re-run failed jobs".
    `failure` (`workflow_run`), for runs whose head repository is this repository. It reads the
    failed jobs' logs. When **every** failed job's log matches a transient-failure signature
    (HTTP 429 or 5xx from a registry or download, rate-limit messages, connection
-   reset/refused/timeout, TLS handshake timeout), it reruns the failed jobs after a short wait.
-   It allows at most 3 attempts in total. A run with any failure that does not match is left red,
-   so real failures and flaky tests stay visible. `ci-retry` never checks out or runs code from
-   the run it inspects.
+   reset/refused/timeout to an HTTPS host, TLS handshake timeout), it reruns the failed jobs after
+   a short wait. Each signature is tied to a fetch, since test output can say "status code 500"
+   too. One exception: Gradle's `Plugin Repositories (could not resolve plugin artifact ...)`
+   hides its cause and reads the same for a missing plugin, but every one seen passed on another
+   runner with the same tree, so it counts as transient. It allows at most 3 attempts in total; a
+   rerun started with `GITHUB_TOKEN` may not raise another `workflow_run` event, so in practice a
+   run may get one automatic rerun. A run with any failure that does not match is left red, so
+   real failures and flaky tests stay visible. `ci-retry` never checks out or runs code from the
+   run it inspects.
 2. **renovate-retry also reruns.** This **amends ADR 0021 point 3.** For a failing Renovate PR
    that is already on current `main`, `renovate-retry` applies the same classification to the
    PR's latest failed `ci` run. If the failure is transient, it reruns the failed jobs, with a
    higher attempt cap than `ci-retry`. This is the backstop when a registry stays unavailable for
-   longer than `ci-retry`'s attempts last. Such a PR counts as stuck only after the rerun has also
-   failed, by the same 2-day and 7-day rules.
+   longer than `ci-retry`'s attempts last. A PR rerun that day is not counted stuck by the 2-day
+   rule; the 7-day rule still applies.
 3. **Fewer requests to rate-limited registries.** CI pulls Docker Hub images through Google's
    pull-through mirror `mirror.gcr.io` (BuildKit's registry mirror and the Docker daemon's
    `registry-mirrors`). Gradle resolves every Maven Central group, not only `org.robolectric`,
@@ -50,8 +55,8 @@ needed a person to press "Re-run failed jobs".
 
 - A rate-limited or dropped download costs minutes instead of a person's attention. Renovate PRs
   that pass on rerun auto-merge as ADR 0021 intended.
-- A real failure whose log happens to contain a transient signature (for example, a test that
-  asserts on a 503) is rerun up to the cap before it stays red. That costs CI minutes but hides
+- A real failure whose log happens to contain a transient signature (for example, a plugin
+  version that does not exist) is rerun up to the cap before it stays red. That costs CI minutes but hides
   nothing: the final attempt is red.
 - A flaky test still needs a fix. It does not match the signatures and is not rerun.
 - The signature list lives in one script, which `ci-retry` and `renovate-retry` share. A new kind

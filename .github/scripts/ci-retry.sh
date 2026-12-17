@@ -15,7 +15,8 @@
 #   0  reran the failed jobs (with --dry-run: would rerun; nothing changed)
 #   10 not transient: a failed job's log matches no transient signature (left red)
 #   11 attempts exhausted: the run's attempt number is at least N
-#   12 nothing to rerun: run not completed, conclusion not failure, or no failed job
+#   12 nothing to rerun: run not completed, conclusion not failure, no failed job, or rerun by
+#      someone else (renovate-retry, a person) while this waited
 #   1  usage or API error
 #
 # Env: GH_REPO (owner/name; default GITHUB_REPOSITORY, then the current gh repository).
@@ -24,27 +25,35 @@
 set -euo pipefail
 
 # Signatures of a failure that is upstream's, not the change's: extended regexes, matched
-# case-insensitively against each failed job's log (`gh run view --log-failed`). Keep the list
-# conservative: a false "transient" costs a rerun (up to the cap), a false "real" costs a person.
-# Never add a 404, a missing version, or a bare "Could not resolve": a missing artifact stays
-# missing. Each pattern needs a case in scheduled-test.sh.
+# case-insensitively against each failed job's log (`gh run view --log-failed`), with each line
+# joined to the next so that a Gradle cause on the line after "Could not GET" matches too. Keep
+# the list conservative: a false "transient" costs a rerun (up to the cap), a false "real" costs a
+# person. Each pattern is tied to a fetch (a URL, port 443, Gradle's "from server") because test
+# output says "status code 500", "rate limit exceeded" or "connection reset by peer" too. Never
+# add a 404, a missing version, or a bare "Could not resolve": a missing artifact stays missing.
+# Each pattern needs a case in scheduled-test.sh.
 TRANSIENT_PATTERNS=(
-  # HTTP 429. Docker Hub: "429 Too Many Requests", "toomanyrequests: ..."; Gradle: "Received
-  # status code 429 from server: Too Many Requests".
-  '429 Too Many Requests'
-  'status code 429'
+  # HTTP 429 and 5xx. Gradle: "Received status code 429 from server: Too Many Requests"; Docker:
+  # "unexpected status from POST request to https://auth.docker.io/token: 429 Too Many Requests",
+  # "toomanyrequests: ..."; curl -f; git over HTTPS; the GitHub API.
+  'Received status code (429|50[0234]) from server'
+  'https?://[^ ]+: (429 Too Many Requests|50[234] (Bad Gateway|Service Unavailable|Gateway Time-?out))'
   'toomanyrequests'
-  'rate limit exceeded'
-  # 5xx from a registry or download (Gradle: "Received status code 503 from server").
-  'status code 50[0234]'
-  '50[234] (Bad Gateway|Service Unavailable|Gateway Time-?out)'
-  # Dropped or stalled connections (Go, Java and Node spellings).
-  'connection reset by peer'
-  'i/o timeout'
+  'The requested URL returned error: (429|50[0234])'
+  'RPC failed; HTTP (429|50[0234])'
+  'API rate limit exceeded'
+  # A Gradle fetch that stalled or was dropped ("Could not GET 'https://...'." then "> Read timed
+  # out" on the next line).
+  "Could not (GET|HEAD) 'https://[^']+'\.[ >]*(Read timed out|Connect timed out|Connection reset|Remote host terminated the handshake)"
+  # Gradle hides the cause of a failed plugin fetch behind this line; a 404 reads the same. Kept
+  # because every one seen (2026-12-12, 2026-12-14) passed on another runner with the same tree
+  # while three tries on the same runner failed: Maven Central throttling the runner's address.
+  # A really missing plugin costs at most the capped reruns. See ADR 0026.
+  "Plugin Repositories \(could not resolve plugin artifact '"
+  # Dropped or stalled connections to an HTTPS host (Go spellings; tests use loopback ports).
+  ':443: read: connection reset by peer'
+  ':443: i/o timeout'
   'TLS handshake timeout'
-  'ETIMEDOUT'
-  'ECONNRESET'
-  'Read timed out'
   # Refused only for a Go HTTPS fetch ('Get "https://...": dial tcp ...: connection refused'). A
   # refused local connection is a test or a service that did not start: real.
   '"https://[^"]*": dial tcp [^ ]*: connect: connection refused'
@@ -129,9 +138,12 @@ while IFS=$'\t' read -r job_id job_name; do
   # To a file, not a pipe: grep -q would close the pipe early and fail gh under pipefail.
   gh run view --repo "$repo" --job "$job_id" --log-failed > "$tmp/job.log" ||
     api_error "could not read the log of job ${job_name}."
+  # Each line without gh's "job<TAB>step<TAB>timestamp " prefix, joined to the next one.
+  awk '{ sub(/^[^\t]*\t[^\t]*\t[^ ]* /, ""); if (NR > 1) print prev " " $0; prev = $0 }
+    END { if (NR) print prev }' "$tmp/job.log" > "$tmp/pairs.log"
   cause=""
   for pattern in "${TRANSIENT_PATTERNS[@]}"; do
-    cause="$(grep -oiE -m 1 -- "$pattern" "$tmp/job.log" | sed -n 1p || true)"
+    cause="$(grep -oiE -m 1 -- "$pattern" "$tmp/pairs.log" | sed -n 1p || true)"
     [ -z "$cause" ] || break
   done
   if [ -z "$cause" ]; then
@@ -149,5 +161,21 @@ if [ "$dry_run" = true ]; then
   exit 0
 fi
 sleep "$wait_s"
-gh run rerun "$run_id" --repo "$repo" --failed > /dev/null || api_error "could not rerun the failed jobs."
+# Someone (renovate-retry, a person, a new push) may have rerun the run meanwhile: then rerunning
+# again fails or doubles up, so leave it.
+still_same() {
+  gh run view "$run_id" --repo "$repo" --json status,attempt > "$tmp/now.json" &&
+    [ "$(jq -r '"\(.status) \(.attempt)"' "$tmp/now.json")" = "completed ${attempt}" ]
+}
+if ! still_same; then
+  echo "run ${run_id}: rerun by someone else while waiting; nothing to rerun."
+  exit 12
+fi
+if ! gh run rerun "$run_id" --repo "$repo" --failed > /dev/null; then
+  if ! still_same; then
+    echo "run ${run_id}: rerun by someone else just now; nothing to rerun."
+    exit 12
+  fi
+  api_error "could not rerun the failed jobs."
+fi
 echo "run ${run_id}: transient failure in ${list}; reran the failed jobs as attempt ${next} of ${max_attempts}."

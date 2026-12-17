@@ -615,10 +615,15 @@ runs `.github/scripts/ci-retry.sh <run-id> --max-attempts 3 --wait <60 s × the 
 2. The run is at its 3rd attempt: left red (attempts exhausted).
 3. Every failed job's log (`gh run view --job <id> --log-failed`) matches a signature in the
    script's `TRANSIENT_PATTERNS`: an HTTP 429 or rate-limit message, a 5xx from a registry or
-   download, a reset or timed-out connection, a TLS handshake timeout, a refused HTTPS fetch.
-   It waits, then reruns the failed jobs (`gh run rerun --failed`).
+   download, a reset or timed-out connection to an HTTPS host, a TLS handshake timeout, a refused
+   HTTPS fetch. Each is tied to a fetch (a URL, port 443, Gradle's `from server`), because test
+   output says "status code 500" too. It waits, then reruns the failed jobs (`gh run rerun
+   --failed`), unless the run was rerun by someone else meanwhile.
 4. Any failed job matches none: left red. Test failures, lint, 404s and missing versions are
-   real, and a flaky test needs a fix, not a rerun.
+   real, and a flaky test needs a fix, not a rerun. The one exception is Gradle's `Plugin
+   Repositories (could not resolve plugin artifact ...)`: Gradle hides the cause, and a missing
+   plugin reads the same, but each one seen was Maven Central throttling the runner (the same
+   tree passed on another runner), so it is rerun up to the cap.
 
 Each outcome is one line in the job summary; the job fails only on an error (it could not read
 the run or rerun it). The list is conservative on purpose: a false "transient" costs a rerun up

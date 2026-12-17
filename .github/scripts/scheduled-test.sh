@@ -138,6 +138,10 @@ FAKE
 cat > "$cr/bin/sleep" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "$CR/slept"
+# CR_RACE=<run id>: someone else reruns that run while ci-retry.sh waits.
+if [ -n "${CR_RACE:-}" ]; then
+  jq '.status = "in_progress" | .attempt += 1' "$CR/run.$CR_RACE.json" > "$CR/race" && mv "$CR/race" "$CR/run.$CR_RACE.json"
+fi
 FAKE
 chmod +x "$cr/bin/gh" "$cr/bin/sleep"
 export CR="$cr"
@@ -151,7 +155,11 @@ cr_run() { # cr_run <id> <status> <conclusion> <attempt> <job conclusion>... (jo
   jq -n --arg s "$st" --arg c "$co" --argjson a "$at" --argjson j "$jobs" \
     '{status: $s, conclusion: $c, attempt: $a, jobs: ([{databaseId: 1, name: "ok", conclusion: "success"}] + $j)}' > "$cr/run.$id.json"
 }
-cr_log() { printf '%s\tstep\t2026-12-15T05:07:49.4667429Z %s\n' "job $1" "$2" > "$cr/log.$1"; } # cr_log <job id> <line>
+cr_log() { # cr_log <job id> <line>...
+  local id="$1" line
+  shift
+  for line in "$@"; do printf 'job %s\tstep\t2026-12-15T05:07:49.4667429Z %s\n' "$id" "$line"; done > "$cr/log.$id"
+}
 ci_retry() { # ci_retry <args>: prints the exit code; output in $cr/out
   local code=0
   rm -f "$cr/reruns" "$cr/slept"
@@ -163,7 +171,7 @@ gradle429='      > Could not GET '\''https://repo.maven.apache.org/maven2/x/y/1/
 cr_run 101 completed failure 1 failure && cr_log 1011 "$docker429"
 check "ci-retry: Docker Hub 429 reruns" 0 "$(ci_retry 101 --wait 0)"
 check "ci-retry: reruns only the failed jobs" "run rerun 101 --repo o/r --failed" "$(cat "$cr/reruns")"
-check "ci-retry: says why" 1 "$(grep -c '^run 101: transient failure in job 1011 (429 Too Many Requests); reran the failed jobs as attempt 2 of 3\.$' "$cr/out")"
+check "ci-retry: says why" 1 "$(grep -c '^run 101: transient failure in job 1011 (https://auth.docker.io/token: 429 Too Many Requests); reran the failed jobs as attempt 2 of 3\.$' "$cr/out")"
 check "ci-retry: waits as told" 0 "$(cat "$cr/slept" 2> /dev/null)"
 cr_run 102 completed failure 2 failure && cr_log 1021 "$gradle429"
 check "ci-retry: Gradle Maven 429 reruns" 0 "$(ci_retry 102 --wait 120)"
@@ -204,9 +212,9 @@ unexpected status from GET request to https://registry-1.docker.io/v2/: 502 Bad 
 error: RPC failed; HTTP 504 Gateway Time-out
 read tcp 10.1.0.4:40000->104.16.1.1:443: read: connection reset by peer
 net/http: TLS handshake timeout
-npm error code ETIMEDOUT
-npm error code ECONNRESET
 Could not GET 'https://plugins.gradle.org/x.pom'. Read timed out
+curl: (22) The requested URL returned error: 429
+- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.5.0')
 Get "https://proxy.golang.org/x/@v/list": dial tcp 142.250.1.1:443: connect: connection refused
 LINES
 while IFS= read -r line; do
@@ -218,7 +226,24 @@ Could not resolve com.example:lib:1.0. Could not GET 'https://repo.maven.apache.
 Unable to find Go version '9.9.9' for platform linux and architecture x64.
 Get "http://127.0.0.1:8080/healthz": dial tcp 127.0.0.1:8080: connect: connection refused
 Error response from daemon: driver failed programming external connectivity: Bind for 0.0.0.0:443 failed: port is already allocated
+    app_test.go:92: status code 500
+    api_test.go:10: create: page rate limit exceeded
+    api_test.go:11: got 429 Too Many Requests, want 201 Created
+read tcp 127.0.0.1:41234->127.0.0.1:38211: read: connection reset by peer
+read tcp 127.0.0.1:41234->127.0.0.1:38211: i/o timeout
+java.net.SocketTimeoutException: Read timed out
+Exception in thread "main" java.lang.RuntimeException: Verification of Gradle distribution failed!
+  One artifact failed verification: x.pom (x:y:1) from repository Gradle Central Plugin Repository
 LINES
+# Gradle puts the cause of a failed fetch on the line after "Could not GET".
+cr_run 112 completed failure 1 failure && cr_log 1121 "      > Could not GET 'https://repo.maven.apache.org/maven2/x/y/1/y-1.pom'." '         > Read timed out'
+check "ci-retry: Gradle cause on the next line: transient" 0 "$(ci_retry 112 --dry-run)"
+cr_log 1121 "      > Could not GET 'https://repo.maven.apache.org/maven2/x/y/1/y-1.pom'." 'FooTest > bar FAILED' '         > Read timed out'
+check "ci-retry: cause two lines down: real" 10 "$(ci_retry 112 --dry-run)"
+# Someone else reruns the run while ci-retry.sh waits: no second rerun, not an error.
+cr_run 113 completed failure 1 failure && cr_log 1131 "$docker429"
+check "ci-retry: rerun by someone else meanwhile: 12" 12 "$(CR_RACE=113 ci_retry 113 --wait 60)"
+check "ci-retry: no second rerun" 0 "$(cat "$cr/reruns" 2> /dev/null | wc -l)"
 
 # --- renovate-retry.sh with a fake gh: which PRs get the rebase/retry box ticked, which are stuck ---
 rr="$tmp/rr" && mkdir -p "$rr/bin"
