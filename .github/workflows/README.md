@@ -23,7 +23,8 @@ Shared pieces:
 - `.github/actions/setup-buildx` (use it instead of `docker/setup-buildx-action`) and
   `.github/actions/docker-hub-mirror` (jobs that pull Docker Hub images without Buildx): Docker Hub
   pulls go through `mirror.gcr.io`, because anonymous pulls from shared runner IPs hit 429s
-  ([ADR 0026](../../docs/adr/0026-ci-reruns-transient-failures.md)). Both restart Docker,
+  ([ADR 0026](../../docs/adr/0026-ci-reruns-transient-failures.md)), falling back to Docker Hub
+  when the mirror fails (`nightly-security` scans Caddy the same way). Both restart Docker,
   as does `docker-daemon-prod`, so run `setup-buildx` after it (a restart breaks an existing
   Buildx builder). Jobs that check out an older tag take them from main
   (`./_main/.github/actions/...`).

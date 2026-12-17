@@ -5,11 +5,13 @@
 #
 # - dockerd gets mirror.gcr.io as a registry mirror (../docker-hub-mirror/daemon-mirror.sh), for
 #   docker pull, docker run and docker compose later in the job;
-# - the BuildKit image itself is pulled as mirror.gcr.io/moby/buildkit (this one has no fallback);
+# - the BuildKit image itself is named mirror.gcr.io/moby/buildkit; if that setup fails (mirror
+#   down or missing the image), a second setup-buildx-action uses the default docker.io image;
 # - buildkitd pulls docker.io base images (FROM golang:...) through mirror.gcr.io.
 #
-# dockerd and buildkitd fall back to docker.io when the mirror fails or misses. Images stay pinned
-# by digest, so the mirror cannot change what is built or run.
+# dockerd and buildkitd fall back to docker.io themselves when the mirror fails or misses, so CI
+# depends on the mirror only for rate limits (ADR 0026). Images stay pinned by digest, so the
+# mirror cannot change what is built or run.
 #
 # The first step restarts dockerd. Where a job also uses ./.github/actions/docker-daemon-prod
 # (which restarts dockerd too), run that first: a restart after the Buildx builder container
@@ -28,9 +30,21 @@ runs:
       shell: bash
       run: '"$GITHUB_ACTION_PATH/../docker-hub-mirror/daemon-mirror.sh"'
 
-    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    # A failure here leaves an error annotation but not a failed job: the next step retries with
+    # the image from docker.io. Each attempt gets its own builder name, and a half-made builder is
+    # removed by the action's post step.
+    - id: mirror
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      continue-on-error: true
       with:
         driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+        buildkitd-config-inline: |
+          [registry."docker.io"]
+            mirrors = ["mirror.gcr.io"]
+
+    - if: steps.mirror.outcome == 'failure'
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
         buildkitd-config-inline: |
           [registry."docker.io"]
             mirrors = ["mirror.gcr.io"]
