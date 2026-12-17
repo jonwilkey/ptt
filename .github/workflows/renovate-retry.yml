@@ -3,9 +3,11 @@ name: renovate-retry
 # Daily, 03:41 or 04:41 Pacific. renovate.json rebases a Renovate PR only on a conflict
 # (rebaseWhen: conflicted), so a PR that failed because of something since fixed on main stays
 # red. This ticks Renovate's rebase/retry checkbox on every open Renovate PR whose CI failed while
-# main has commits it lacks, and pings the `ptt-renovate` Healthchecks.io check: fail when a
-# Renovate PR is stuck (still failing on current main, or for a week), ok otherwise.
-# Details: docs/operations.md, "renovate-retry"; ADR 0021.
+# main has commits it lacks. A failing PR already on current main has its failed ci jobs rerun
+# when every failure was transient (ci-retry.sh, with a higher attempt cap than ci-retry.yml).
+# It pings the `ptt-renovate` Healthchecks.io check: fail when a Renovate PR is stuck (still
+# failing on current main with nothing to rerun, or for a week), ok otherwise.
+# Details: docs/operations.md, "renovate-retry"; ADR 0021, ADR 0026.
 
 on:
   schedule:
@@ -30,6 +32,7 @@ jobs:
       pull-requests: write # tick the rebase/retry checkbox in a PR body
       checks: read # the PRs' check runs
       statuses: read # the PRs' commit statuses
+      actions: write # read a failed ci run's job logs and rerun its failed jobs (ci-retry.sh)
     steps:
       - name: Only from main
         run: |

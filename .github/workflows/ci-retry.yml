@@ -1,0 +1,59 @@
+name: ci-retry
+
+# When a `ci` run fails, rerun its failed jobs if every failure was an upstream registry refusing
+# or dropping a request (Docker Hub or Maven Central answering 429, a 5xx, a reset connection),
+# after a wait of 60 s times the run's attempt number, up to 3 attempts in total. A run with any
+# other failure stays red. The signatures are in .github/scripts/ci-retry.sh.
+#
+# workflow_run runs with this repository's write token, so this never checks out or runs code
+# from the inspected run: only main's .github/scripts. A rerun started with GITHUB_TOKEN may not
+# fire another workflow_run event when it completes, so in practice a run may get only one
+# automatic rerun; renovate-retry is the daily backstop for Renovate PRs.
+# Details: docs/operations.md, "ci-retry"; ADR 0026.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: retry
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      actions: write # read the run's job logs and rerun its failed jobs
+      contents: read # the script, from main
+    concurrency:
+      group: ci-retry-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: true
+          persist-credentials: false
+
+      # Exit 10 (not transient), 11 (attempts exhausted) and 12 (nothing to rerun) are normal
+      # outcomes; only an error (1) fails the step.
+      - name: Rerun failed jobs if every failure is transient
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          code=0
+          out="$(.github/scripts/ci-retry.sh "$RUN_ID" --max-attempts 3 --wait "$((60 * RUN_ATTEMPT))")" || code=$?
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" >> "$GITHUB_STEP_SUMMARY"
+          case "$code" in
+            0 | 10 | 11 | 12) ;;
+            *) exit "$code" ;;
+          esac
