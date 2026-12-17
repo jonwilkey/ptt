@@ -1,0 +1,36 @@
+# Anonymous Docker Hub pulls from GitHub-hosted runners share the runners' IPs and fail with
+# "429 Too Many Requests", for example while setup-buildx-action pulls the BuildKit image
+# (docs/adr/0026-ci-reruns-transient-failures.md). This sets up Buildx with Docker Hub reached
+# through mirror.gcr.io, Google's Docker Hub pull-through cache:
+#
+# - dockerd gets mirror.gcr.io as a registry mirror (../docker-hub-mirror/daemon-mirror.sh), for
+#   docker pull, docker run and docker compose later in the job;
+# - the BuildKit image itself is pulled as mirror.gcr.io/moby/buildkit (this one has no fallback);
+# - buildkitd pulls docker.io base images (FROM golang:...) through mirror.gcr.io.
+#
+# dockerd and buildkitd fall back to docker.io when the mirror fails or misses. Images stay pinned
+# by digest, so the mirror cannot change what is built or run.
+#
+# The first step restarts dockerd. Where a job also uses ./.github/actions/docker-daemon-prod
+# (which restarts dockerd too), run that first: a restart after the Buildx builder container
+# exists would break the builder.
+#
+# Jobs that check out an older tag use main's copy (./_main/.github/actions/setup-buildx), so the
+# script is found through $GITHUB_ACTION_PATH rather than a workspace path.
+name: Set up Docker Buildx (Docker Hub via mirror.gcr.io)
+description: >-
+  Docker Hub registry mirror for dockerd, then docker/setup-buildx-action with the BuildKit image
+  and docker.io pulls going through mirror.gcr.io.
+runs:
+  using: composite
+  steps:
+    - name: Docker Hub via mirror.gcr.io
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../docker-hub-mirror/daemon-mirror.sh"'
+
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
+        driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+        buildkitd-config-inline: |
+          [registry."docker.io"]
+            mirrors = ["mirror.gcr.io"]

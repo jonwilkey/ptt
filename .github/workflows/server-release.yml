@@ -107,7 +107,16 @@ jobs:
         id: rev
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The local actions come from main: a manually chosen tag may predate them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: _main
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: true
+          persist-credentials: false
+
+      - uses: ./_main/.github/actions/setup-buildx
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -205,6 +214,17 @@ jobs:
         with:
           ref: refs/tags/${{ needs.build.outputs.tag }}
           persist-credentials: false
+
+      # Caddy comes from Docker Hub. The local action comes from main: the tag may predate it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: _main
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: true
+          persist-credentials: false
+
+      - uses: ./_main/.github/actions/docker-hub-mirror
 
       - uses: ./.github/actions/docker-daemon-prod
 
