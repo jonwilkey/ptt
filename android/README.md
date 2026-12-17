@@ -249,9 +249,13 @@ errors, a Firebase SDK is calling a host the config does not allow; see the ADR 
 Every configuration is locked (`app/gradle.lockfile`, `buildSrc/gradle.lockfile`,
 `buildscript-gradle.lockfile`), which is what OSV-Scanner reads in CI, and every downloaded
 artifact must match a checksum in `gradle/verification-metadata.xml`. A build fails if either is
-out of date. The `org.robolectric` group is resolved from Google's public Maven Central mirror
-(`settings.gradle.kts`), with Central as the fallback, because Central rate-limits CI runners on
-the large `android-all-instrumented` jars; the checksums apply to either source.
+out of date. Every Maven Central group, and every plugin (buildSrc's included), is resolved from
+Google's public Maven Central mirror first (`settings.gradle.kts`, `buildSrc/settings.gradle.kts`,
+`buildSrc/build.gradle.kts`), with Central as the fallback, because Central answers shared CI
+runner IPs with HTTP 429 (docs/adr/0026-ci-reruns-transient-failures.md). Plugins try the Gradle
+Plugin Portal before Central, so a Portal-only plugin never probes Central. The checksums apply
+whichever repository serves an artifact, so adding or reordering repositories changes neither
+them nor the lock files.
 So **after any dependency, plugin, or Gradle version change** (including each Renovate monthly
 PR, which needs this step pushed to its branch) refresh both:
 
