@@ -48,9 +48,12 @@ needed a person to press "Re-run failed jobs".
 3. **Fewer requests to rate-limited registries.** CI pulls Docker Hub images through Google's
    pull-through mirror `mirror.gcr.io` (BuildKit's registry mirror and the Docker daemon's
    `registry-mirrors`). Gradle resolves every Maven Central group, not only `org.robolectric`,
-   from Google's Central mirror first. Both fall back to the origin registry when the mirror does
-   not have an artifact. Integrity does not depend on the mirror: images are pinned by digest,
-   and Gradle checks `gradle/verification-metadata.xml`.
+   from Google's Central mirror first. Plugins try the Gradle Plugin Portal before Central,
+   because only a 404 moves Gradle on to the next repository: a 429 on that probe fails
+   resolution and disables the repository for the build. buildSrc declares the same repositories
+   in its own settings. Both mirrors fall back to the origin registry when they lack an artifact.
+   Integrity does not depend on the mirror: images are pinned by digest, and Gradle checks
+   `gradle/verification-metadata.xml` (and buildSrc's own copy).
 
 ## Consequences
 
