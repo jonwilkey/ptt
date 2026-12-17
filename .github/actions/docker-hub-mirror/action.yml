@@ -1,0 +1,21 @@
+# Anonymous Docker Hub pulls from GitHub-hosted runners share the runners' IPs and fail with
+# "429 Too Many Requests" (docs/adr/0026-ci-reruns-transient-failures.md). This makes dockerd pull
+# Docker Hub images (docker pull, docker run, docker compose) through mirror.gcr.io, Google's
+# Docker Hub pull-through cache. dockerd falls back to docker.io when the mirror fails or misses,
+# and images stay pinned by digest, so the mirror cannot change what runs.
+#
+# It restarts dockerd, so run it before any step that starts containers. Jobs that build with
+# Buildx use ./.github/actions/setup-buildx instead, which applies the same setting itself.
+#
+# Jobs that check out an older tag use main's copy (./_main/.github/actions/...), so the script is
+# found through $GITHUB_ACTION_PATH rather than a workspace path.
+name: Docker Hub via mirror.gcr.io
+description: >-
+  Adds mirror.gcr.io as a Docker Hub registry mirror to /etc/docker/daemon.json (other keys kept)
+  and restarts Docker.
+runs:
+  using: composite
+  steps:
+    - name: Docker Hub via mirror.gcr.io
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/daemon-mirror.sh"'

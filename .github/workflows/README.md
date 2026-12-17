@@ -20,6 +20,14 @@ Shared pieces:
 
 - `.github/actions/docker-daemon-prod` and `.github/actions/compose-smoke` (the compose smoke test
   used by `ci` and `server-release`).
+- `.github/actions/setup-buildx` (use it instead of `docker/setup-buildx-action`) and
+  `.github/actions/docker-hub-mirror` (jobs that pull Docker Hub images without Buildx): Docker Hub
+  pulls go through `mirror.gcr.io`, because anonymous pulls from shared runner IPs hit 429s
+  ([ADR 0026](../../docs/adr/0026-ci-reruns-transient-failures.md)), falling back to Docker Hub
+  when the mirror fails (`nightly-security` scans Caddy the same way). Both restart Docker,
+  as does `docker-daemon-prod`, so run `setup-buildx` after it (a restart breaks an existing
+  Buildx builder). Jobs that check out an older tag take them from main
+  (`./_main/.github/actions/...`).
 - `.github/scripts/`, one script per job step (SSH over Tailscale, rollback, APK publish, health
   check, scheduled-run gates, nightly findings, Renovate retries). Each script's header says what
   it does and `scheduled-test.sh`, `rollback-host-test.sh` and `publish-apk-test.sh` test the ones with logic.

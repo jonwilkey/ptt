@@ -108,7 +108,16 @@ jobs:
         id: rev
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The local actions come from main: the deployed tag may predate them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: _main
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: true
+          persist-credentials: false
+
+      - uses: ./_main/.github/actions/setup-buildx
 
       # Built like a release, plus GO_TAGS=drill. Unsigned, never given a version tag; the
       # drill-<run id> tag only makes it easy to find and delete.
