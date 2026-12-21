@@ -35,8 +35,8 @@ env:
   TOFU_VERSION: 1.13.12
   # renovate: datasource=pypi depName=ansible-core
   ANSIBLE_CORE_VERSION: 2.22.1
-  # renovate: datasource=github-releases depName=tailscale/tailscale extractVersion=^v(?<version>.+)$
-  TAILSCALE_VERSION: 1.106.7
+  # renovate: datasource=custom.tailscale depName=tailscale/tailscale
+  TAILSCALE_VERSION: 1.106.6
 
 jobs:
   plan:
