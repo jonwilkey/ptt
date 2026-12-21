@@ -17,6 +17,10 @@ The implementer iterates on feedback from the reviewer until the reviewer is sat
 quality of the implementation. The orchestrator may make doc-only or one-line edits itself, without
 an implementer or reviewer.
 
+Brief the implementer precisely the first time, and don't redo its work once it reports back.
+Run implementers in parallel only for genuinely independent tracks, and never two that run Gradle
+at once (see "Build daemons").
+
 ## Pull requests
 
 Keep `server/` and `android/` changes in separate PRs. release-please lists a squash commit under
