@@ -10,6 +10,13 @@
   "osvVulnerabilityAlerts": true,
   "platformAutomerge": true,
   "rebaseWhen": "conflicted",
+  "customDatasources": {
+    "tailscale": {
+      "description": "The stable version whose Linux tarballs are on pkgs.tailscale.com, where tailscale/github-action downloads them. Tailscale's GitHub releases can name versions that are never published there (v1.106.7), which breaks every job that joins the tailnet.",
+      "defaultRegistryUrlTemplate": "https://pkgs.tailscale.com/stable/?mode=json",
+      "transformTemplates": ["{\"releases\": [{\"version\": TarballsVersion}]}"]
+    }
+  },
   "customManagers": [
     {
       "customType": "regex",

@@ -63,8 +63,8 @@ on:
 permissions: {}
 
 env:
-  # renovate: datasource=github-releases depName=tailscale/tailscale extractVersion=^v(?<version>.+)$
-  TAILSCALE_VERSION: 1.106.7
+  # renovate: datasource=custom.tailscale depName=tailscale/tailscale
+  TAILSCALE_VERSION: 1.106.6
   # Same pins as the ci workflow's ansible job. The rollback runs older releases' deploy.yml with
   # this ansible-core too.
   # renovate: datasource=pypi depName=ansible-core
