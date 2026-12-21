@@ -16,6 +16,9 @@ runs:
           "$current" > "$RUNNER_TEMP/daemon.json"
         sudo install -m 0644 "$RUNNER_TEMP/daemon.json" "$current"
         cat "$current"
+        # Clears systemd's start counter: jobs that restart Docker twice within seconds otherwise fail
+        # at random with "start of the service was attempted too often".
+        sudo systemctl reset-failed docker.service
         sudo systemctl restart docker
         for _ in $(seq 30); do
           if docker info > /dev/null 2>&1; then break; fi
