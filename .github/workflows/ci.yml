@@ -38,7 +38,7 @@ env:
   # ANSIBLE_CORE_VERSION to deploy-prod.yml's); one grouped Renovate PR updates every copy.
   # ansible-core 2.22+ needs controller Python >= 3.13, so the Ansible jobs use setup-python 3.13.
   # renovate: datasource=github-releases depName=opentofu/opentofu extractVersion=^v(?<version>.+)$
-  TOFU_VERSION: 1.13.12
+  TOFU_VERSION: 1.13.13
   # renovate: datasource=pypi depName=ansible-core
   ANSIBLE_CORE_VERSION: 2.22.1
   # renovate: datasource=pypi depName=ansible-lint
