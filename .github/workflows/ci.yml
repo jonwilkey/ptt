@@ -275,8 +275,8 @@ jobs:
         run: .github/scripts/rollback-host-test.sh
 
       # weekly-maintenance's 03:07 Pacific gate, version-label parsing and base-digest refresh,
-      # the Healthchecks ping, nightly-security's issue open/close/reopen decisions, and
-      # renovate-retry's retry and stuck decisions.
+      # the Healthchecks ping, the Ansible Galaxy retry, nightly-security's issue
+      # open/close/reopen decisions, and renovate-retry's retry and stuck decisions.
       - name: Scheduled workflow script tests
         run: .github/scripts/scheduled-test.sh
 
@@ -593,7 +593,7 @@ jobs:
             "ansible-core==${ANSIBLE_CORE_VERSION}" "ansible-lint==${ANSIBLE_LINT_VERSION}" "yamllint==${YAMLLINT_VERSION}"
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
       - name: Install collections
-        run: ansible-galaxy collection install -r requirements.yml
+        run: '"$GITHUB_WORKSPACE/.github/scripts/galaxy-install.sh"'
       # The deploy workflows use this same script; running it here makes a sops version bump
       # without a matching hash fail on its own PR.
       - name: Install sops (pinned, checksum-verified)

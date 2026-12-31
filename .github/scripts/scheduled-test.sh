@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Tests for the scripts behind weekly-maintenance, nightly-security, ci-retry and renovate-retry:
 # the DST gate, the version-label parsing, the base-digest refresh (fake docker), the Healthchecks
-# ping (fake curl; the key must never be printed), the issue open/close/reopen decisions, which
-# failed ci runs count as transient and get rerun, and which Renovate PRs get retried or reported
-# stuck (fake gh).
+# ping (fake curl; the key must never be printed), the Ansible Galaxy install's retries (fake
+# ansible-galaxy and sleep), the issue open/close/reopen decisions, which failed ci runs count as
+# transient and get rerun, and which Renovate PRs get retried or reported stuck (fake gh).
 # Runs on any machine with bash, jq and python3; nothing touches the network.
 
 set -euo pipefail
@@ -122,6 +122,35 @@ check "ping: no key skips" 1 "$(env -u HC_PING_KEY PATH="$tmp/bin:$PATH" ./hc-pi
 if HC_PING_KEY=k ./hc-ping.sh 'bad/slug' ok > /dev/null 2>&1; then check "ping: bad slug" rejected accepted
 else check "ping: bad slug" rejected rejected; fi
 
+# --- galaxy-install.sh with a fake ansible-galaxy (fails GI_FAILS times with exit code 5) and sleep ---
+gi="$tmp/gi" && mkdir -p "$gi/bin"
+cat > "$gi/bin/ansible-galaxy" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GI/calls"
+[ "$(wc -l < "$GI/calls")" -gt "$GI_FAILS" ] || exit 5
+FAKE
+cat > "$gi/bin/sleep" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$GI/slept"
+FAKE
+chmod +x "$gi/bin/ansible-galaxy" "$gi/bin/sleep"
+galaxy() { # galaxy <failures> [args]: prints "<exit code> <calls> <sleeps>"; output in $gi/out
+  local code=0 fails_first="$1"
+  shift
+  : > "$gi/calls" && : > "$gi/slept"
+  GI="$gi" GI_FAILS="$fails_first" PATH="$gi/bin:$PATH" ./galaxy-install.sh "$@" > "$gi/out" 2>&1 || code=$?
+  echo "$code $(wc -l < "$gi/calls") $(paste -sd/ "$gi/slept")"
+}
+check "galaxy: first try works" "0 1 " "$(galaxy 0)"
+check "galaxy: default requirements file" "collection install -r requirements.yml" "$(cat "$gi/calls")"
+check "galaxy: no annotation on success" 0 "$(grep -c '^::' "$gi/out" || true)"
+check "galaxy: fails once, then works" "0 2 15" "$(galaxy 1)"
+check "galaxy: one warning, no error" "1 0" "$(grep -c '^::warning::' "$gi/out") $(grep -c '^::error::' "$gi/out" || true)"
+check "galaxy: gives up after 4 with the exit code" "5 4 15/30/60" "$(galaxy 9)"
+check "galaxy: three warnings, one error" "3 1" "$(grep -c '^::warning::' "$gi/out") $(grep -c '^::error::' "$gi/out")"
+check "galaxy: requirements argument" "0 1 " "$(galaxy 0 other/req.yml)"
+check "galaxy: requirements argument passed on" "collection install -r other/req.yml" "$(cat "$gi/calls")"
+
 # --- ci-retry.sh with a fake gh: which failed ci runs are transient and get their failed jobs rerun ---
 cr="$tmp/cr" && mkdir -p "$cr/bin"
 cat > "$cr/bin/gh" <<'FAKE'
@@ -216,6 +245,7 @@ Could not GET 'https://plugins.gradle.org/x.pom'. Read timed out
 curl: (22) The requested URL returned error: 429
 - Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.5.0')
 Get "https://proxy.golang.org/x/@v/list": dial tcp 142.250.1.1:443: connect: connection refused
+[ERROR]: Error when finding available api versions from default (https://galaxy.ansible.com) (HTTP Code: 503, Message: Service Unavailable)
 LINES
 while IFS= read -r line; do
   cr_run 111 completed failure 1 failure && cr_log 1111 "$line"
@@ -223,6 +253,7 @@ while IFS= read -r line; do
 done <<'LINES'
 --- FAIL: TestSessionEnd (0.21s)
 Could not resolve com.example:lib:1.0. Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 404 from server: Not Found
+[ERROR]: Error when finding available api versions from default (https://galaxy.ansible.com) (HTTP Code: 404, Message: Not Found)
 Unable to find Go version '9.9.9' for platform linux and architecture x64.
 Get "http://127.0.0.1:8080/healthz": dial tcp 127.0.0.1:8080: connect: connection refused
 Error response from daemon: driver failed programming external connectivity: Bind for 0.0.0.0:443 failed: port is already allocated

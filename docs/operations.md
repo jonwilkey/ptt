@@ -614,11 +614,11 @@ runs `.github/scripts/ci-retry.sh <run-id> --max-attempts 3 --wait <60 s × the 
 1. The run is not completed, did not fail, or has no job that failed or timed out: nothing to do.
 2. The run is at its 3rd attempt: left red (attempts exhausted).
 3. Every failed job's log (`gh run view --job <id> --log-failed`) matches a signature in the
-   script's `TRANSIENT_PATTERNS`: an HTTP 429 or rate-limit message, a 5xx from a registry or
-   download, a reset or timed-out connection to an HTTPS host, a TLS handshake timeout, a refused
-   HTTPS fetch. Each is tied to a fetch (a URL, port 443, Gradle's `from server`), because test
-   output says "status code 500" too. It waits, then reruns the failed jobs (`gh run rerun
-   --failed`), unless the run was rerun by someone else meanwhile.
+   script's `TRANSIENT_PATTERNS`: an HTTP 429 or rate-limit message, a 5xx from a registry,
+   Ansible Galaxy or a download, a reset or timed-out connection to an HTTPS host, a TLS
+   handshake timeout, a refused HTTPS fetch. Each is tied to a fetch (a URL, port 443, Gradle's
+   `from server`), because test output says "status code 500" too. It waits, then reruns the
+   failed jobs (`gh run rerun --failed`), unless the run was rerun by someone else meanwhile.
 4. Any failed job matches none: left red. Test failures, lint, 404s and missing versions are
    real, and a flaky test needs a fix, not a rerun. The one exception is Gradle's `Plugin
    Repositories (could not resolve plugin artifact ...)`: Gradle hides the cause, and a missing
@@ -637,6 +637,10 @@ fire another `workflow_run` event when it completes, so in practice a run may ge
 automatic rerun. For Renovate PRs, `renovate-retry` is the daily backstop (below).
 `.github/scripts/ci-retry.sh <run-id> --dry-run` prints the decision without rerunning (needs
 `gh` signed in).
+
+`ci-retry` only watches `ci`. The deploy workflows are never rerun automatically, so they retry
+the Ansible Galaxy install inside the job: `.github/scripts/galaxy-install.sh` (`deploy-prod`,
+`infra`; `ci` uses it too) tries it up to 4 times.
 
 ## renovate-retry
 

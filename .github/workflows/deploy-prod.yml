@@ -178,7 +178,8 @@ jobs:
           python -m venv "$RUNNER_TEMP/ansible-venv"
           "$RUNNER_TEMP/ansible-venv/bin/pip" install --quiet "ansible-core==${ANSIBLE_CORE_VERSION}"
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/ansible-venv/bin/ansible-galaxy" collection install -r requirements.yml
+          # GITHUB_PATH only applies to later steps.
+          PATH="$RUNNER_TEMP/ansible-venv/bin:$PATH" "$GITHUB_WORKSPACE/.github/scripts/galaxy-install.sh"
 
       # The app role decrypts app_secrets on this runner (community.sops).
       - name: Install sops
