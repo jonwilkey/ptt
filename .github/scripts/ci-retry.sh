@@ -42,6 +42,8 @@ TRANSIENT_PATTERNS=(
   'The requested URL returned error: (429|50[0234])'
   'RPC failed; HTTP (429|50[0234])'
   'API rate limit exceeded'
+  # ansible-galaxy: "... from default (https://galaxy.ansible.com) (HTTP Code: 503, Message: ...)".
+  '\(https://[^ )]+\) \(HTTP Code: (429|50[0234]),'
   # A Gradle fetch that stalled or was dropped ("Could not GET 'https://...'." then "> Read timed
   # out" on the next line).
   "Could not (GET|HEAD) 'https://[^']+'\.[ >]*(Read timed out|Connect timed out|Connection reset|Remote host terminated the handshake)"
